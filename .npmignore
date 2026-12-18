@@ -1,0 +1,6 @@
+**/__pycache__
+**/*.pyc
+*.tgz
+.tmp/
+.test-tmp/
+node_modules/
