@@ -1,11 +1,11 @@
 /** Review workflows: reference-vs-render comparison sheets and project status. */
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { mkdir, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { runProcess } from './process.js'
 import { parseLastJsonObject, nowIso, isRecord } from './util.js'
 import { ensureProjectDir, loadProject, readPlan, readReference, projectPaths, iterationLabel } from './project.js'
-import { requireRuntime, scriptPath } from './runtime.js'
+import { findPython, scriptPath } from './runtime.js'
 import { validatePlan, planStats } from './plan.js'
 import { recentTimeline, timelineEvents, buildScriptState } from './journal.js'
 import { reconcilePlanBounds } from './audit.js'
@@ -90,8 +90,15 @@ export function buildReferenceLookup(projectDir, reference) {
   for (const sheet of Array.isArray(derived.videoSheets) ? derived.videoSheets : []) {
     if (sheet?.videoId && sheet?.path) {
       const p = path.resolve(projectDir, sheet.path)
-      map.set(sheet.videoId, p)
+      if (!map.has(sheet.videoId)) map.set(sheet.videoId, p)
       map.set(sheet.path, p)
+    }
+  }
+  for (const grid of Array.isArray(derived.grids) ? derived.grids : []) {
+    if (grid?.id && grid?.path) {
+      const p = path.resolve(projectDir, grid.path)
+      map.set(grid.id, p)
+      map.set(grid.path, p)
     }
   }
   if (derived.imageOverview) map.set('imageOverview', path.resolve(projectDir, derived.imageOverview))
@@ -119,6 +126,20 @@ export function resolveRenderToken(token, projectDir, latest) {
   throw new Error(`Unknown render '${value}'. Use a latest view name (${available}) or an image path.`)
 }
 
+/** Resolve an explicit silhouette mask path against the project directory; fail with the pair field name. */
+function resolveMaskToken(token, projectDir, where) {
+  if (typeof token !== 'string' || token.trim().length === 0) {
+    throw new Error(`${where} must be a non-empty mask image path (relative to the project directory or absolute)`)
+  }
+  const value = token.trim()
+  const candidate = path.isAbsolute(value) ? path.normalize(value) : path.resolve(projectDir, value)
+  if (!existsSync(candidate)) throw new Error(`${where} mask image not found: ${candidate}. Paths are relative to the project directory or absolute.`)
+  let entry = null
+  try { entry = statSync(candidate) } catch { entry = null }
+  if (entry && !entry.isFile()) throw new Error(`${where} must point to an image file, not a directory: ${candidate}`)
+  return candidate
+}
+
 export async function compareAction(options) {
   const { rawProjectDir, pairs, config, signal } = options
   const projectDir = await ensureProjectDir(rawProjectDir)
@@ -126,17 +147,19 @@ export async function compareAction(options) {
   await mkdir(paths.reviewsDir, { recursive: true })
   const project = await loadProject(projectDir)
   const latest = await collectLatestRenders(projectDir, project, config)
-  const runtime = await requireRuntime(config, projectDir, signal)
+  // compare only needs Python and Pillow/NumPy/OpenCV; Blender is not required.
+  const python = await findPython(config || {}, projectDir, signal)
+  if (!python) throw new Error('Python 3.10+ interpreter not found. Set config.pythonPath (or env BLENDER_ANYTHING_PYTHON / PYTHON), then run blender_anything_run action=doctor.')
   const reportPath = path.join(paths.reviewsDir, pairs === undefined || pairs === null ? `render-sheet-${String(await nextGalleryNumber(paths.reviewsDir)).padStart(2, '0')}.json` : `compare-${String(await nextSheetNumber(paths.reviewsDir)).padStart(2, '0')}.json`)
   const sheetPath = reportPath.replace(/\.json$/i, '.jpg')
-  const argsBase = [scriptPath('ba_compare.py'), '--out', sheetPath, '--report', reportPath, '--overlay-dir', paths.reviewsDir]
+  const argsBase = [scriptPath('ba_compare.py'), '--project-dir', projectDir, '--out', sheetPath, '--report', reportPath, '--overlay-dir', paths.reviewsDir]
   let report
   let expectedPairs = []
   let mode = 'gallery'
   if (pairs === undefined || pairs === null) {
     if (latest.files.length === 0) throw new Error('No rendered previews exist yet. Call blender_anything_run action=build or action=render first, or pass pairs to compare references with renders.')
     const gallery = latest.files.map((file) => ({ path: file, label: path.parse(file).name }))
-    const proc = await runProcess({ command: runtime.python, args: [...argsBase, '--gallery-json', JSON.stringify(gallery)], cwd: projectDir, timeoutMs: 180000, signal })
+    const proc = await runProcess({ command: python, args: [...argsBase, '--gallery-json', JSON.stringify(gallery)], cwd: projectDir, timeoutMs: 180000, signal })
     if (proc.aborted) throw signal?.reason ?? new Error('Aborted')
     const parsed = parseLastJsonObject(proc.stdout)
     if (proc.exitCode !== 0 || !parsed || parsed.ok !== true) throw new Error(`Comparison sheet failed: ${parsed?.error || proc.stderr.trim().slice(-800) || `exit code ${proc.exitCode}`}`)
@@ -156,11 +179,16 @@ export async function compareAction(options) {
         if (latest.files.some((file) => path.parse(file).name === pair.label)) renderToken = pair.label
       }
       const render = resolveRenderToken(renderToken, projectDir, latest)
-      resolved.push({ label: typeof pair.label === 'string' && pair.label.trim() ? pair.label.trim() : `Pair ${index + 1}`, reference: ref, render })
+      const masks = {}
+      for (const field of ['referenceMask', 'renderMask']) {
+        if (pair[field] === undefined || pair[field] === null) continue
+        masks[field] = resolveMaskToken(pair[field], projectDir, `pairs[${index}].${field}`)
+      }
+      resolved.push({ label: typeof pair.label === 'string' && pair.label.trim() ? pair.label.trim() : `Pair ${index + 1}`, reference: ref, render, ...masks })
     }
     expectedPairs = resolved
     mode = 'pairs'
-    const proc = await runProcess({ command: runtime.python, args: [...argsBase, '--pairs-json', JSON.stringify(resolved)], cwd: projectDir, timeoutMs: 180000, signal })
+    const proc = await runProcess({ command: python, args: [...argsBase, '--pairs-json', JSON.stringify(resolved)], cwd: projectDir, timeoutMs: 180000, signal })
     if (proc.aborted) throw signal?.reason ?? new Error('Aborted')
     const parsed = parseLastJsonObject(proc.stdout)
     if (proc.exitCode !== 0 || !parsed || parsed.ok !== true) throw new Error(`Comparison sheet failed: ${parsed?.error || proc.stderr.trim().slice(-800) || `exit code ${proc.exitCode}`}`)
@@ -181,15 +209,17 @@ export async function compareAction(options) {
     }))
     const silhouetteOverlays = pairDetails.map((item) => item.silhouette?.overlayPath).filter((value) => typeof value === 'string')
     const silhouetteCount = pairDetails.filter((item) => item.silhouette?.available === true).length
+    const explicitMaskPairs = pairDetails.filter((item) => item.silhouette?.maskSource === 'explicit-mask' || item.silhouette?.maskSource === 'mixed').length
+    const reportWarnings = Array.isArray(report.warnings) ? report.warnings : []
     const overlayStep = silhouetteOverlays.length > 0
       ? `Inspect the bbox-normalized silhouette overlay(s) with read_image (green = reference-only / missing, pink = render-only / extra): ${silhouetteOverlays.join(', ')}. Treat them as shape diagnostics, not same-camera accuracy.`
       : null
     return {
       ok: true, action: 'compare', mode, projectDir, iteration: latest.iteration,
       sheetPath, reportPath, pairs: pairDetails, silhouetteOverlays, silhouetteAvailablePairs: silhouetteCount,
-      silhouetteNote: 'Silhouette metrics are bbox-normalized shape diagnostics (grey = overlap, green = reference-only/missing, pink = render-only/extra), not same-camera alignment or an accuracy score. They are unavailable when the image border is not a uniform background.',
-      summary: `Built comparison sheet ${sheetPath} with ${expectedPairs.length} reference/render pair(s). Pixel metrics are heuristic diagnostics, not an accuracy score.` + (silhouetteCount > 0 ? ` Silhouette comparison available for ${silhouetteCount} pair(s), bbox-normalized.` : ''),
-      warnings: [],
+      silhouetteNote: 'Silhouette metrics are bbox-normalized shape diagnostics (grey = overlap, green = reference-only/missing, pink = render-only/extra), not same-camera alignment or an accuracy score. Supplied referenceMask/renderMask paths override the automatic mask for that side (maskSource "explicit-mask", or "mixed" when only one side is explicit). Without an explicit mask, silhouette is unavailable when the image border is not a uniform background.',
+      summary: `Built comparison sheet ${sheetPath} with ${expectedPairs.length} reference/render pair(s). Pixel metrics are heuristic diagnostics, not an accuracy score.` + (silhouetteCount > 0 ? ` Silhouette comparison available for ${silhouetteCount} pair(s), bbox-normalized.` : '') + (explicitMaskPairs > 0 ? ` Explicit silhouette masks were used for ${explicitMaskPairs} pair(s); a supplied mask overrides the automatic mask for that side.` : ''),
+      warnings: reportWarnings,
       nextSteps: [
         `Inspect the comparison sheet with read_image: ${sheetPath}`,
         ...(overlayStep ? [overlayStep] : []),
@@ -245,9 +275,11 @@ export async function statusAction(options) {
   const buildOk = Boolean(project?.latestBuild?.ok && sceneExists)
   const latestStats = project?.latestBuild?.stats || null
   const meshAudit = isRecord(latestStats?.meshAudit) ? latestStats.meshAudit : null
+  const qualityAudit = isRecord(latestStats?.qualityAudit) ? latestStats.qualityAudit : null
   const meshAuditOk = Boolean(buildOk && meshAudit && meshAudit.ok === true)
   const planReconciliation = plan && buildOk ? reconcilePlanBounds(plan, latestStats?.bounds ?? null) : null
   if (Array.isArray(meshAudit?.warnings)) warnings.push(...meshAudit.warnings)
+  if (Array.isArray(qualityAudit?.warnings)) warnings.push(...qualityAudit.warnings)
   if (Array.isArray(planReconciliation?.warnings)) warnings.push(...planReconciliation.warnings)
   if (plan && planValidation?.ok && planReconciliation ) {
     const planItem = checklist.find((item) => item.id === 'plan')
@@ -297,6 +329,7 @@ export async function statusAction(options) {
   else summaryParts.push('no successful build yet')
   summaryParts.push(plan ? `${planStats(plan).parts} planned part(s), ${planStats(plan).evidence} evidence item(s)` : 'no plan saved')
   if (meshAudit) summaryParts.push(meshAudit.ok ? 'Mesh QA clean' : `Mesh QA ${meshAudit.warnings?.length ?? 0} warning(s)`)
+  if (qualityAudit) summaryParts.push(qualityAudit.ok ? 'quality audit clean' : `quality audit ${qualityAudit.warnings?.length ?? 0} warning(s)`)
   if (planReconciliation?.available) summaryParts.push(`plan/bounds check: ${planReconciliation.level}`)
   summaryParts.push(acceptance.ok ? 'acceptance checks pass' : `acceptance incomplete (${acceptance.missing.join(', ')})`)
   if (deliveryOk) summaryParts.push(`exported ${deliverables.glb}`)
@@ -316,6 +349,7 @@ export async function statusAction(options) {
       timelineTotal,
       buildScript,
       meshAudit,
+      qualityAudit,
       planReconciliation,
       iterationLedger,
     },

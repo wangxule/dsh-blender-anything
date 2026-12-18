@@ -12,6 +12,7 @@ The plan is a small JSON document written by `blender_anything_plan` `{action: "
 | `evidence` | yes, at least one | `[{id, source, observation, confidence}]`. IDs are unique and must be referenced by parts. `source` should be a reference id, frame id, detail crop id, or relative path from `references/reference.json`. |
 | `parts` | yes, at least one | `[{id, name, confidence, evidence: [ids], dimensions_m?, position_m?, rotation_deg?, notes?, ...}]`. Dimensions are `[x, y, z]` metres; positions are metres; rotations are degrees around X, Y, Z. |
 | `camera` | no | Reference camera for the perspective `refcam` view: `{position_m: [x,y,z], look_at_m: [x,y,z], focal_length_mm, sensor_width_mm?, confidence, source, notes?}`. `source` and `confidence` are required. |
+| `reconstruction` | no | Provenance for an external reconstruction/camera-solve input: `{kind: "mesh"|"point-cloud"|"depth"|"camera-solve"|"other", source, confidence, license?, method?, files?, notes?}`. `source` and `confidence` are required; `files` are project-relative. |
 | `assumptions` | no | Array of strings for things you assumed deliberately. |
 
 Extra fields are preserved. One useful extra is `material` or `notes` on a part, or a short `design` object. Keep the required fields honest rather than polishing extra ones.
@@ -51,6 +52,10 @@ Add a top-level `camera` block only when a reference view gives enough framing e
 ```
 
 Validation requires three finite numbers for `position_m` and `look_at_m`, a focal length 8–300 mm, optional sensor width 4–100 mm, a `confidence` label and a non-empty `source`. If you read a 35 mm-equivalent focal length from EXIF, call it `estimated` unless you verified the sensor and pose; mark `measured` only for a calibrated or measured camera. `refcam` also records the camera metadata in its view entry and the render report.
+
+## External reconstruction and camera-solve inputs (optional)
+
+When an external tool (photogrammetry, depth, generative reconstruction, camera solve) influenced the model, record provenance in `plan.reconstruction`: `kind`, `source`, `confidence`, optional `license`, `method`, project-relative `files` and `notes`. `source` and `confidence` are required; a missing license produces a warning. Put the actual files under `references/external/` and say in `notes` what the external input affected. See `docs/external-tools.md` in the repository for the workflow and tool/license notes. The plugin does not run these tools, does not auto-download them, and never treats a generated mesh as measured truth.
 
 ## Worked example
 

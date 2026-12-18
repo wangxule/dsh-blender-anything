@@ -13,21 +13,23 @@
 
 English | [简体中文](README.zh.md)
 
-> **Status:** 0.5.0 — copyable project-local review recipes with an optional build step and an optional reference camera (`plan.camera` → perspective `refcam` view), on top of 0.4.0's review presets, acceptance checks, build lock and defect ledger, and the 0.3.x video/lookdev/Mesh QA/silhouette work. Field-tested on a 26-stop Mount Tai scene. Tested on Windows with DSH 0.3.0-rc.3, Blender 5.2.1 LTS and Python 3.12. The plugin is a DSH host bundle (four tools + one bundled skill) with no GUI panel and no network client. Submitted to the community catalog: [awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) (pending review).
+> **Status:** 0.6.0 — depth pass: single-pass, PTS-aware video ingest with paginated sheets, edge frames and measurement grids; PBR/palette sampling, clay/wire QA passes and quality audits; explicit silhouette masks; blind critic packets; a relative-only optional grader; and provenance for external reconstruction inputs, on top of 0.5.0's recipes and reference camera. Field-tested on a 26-stop Mount Tai scene. Tested on Windows with DSH 0.3.0-rc.3, Blender 5.2.1 LTS and Python 3.12. The plugin is a DSH host bundle (four tools + one bundled skill) with no GUI panel and no network client. Submitted to the community catalog: [awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) (pending review).
 
 ## What you get
 
 | | |
 | --- | --- |
-| **Reference ingest that respects resolution** | Extracts timecoded video frames and a contact sheet (ffmpeg first, OpenCV fallback), indexes every image, makes four overlapping detail crops for each high-resolution still, detects near-duplicate images, and writes a manifest and human-readable evidence ledger. |
+| **Reference ingest that respects resolution** | Extracts timecoded video frames and paginated contact sheets in a single-pass ffmpeg run (OpenCV fallback), records actual source PTS and VFR warnings, indexes every image, makes four overlapping detail crops for each high-resolution still, detects near-duplicate images, and writes a manifest and human-readable evidence ledger. Optional `include_edges` adds first/last frames; optional `measurement_grid` writes 100px coordinate grids. |
 | **An evidence-backed plan before geometry** | Records what was observed, how the real-world scale is known, and which parts are `measured`, `estimated` or `guessed`. Validation keeps part references and metric vectors honest. |
 | **A reproducible Blender build** | Your DSH agent writes `build.py`; the plugin runs it in background Blender from an empty scene, saves `scene.blend`, computes stats, and renders auto-framed preview views. No GUI bridge or Blender addon is needed. |
-| **Mesh QA before beauty** | Every build audits evaluated meshes read-only with bmesh: non-manifold edges, degenerate faces, loose vertices, non-finite coordinates, negative scale, missing/empty material slots and inward normals on closed meshes. Boundary edges are reported for open surfaces without failing the audit. `status` adds a `meshAudit` checklist item and a weak plan↔bounds reconciliation. |
-| **Lookdev when the model is ready** | Pass `lookdev: true` to `build`/`render` (or set `renderLookdev`) for a temporary studio preview: three area lights scaled to the object, a neutral floor and world, EEVEE with AgX. Scene lights and world are hidden only for that render; every helper is removed afterwards and `scene.blend` is never modified. Use it after the QA loops — it is a look preview, not evidence. |
+| **Mesh QA before beauty** | Every build audits evaluated meshes read-only with bmesh: non-manifold edges, degenerate faces, loose vertices, non-finite coordinates, negative scale, missing/empty material slots and inward normals on closed meshes. Boundary edges are reported for open surfaces without failing the audit. `status` adds a `meshAudit` checklist item and a weak plan↔bounds reconciliation. A separate advisory `qualityAudit` flags empty scenes, missing materials, abnormal triangle counts and invalid bounds. |
+| **Lookdev when the model is ready** | Pass `lookdev: true` to `build`/`render` (or set `renderLookdev`) for a temporary studio preview: three area lights scaled to the object, a neutral floor and world, EEVEE with AgX. Scene lights and world are hidden only for that render; every helper is removed afterwards and `scene.blend` is never modified. Use it after the QA loops — it is a look preview, not evidence. Optional local-only `lookdev_hdri` adds image-based lighting (no network). Opt-in `qa_style: "clay" | "wire"` renders neutral clay or topology wireframe checks, and `references/pbr-values.md` gives PBR starting values. |
 | **A reproducible trail** | Every mutating tool action appends to `project.json.timeline`; each build keeps `runs/<runId>/build.py` plus its SHA-256, and `status` warns when `build.py` changed since the last successful build. A project-local `.build.lock` (O_EXCL, stale after 2× timeout) makes a concurrent build return `BUILD_BUSY` instead of racing. |
-| **Comparison, not vibes** | Builds side-by-side reference/render sheets with reference ids, numbered pairs and pixel diagnostics. When the image border is a uniform background, it also adds bbox-normalized silhouette IoU, boundary distance and green/pink missing/extra overlays (shape diagnostics, not accuracy). Earlier iterations and sheets are kept. |
+| **Comparison, not vibes** | Builds side-by-side reference/render sheets with reference ids, numbered pairs and pixel diagnostics. When the image border is a uniform background, it also adds bbox-normalized silhouette IoU, boundary distance and green/pink missing/extra overlays (shape diagnostics, not accuracy). Supplied `referenceMask` / `renderMask` paths override the automatic mask per side. Earlier iterations and sheets are kept. |
 | **Copyable recipes and a reference camera** | `review-recipe.json` can be copied to another project and replayed with the same `dry_run` / `stopOnError` semantics; its allowed steps include an optional `build`. `plan.camera` (`position_m`, `look_at_m`, `focal_length_mm`, `sensor_width_mm?`, `confidence`, `source`) enables a perspective `refcam` view. The camera is an explicit estimate, never calibrated automatically, and is not a claim of same-camera accuracy. |
 | **Presets, acceptance, and a defect ledger** | `review-preset.json` stores deterministic `compare` / `render_views` / `export` steps for this project; `dry_run` returns the plan and missing prerequisites without writing, and `stopOnError` is the default. `review action=status` derives six deterministic acceptance checks (plan, build/sha match, Mesh QA, review after build, export after review, GLB readback) — workflow evidence only, not a quality score. `review action=ledger` records P0–P3 defects with evidence to `reviews/iterations.json` and advises when two rounds show no P0/P1 progress. |
+| **Blind critic, palette and relative-only grader** | `review action=palette` samples median sRGB→linear colours and suggests plan evidence (never edits the plan). `critic_prepare` writes an immutable packet containing only reference/render images, rubric and hashes; `critic_record` validates a separate reviewer's P0–P3 verdict. `grade` computes SSIM by default and optional LPIPS/CLIP when installed (soft-skip otherwise); same-pair across-iteration only, no pass threshold. |
+| **Provenance for external inputs** | `plan.reconstruction` records kind, source, confidence, license and files for external meshes, point clouds, depth or camera solves. `docs/external-tools.md` documents the boundary, and an optional Khronos glTF-Validator wrapper soft-skips when not installed. |
 | **Deliverables with limits stated** | Exports `<slug>.blend`, `<slug>.glb`, `manifest.json` and `REPORT.md` with the plan, scene statistics, warnings and what is uncertain. A post-export GLB readback records glTF version, scenes/nodes/meshes/primitives, indexed triangles, materials and binary payload, and warns when counts disagree with build stats. |
 
 ```mermaid
@@ -67,7 +69,7 @@ python -m pip install opencv-python-headless
 Install the prebuilt GitHub release tarball through **Plugins → Add plugin** in DSH, or on the command line for a CLI/Web profile:
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.5.0/dsh-blender-anything-0.5.0.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.6.0/dsh-blender-anything-0.6.0.tgz
 ```
 
 Or install the repository source (the plugin is plain ESM JavaScript and has no build step):
@@ -186,9 +188,10 @@ Invalid config values fail loudly when the bundle loads. Empty paths auto-discov
 - [Usage guide](docs/usage.md) — install, config, full workflow, troubleshooting.
 - [Architecture](docs/architecture.md) — modules, DSH integration, data flow, safety boundaries.
 - [Development plan (0.3+)](docs/development-plan.md) — FFmpeg/`blender-anything` findings, `dsh-blender-studio` adopt/defer decisions and the roadmap for more lifelike modeling.
+- [External reconstruction and camera-solve inputs](docs/external-tools.md) — provenance rules for bringing external derived assets into a plan, tool/license notes and the optional glTF validator helper.
 - [Prior art](docs/prior-art.md) — what Blender Anything learned from blender-anything and dsh-blender-plugin.
 - [Market submission notes](docs/market-submission.md) — dsh-market / awesome-dsh-plugin listing checklist and PR text.
-- `skills/blender-anything/` — the bundled skill and references ([plan/evidence](skills/blender-anything/references/plan-and-evidence.md), [build guide](skills/blender-anything/references/build-guide.md), [review checklist](skills/blender-anything/references/review-checklist.md), [tool reference](skills/blender-anything/references/tool-reference.md)).
+- `skills/blender-anything/` — the bundled skill and references ([plan/evidence](skills/blender-anything/references/plan-and-evidence.md), [build guide](skills/blender-anything/references/build-guide.md), [review checklist](skills/blender-anything/references/review-checklist.md), [tool reference](skills/blender-anything/references/tool-reference.md), [PBR values / QA](skills/blender-anything/references/pbr-values.md)).
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Changelog](CHANGELOG.md) · [License](LICENSE) · [Notice](NOTICE).
 
 ## Development
@@ -198,6 +201,7 @@ npm ci
 npm test           # Node unit tests + Python media, comparison and Blender tests (Blender tests skip when absent)
 npm run test:e2e   # full ingest → plan → build → compare → export on the desk-lamp example
 npm run validate   # package manifest, bundle patch, locale, detail image, icon, skill and required files
+npm run optional:gltf -- <file.glb>   # optional Khronos glTF-Validator; soft-skips without the package
 ```
 
 Node 24 is needed for development; runtime uses only DSH's host modules and Node built-ins. The plugin source is plain ESM with no compile step. Python tests use Pillow and NumPy; they generate video fixtures with OpenCV and cover both ffmpeg and OpenCV decoding (ffmpeg-specific tests skip when ffmpeg is unavailable). The Blender tests need a real Blender 5.2 executable (`BLENDER_PATH`).

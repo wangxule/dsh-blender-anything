@@ -4,11 +4,20 @@
 Usage:
     python scripts/ba_compare.py --out <sheet.jpg> --report <report.json> \\
         (--pairs-json '<json>' | --gallery-json '<json>') \\
+        [--overlay-dir DIR] [--project-dir DIR] \\
         [--panel-width 640] [--panel-height 480]
 
---pairs-json is a JSON array of 1..6 {label?, reference, render} objects. Each pair becomes
-one row: the reference on the left and the render on the right. --gallery-json is a JSON
-array of 1..12 {label?, path} objects laid out in a grid of at most four columns.
+--pairs-json is a JSON array of 1..6 {label?, reference, render, referenceMask?,
+renderMask?} objects. Each pair becomes one row: the reference on the left and the
+render on the right. --gallery-json is a JSON array of 1..12 {label?, path} objects
+laid out in a grid of at most four columns.
+
+Relative image and mask paths resolve against --project-dir when given, otherwise the
+current working directory (review action=compare runs with cwd=projectDir). An optional
+referenceMask/renderMask is a silhouette image (luma >= 128, or translucent alpha, is
+foreground). A supplied mask takes precedence over the automatic border-background or
+GrabCut mask for that side; the pair reports maskSource "explicit-mask" when both sides
+are explicit and "mixed" when only one side is explicit.
 
 Every image is scaled with its aspect ratio preserved ("contain") into a dark
 panel-width x panel-height panel. The sheet is written as a JPEG (quality 90). A JSON
@@ -62,6 +71,12 @@ SILHOUETTE_GRABCUT_ITERATIONS = 5
 SILHOUETTE_OVERLAP_COLOR = (128, 132, 140)
 SILHOUETTE_REFERENCE_ONLY_COLOR = (70, 210, 110)
 SILHOUETTE_RENDER_ONLY_COLOR = (235, 80, 170)
+SILHOUETTE_EXPLICIT_MASK_SOURCE = "explicit-mask"
+SILHOUETTE_MASK_THRESHOLD = 128
+SILHOUETTE_MASK_ALPHA_OPAQUE_MIN = 250
+SILHOUETTE_MASK_INTERMEDIATE_LOW = 24
+SILHOUETTE_MASK_INTERMEDIATE_HIGH = 231
+SILHOUETTE_MASK_MAX_INTERMEDIATE = 0.5
 
 OUTER_MARGIN = 20
 COLUMN_GAP = 24
@@ -84,7 +99,9 @@ METRICS_NOTE = (
     "hard, high-contrast edges). "
     "Silhouette metrics (when available) compare foreground masks after each mask's "
     "bounding box is scaled uniformly onto a 256x256 canvas (bbox-normalized). They "
-    "are shape diagnostics only: not same-camera alignment and not an accuracy score."
+    "are shape diagnostics only: not same-camera alignment and not an accuracy score. "
+    "A supplied referenceMask/renderMask path overrides the automatic mask for that side; "
+    "explicit masks are thresholded at 128 (translucent alpha when present, else luma)."
 )
 
 try:
@@ -387,6 +404,90 @@ def _grabcut_foreground_mask(sample: np.ndarray) -> tuple[np.ndarray | None, dic
     }
 
 
+def _load_explicit_mask(
+    path: str, where: str, image_size: tuple[int, int]
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Load a supplied silhouette mask and return its foreground mask plus source info.
+
+    A translucent alpha channel is used when present; otherwise the mask is read as
+    BT.601 luma. Coverage >= 128 is foreground. Masks that are mostly intermediate
+    values (photo-like), empty or nearly full-frame are rejected with CompareError.
+    The foreground is downscaled with the same max-side cap as automatic masks before
+    the shared bbox normalization.
+    """
+    if not os.path.exists(path):
+        raise CompareError(f"{where} mask image not found: {path}")
+    if os.path.isdir(path):
+        raise CompareError(f"{where} mask path is a directory, not an image file: {path}")
+    try:
+        with Image.open(path) as handle:
+            handle.load()
+            image = ImageOps.exif_transpose(handle)
+            image.load()
+    except Exception as exc:  # Pillow raises several unrelated exception types for bad files.
+        raise CompareError(f"Cannot read {where} mask image {path}: {exc}") from None
+    original_width, original_height = image.size
+    rgba = np.asarray(image.convert("RGBA"), dtype=np.uint8)
+    alpha = rgba[..., 3]
+    if int(alpha.min()) < SILHOUETTE_MASK_ALPHA_OPAQUE_MIN:
+        coverage = alpha
+        channel = "alpha"
+    else:
+        rgb = rgba[..., :3].astype(np.float32)
+        coverage = np.clip(
+            np.rint(0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]),
+            0,
+            255,
+        ).astype(np.uint8)
+        channel = "luma"
+    intermediate = float(
+        (
+            (coverage > SILHOUETTE_MASK_INTERMEDIATE_LOW)
+            & (coverage < SILHOUETTE_MASK_INTERMEDIATE_HIGH)
+        ).mean()
+    )
+    if intermediate > SILHOUETTE_MASK_MAX_INTERMEDIATE:
+        raise CompareError(
+            f"{where} mask image {path} is not a usable silhouette mask: {intermediate:.0%} of "
+            "pixels are intermediate values; expected a binary white-on-black or "
+            "opaque-on-transparent mask (foreground coverage >= 128)"
+        )
+    height, width = coverage.shape
+    scale = min(1.0, SILHOUETTE_MAX_MASK_SIDE / max(height, width, 1))
+    if scale < 1.0:
+        coverage = np.asarray(
+            Image.fromarray(coverage).resize(
+                (max(1, int(round(width * scale))), max(1, int(round(height * scale)))),
+                RESAMPLE_NEAREST,
+            )
+        )
+    foreground = coverage >= SILHOUETTE_MASK_THRESHOLD
+    foreground_fraction = float(foreground.mean())
+    if foreground_fraction < SILHOUETTE_MIN_FOREGROUND:
+        raise CompareError(
+            f"{where} mask image {path} has no usable foreground (foreground fraction "
+            f"{foreground_fraction:.4f} < {SILHOUETTE_MIN_FOREGROUND})"
+        )
+    if foreground_fraction > SILHOUETTE_MAX_FOREGROUND:
+        raise CompareError(
+            f"{where} mask image {path} covers almost the whole image (foreground fraction "
+            f"{foreground_fraction:.4f} > {SILHOUETTE_MAX_FOREGROUND}); leave background around "
+            "the silhouette"
+        )
+    info: dict[str, Any] = {
+        "maskSource": SILHOUETTE_EXPLICIT_MASK_SOURCE,
+        "maskPath": path,
+        "maskWidth": int(original_width),
+        "maskHeight": int(original_height),
+        "foregroundFraction": _round_metric(foreground_fraction),
+        "threshold": SILHOUETTE_MASK_THRESHOLD,
+        "channel": channel,
+        "sizeMatchesImage": (original_width, original_height)
+        == (int(image_size[0]), int(image_size[1])),
+    }
+    return foreground, info
+
+
 def _normalized_silhouette_mask(mask: np.ndarray) -> np.ndarray | None:
     """Crop to the mask bbox, scale uniformly to fit the canvas, then centre it."""
     ys, xs = np.nonzero(mask)
@@ -415,11 +516,27 @@ def _mask_boundary(mask: np.ndarray) -> np.ndarray:
 
 
 def _compare_silhouettes(
-    reference: Image.Image, render: Image.Image
+    reference: Image.Image,
+    render: Image.Image,
+    reference_explicit: tuple[np.ndarray, dict[str, Any]] | None = None,
+    render_explicit: tuple[np.ndarray, dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], np.ndarray | None, np.ndarray | None]:
-    """Compare bbox-normalized foreground silhouettes; return (report, normalized masks)."""
-    reference_mask, reference_info = _foreground_mask(reference)
-    render_mask, render_info = _foreground_mask(render)
+    """Compare bbox-normalized foreground silhouettes; return (report, normalized masks).
+
+    A supplied (explicit) mask tuple takes precedence over the automatic border/GrabCut
+    heuristic for that side. Explicit and automatic masks both go through the same
+    bbox-normalization, IoU and boundary-distance computation.
+    """
+    if reference_explicit is not None:
+        reference_mask, reference_info = reference_explicit
+        reference_info = dict(reference_info)
+    else:
+        reference_mask, reference_info = _foreground_mask(reference)
+    if render_explicit is not None:
+        render_mask, render_info = render_explicit
+        render_info = dict(render_info)
+    else:
+        render_mask, render_info = _foreground_mask(render)
     result: dict[str, Any] = {
         "available": False,
         "alignment": "bbox-normalized",
@@ -465,10 +582,20 @@ def _compare_silhouettes(
         (distance_to_reference[render_boundary].mean() + distance_to_render[reference_boundary].mean()) / 2.0
     )
 
+    reference_source = reference_info.get("maskSource")
+    render_source = render_info.get("maskSource")
+    if reference_source == SILHOUETTE_EXPLICIT_MASK_SOURCE and render_source == SILHOUETTE_EXPLICIT_MASK_SOURCE:
+        mask_source = SILHOUETTE_EXPLICIT_MASK_SOURCE
+    elif SILHOUETTE_EXPLICIT_MASK_SOURCE in (reference_source, render_source):
+        mask_source = "mixed"
+    else:
+        # Automatic-mask reports keep their historical top-level value; per-side
+        # `reference.maskSource` / `render.maskSource` still name GrabCut fallbacks.
+        mask_source = "border-background"
     result.update(
         {
             "available": True,
-            "maskSource": "border-background",
+            "maskSource": mask_source,
             "iou": _round_metric(iou),
             "boundaryMeanPx": _round_metric(boundary_mean, 3),
             "areaRatio": _round_metric(area_ratio),
@@ -738,12 +865,11 @@ def _abspath(value: str) -> str:
     return os.path.abspath(value)
 
 
-def _require_path(value: Any, where: str) -> str:
-    if not isinstance(value, str):
+def _require_path(value: Any, where: str, base_dir: str | None = None) -> str:
+    if not isinstance(value, str) or not value.strip():
         raise CompareError(f"{where} must be a non-empty string path")
-    if not value.strip():
-        raise CompareError(f"{where} must be a non-empty string path")
-    return _abspath(value)
+    candidate = value if os.path.isabs(value) else os.path.join(base_dir, value) if base_dir else value
+    return _abspath(candidate)
 
 
 def _clean_label(value: Any, where: str, fallback: str) -> str:
@@ -762,10 +888,10 @@ def _parse_json_arg(raw: str, flag: str) -> Any:
         raise CompareError(f"{flag} is not valid JSON: {exc}") from None
 
 
-def _parse_pairs(raw: str) -> list[dict[str, str]]:
+def _parse_pairs(raw: str, base_dir: str | None = None) -> list[dict[str, str]]:
     data = _parse_json_arg(raw, "--pairs-json")
     if not isinstance(data, list):
-        raise CompareError("--pairs-json must be a JSON array of {reference, render, label?} objects")
+        raise CompareError("--pairs-json must be a JSON array of {reference, render, label?, referenceMask?, renderMask?} objects")
     if len(data) == 0:
         raise CompareError("--pairs-json must contain at least 1 pair (got 0)")
     if len(data) > MAX_PAIRS:
@@ -775,17 +901,20 @@ def _parse_pairs(raw: str) -> list[dict[str, str]]:
         where = f"pairs[{index}]"
         if not isinstance(entry, dict):
             raise CompareError(f"{where} must be an object with reference and render paths")
-        pairs.append(
-            {
-                "reference": _require_path(entry.get("reference"), f"{where}.reference"),
-                "render": _require_path(entry.get("render"), f"{where}.render"),
-                "label": _clean_label(entry.get("label"), f"{where}.label", f"Pair {index + 1}"),
-            }
-        )
+        pair = {
+            "reference": _require_path(entry.get("reference"), f"{where}.reference", base_dir),
+            "render": _require_path(entry.get("render"), f"{where}.render", base_dir),
+            "label": _clean_label(entry.get("label"), f"{where}.label", f"Pair {index + 1}"),
+        }
+        for mask_field in ("referenceMask", "renderMask"):
+            mask_value = entry.get(mask_field)
+            if mask_value is not None:
+                pair[mask_field] = _require_path(mask_value, f"{where}.{mask_field}", base_dir)
+        pairs.append(pair)
     return pairs
 
 
-def _parse_gallery(raw: str) -> list[dict[str, str]]:
+def _parse_gallery(raw: str, base_dir: str | None = None) -> list[dict[str, str]]:
     data = _parse_json_arg(raw, "--gallery-json")
     if not isinstance(data, list):
         raise CompareError("--gallery-json must be a JSON array of {path, label?} objects")
@@ -800,7 +929,7 @@ def _parse_gallery(raw: str) -> list[dict[str, str]]:
             raise CompareError(f"{where} must be an object with a path field")
         images.append(
             {
-                "path": _require_path(entry.get("path"), f"{where}.path"),
+                "path": _require_path(entry.get("path"), f"{where}.path", base_dir),
                 "label": _clean_label(entry.get("label"), f"{where}.label", f"Image {index + 1}"),
             }
         )
@@ -824,6 +953,31 @@ def _image_report(entry: dict[str, Any]) -> dict[str, Any]:
         "height": entry["height"],
         "metrics": entry["metrics"],
     }
+
+
+def _load_pair_explicit_mask(
+    pair: dict[str, str],
+    side: str,
+    index: int,
+    image_entry: dict[str, Any],
+    warnings: list[str],
+) -> tuple[np.ndarray, dict[str, Any]] | None:
+    """Load one optional explicit mask for a pair and record a size-mismatch warning."""
+    field = side + "Mask"
+    mask_path = pair.get(field)
+    if mask_path is None:
+        return None
+    explicit = _load_explicit_mask(
+        mask_path, f"pairs[{index}].{field}", (image_entry["width"], image_entry["height"])
+    )
+    info = explicit[1]
+    if not info["sizeMatchesImage"]:
+        warnings.append(
+            f"pairs[{index}].{field} is {info['maskWidth']}x{info['maskHeight']} "
+            f"but the {side} image is {image_entry['width']}x{image_entry['height']}; "
+            "the mask is bbox-normalized, so verify it belongs to that image"
+        )
+    return explicit
 
 
 def _write_atomic(path: str, data: bytes, label: str) -> None:
@@ -867,15 +1021,21 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     if os.path.normcase(out_path) == os.path.normcase(report_path):
         raise CompareError("--out and --report must point to different files")
     overlay_dir = _abspath(args.overlay_dir) if getattr(args, "overlay_dir", None) else None
+    project_dir = _abspath(args.project_dir) if getattr(args, "project_dir", None) else None
     sheet_stem = os.path.splitext(os.path.basename(out_path))[0]
 
     if args.pairs_json is not None:
-        pairs = _parse_pairs(args.pairs_json)
+        pairs = _parse_pairs(args.pairs_json, project_dir)
         loaded_pairs: list[dict[str, Any]] = []
+        warnings: list[str] = []
         for index, pair in enumerate(pairs):
             reference = _load_image_entry(pair["reference"], f"pairs[{index}].reference")
             render = _load_image_entry(pair["render"], f"pairs[{index}].render")
-            silhouette, reference_mask, render_mask = _compare_silhouettes(reference["image"], render["image"])
+            reference_explicit = _load_pair_explicit_mask(pair, "reference", index, reference, warnings)
+            render_explicit = _load_pair_explicit_mask(pair, "render", index, render, warnings)
+            silhouette, reference_mask, render_mask = _compare_silhouettes(
+                reference["image"], render["image"], reference_explicit, render_explicit
+            )
             if overlay_dir is not None and silhouette.get("available") and reference_mask is not None and render_mask is not None:
                 overlay_path = os.path.join(overlay_dir, f"{sheet_stem}-silhouette-{index + 1:02d}.png")
                 buffer = io.BytesIO()
@@ -901,10 +1061,11 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
                 }
                 for index, item in enumerate(loaded_pairs, start=1)
             ],
+            "warnings": warnings,
             "note": METRICS_NOTE,
         }
     else:
-        images = _parse_gallery(args.gallery_json)
+        images = _parse_gallery(args.gallery_json, project_dir)
         loaded_images: list[dict[str, Any]] = []
         for index, item in enumerate(images):
             loaded = _load_image_entry(item["path"], f"images[{index}].path")
@@ -929,6 +1090,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
                 }
                 for index, item in enumerate(loaded_images, start=1)
             ],
+            "warnings": [],
             "note": METRICS_NOTE,
         }
 
@@ -948,11 +1110,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out", required=True, metavar="JPG", help="output comparison sheet path (JPEG)")
     parser.add_argument("--report", required=True, metavar="JSON", help="output report JSON path")
     group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--pairs-json", metavar="JSON", help="JSON array of 1..6 {label?, reference, render} pairs")
+    group.add_argument("--pairs-json", metavar="JSON", help="JSON array of 1..6 {label?, reference, render, referenceMask?, renderMask?} pairs")
     group.add_argument("--gallery-json", metavar="JSON", help="JSON array of 1..12 {label?, path} images")
     parser.add_argument("--panel-width", type=int, default=DEFAULT_PANEL_WIDTH, metavar="PX", help="panel width (default 640)")
     parser.add_argument("--panel-height", type=int, default=DEFAULT_PANEL_HEIGHT, metavar="PX", help="panel height (default 480)")
     parser.add_argument("--overlay-dir", metavar="DIR", help="optional directory for silhouette PNG overlays (green=reference only, pink=render only)")
+    parser.add_argument("--project-dir", metavar="DIR", help="resolve relative image and mask paths against this directory (default: current working directory)")
     return parser
 
 

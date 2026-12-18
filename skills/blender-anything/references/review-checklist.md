@@ -8,6 +8,10 @@ Use this after every build, not only at the end. The goal is to correct the most
 - The previews are orthographic and auto-framed: Workbench by default, or EEVEE with `engine: "eevee"`. They are not the reference camera and not a beauty render. Compare structure, proportions, count and colour — not camera perspective.
 - After the QA form is right, you can request a beauty check with `lookdev: true` on `render`: three temporary area lights, neutral world/floor, EEVEE + AgX. It is a look preview for surface/material reads, never evidence for geometry; scene lights/world are bypassed only for that render.
 - Check obvious defects first: missing objects, extra objects, floating parts, wrong ground contact, inverted orientation, wrong material colour, clipping.
+- Read `build.stats.qualityAudit` warnings (empty scene/mesh, no materials, >2M triangles, zero triangles, invalid bounds, unlinked objects). They are advisory, never a score; fix real issues instead of chasing the check count.
+- Optional QA passes: `qa_style: "clay"` isolates form/silhouette, `qa_style: "wire"` shows topology. They write `clay-iso`/`wire-iso` names, do not overwrite normal views and cannot combine with lookdev. Use them before judging materials.
+- Optional local-HDRI lookdev (`lookdev_hdri`) is a look check only, never geometry/reference evidence. For PBR starting values and sRGB→linear conversion see `pbr-values.md`.
+- `review action="palette"` samples reference colours and returns `planEvidence` suggestions. It never writes `plan.json`; paste only what the image supports as `estimated` evidence.
 
 ## 2. Make a comparison sheet
 
@@ -29,6 +33,12 @@ A sheet accepts at most six pairs. More than one call is fine. Inspect `sheetPat
 The tool's report numbers (mean luminance, contrast, edge density and colour means) only describe pixels. Lighting and background alter them; never quote them as model accuracy.
 
 When `compare` returns `silhouette.available: true`, open its overlay(s) `reviews/compare-NN-silhouette-NN.png`: **grey = overlap, green = reference only (missing), pink = render only (extra)**. Masks are cropped to their bounding box and uniformly scaled to one 256×256 canvas (bbox-normalized), so they are useful for outline/proportion differences, not for camera alignment or a pass/fail score. When a light object sits on a light backdrop, the mask may come from the border-seeded GrabCut fallback (`maskSource: grabcut-border-seeded`); verify its overlay edge before relying on it. Use a near-uniform background reference when you need a trustworthy mask; if `available: false`, don't interpret it. Fix the largest green or pink region first, then rebuild and compare again.
+
+### Extra evidence and independent review
+
+- **Explicit masks:** add `referenceMask`/`renderMask` paths to a pair when the automatic border/GrabCut mask is unreliable. One mask overrides that side only (`maskSource: "mixed"`); both give `"explicit-mask"`. Masks are still bbox-normalized shape diagnostics, not same-camera accuracy.
+- **Independent critic:** after a compare, call `review action="critic_prepare"` with pairs. Give the resulting `reviews/critic-NN/` folder to a fresh reviewer/model — it contains only byte-copied reference/render images, rubric and manifest hashes (no plan, ledger, labels or iteration). Record its structured P0–P3 verdict (with packet-local evidence files) via `review action="critic_record"`. It is a visual-review record, not a gate or score.
+- **Relative-only grader:** `review action="grade"` computes SSIM by default (LPIPS/CLIP only when requested and installed, otherwise soft-skipped) and records same-pair cross-iteration history. Compare deltas only for the same pair; treat them as weak relative diagnostics, never fidelity, accuracy or a pass line.
 
 ### Mesh QA checklist
 

@@ -38,6 +38,10 @@ function knownReferenceIds(reference) {
     if (sheet?.videoId) ids.add(sheet.videoId)
     if (sheet?.path) ids.add(sheet.path)
   }
+  for (const grid of Array.isArray(derived.grids) ? derived.grids : []) {
+    if (grid?.id) ids.add(grid.id)
+    if (grid?.path) ids.add(grid.path)
+  }
   return ids
 }
 
@@ -119,6 +123,23 @@ export function validatePlan(plan, reference = null) {
     }
   }
 
+  if (plan.reconstruction !== undefined) {
+    const reconstruction = plan.reconstruction
+    if (!isRecord(reconstruction)) errors.push('plan.reconstruction must be an object describing an external reconstruction or camera-solve input')
+    else {
+      if (!['mesh', 'point-cloud', 'depth', 'camera-solve', 'other'].includes(reconstruction.kind)) errors.push('plan.reconstruction.kind must be one of: mesh, point-cloud, depth, camera-solve, other')
+      if (!nonEmptyString(reconstruction.source)) errors.push('plan.reconstruction.source must name the external tool, dataset, author or other origin')
+      if (!CONFIDENCE_LEVELS.includes(reconstruction.confidence)) errors.push('plan.reconstruction.confidence must be one of: ' + CONFIDENCE_LEVELS.join(', '))
+      if (reconstruction.method !== undefined && !nonEmptyString(reconstruction.method)) errors.push('plan.reconstruction.method must be a non-empty string when present')
+      if (reconstruction.license !== undefined && !nonEmptyString(reconstruction.license)) errors.push('plan.reconstruction.license must be a non-empty string when present')
+      else if (nonEmptyString(reconstruction.source) && reconstruction.source !== 'self-authored') warnings.push('plan.reconstruction.license is missing; record the external tool/dataset license before relying on it')
+      if (reconstruction.notes !== undefined && typeof reconstruction.notes !== 'string') errors.push('plan.reconstruction.notes must be a string when present')
+      if (reconstruction.files !== undefined) {
+        if (!Array.isArray(reconstruction.files) || reconstruction.files.some((file) => typeof file !== 'string' || file.trim().length === 0 || /^[A-Za-z]:[\\/]/.test(file) || file.startsWith('/') || file.split(/[\\/]/).includes('..'))) errors.push('plan.reconstruction.files must be an array of relative paths inside the project (no absolute paths or .. segments)')
+      }
+    }
+  }
+
   if (plan.assumptions !== undefined) {
     if (!Array.isArray(plan.assumptions) || plan.assumptions.some((item) => typeof item !== 'string')) errors.push('plan.assumptions must be an array of strings')
   }
@@ -179,6 +200,17 @@ export function renderPlanMarkdown(plan) {
     if (plan.camera.sensor_width_mm !== undefined) lines.push(`- Sensor width: ${escapeTable(plan.camera.sensor_width_mm)} mm`)
     lines.push(`- Confidence: ${escapeTable(plan.camera.confidence)}; source: ${escapeTable(plan.camera.source)}`)
     if (plan.camera.notes) lines.push(`- Notes: ${escapeTable(plan.camera.notes)}`)
+    lines.push('')
+  }
+  if (isRecord(plan.reconstruction)) {
+    lines.push('## External reconstruction provenance (optional)')
+    lines.push('')
+    lines.push(`- Kind: ${escapeTable(plan.reconstruction.kind || '(not set)')}; confidence: ${escapeTable(plan.reconstruction.confidence || '(not set)')}`)
+    lines.push(`- Source: ${escapeTable(plan.reconstruction.source || '(not set)')}`)
+    if (plan.reconstruction.method) lines.push(`- Method: ${escapeTable(plan.reconstruction.method)}`)
+    if (plan.reconstruction.license) lines.push(`- License: ${escapeTable(plan.reconstruction.license)}`)
+    if (Array.isArray(plan.reconstruction.files) && plan.reconstruction.files.length > 0) lines.push(`- Files: ${escapeTable(plan.reconstruction.files.join(', '))}`)
+    if (plan.reconstruction.notes) lines.push(`- Notes: ${escapeTable(plan.reconstruction.notes)}`)
     lines.push('')
   }
   if (Array.isArray(plan.assumptions) && plan.assumptions.length > 0) {

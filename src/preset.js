@@ -55,9 +55,10 @@ export function validateReviewPreset(raw) {
       else step.pairs.forEach((pair, pairIndex) => {
         const pw = where + '.pairs[' + pairIndex + ']'
         if (!isRecord(pair)) { errors.push(pw + ' must be an object'); return }
-        rejectUnknown(pair, ['reference', 'render', 'label'], pw, errors)
+        rejectUnknown(pair, ['reference', 'render', 'label', 'referenceMask', 'renderMask'], pw, errors)
         if (typeof pair.reference !== 'string' || pair.reference.trim().length === 0) errors.push(pw + '.reference must be a non-empty string')
         if (typeof pair.render !== 'string' || pair.render.trim().length === 0) errors.push(pw + '.render must be a non-empty string')
+        for (const maskField of ['referenceMask', 'renderMask']) if (pair[maskField] !== undefined && (typeof pair[maskField] !== 'string' || pair[maskField].trim().length === 0)) errors.push(pw + '.' + maskField + ' must be a non-empty path string when present')
         if (pair.label !== undefined && (typeof pair.label !== 'string' || pair.label.length > 120)) errors.push(pw + '.label must be a string of at most 120 characters')
       })
     } else if (step.action === 'render_views') {

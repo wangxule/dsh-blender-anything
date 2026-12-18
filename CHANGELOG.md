@@ -2,6 +2,34 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] — 2026-12-18
+
+### Added — video P2 depth
+- **Single-pass FFmpeg extraction** for all video targets (split/trim/showinfo), with the legacy per-target `-ss` path as a fallback; `frameExtraction` records which path ran and timing keeps the midpoint/safe-limit contract.
+- **Actual source PTS.** `timeSeconds` stays the requested target; `timeConfidence` (`pts`/`seek`/`stepped`/`opencv-seek`/`opencv-sequential`) says how the frame was obtained and `sourceTimeSeconds` records actual PTS when known (`seekSeconds` for stepped fallback).
+- **VFR metadata and warnings**: `avgFrameRate`, `rFrameRate`, `variableFrameRate` (warning when rates differ >5%), and an OpenCV timing-not-PTS-verified warning.
+- **Contact-sheet pagination**: 18 cells per page; page 1 keeps `references/contact-sheets/video-01.jpg`, later pages `video-01-02.jpg`, …; every sheet has `page`, `pageCount`, `frameIds`. Review lookup maps a video id to its first page and exposes grid references.
+- **`include_edges`** adds first/last video targets. **`measurement_grid`** writes 100px labelled coordinate grids under `references/grids/` and `derived.grids` entries usable as evidence ids.
+
+### Added — QA and lighting depth
+- **PBR reference and helper**: `skills/blender-anything/references/pbr-values.md` (linear vs sRGB, metals/dielectrics, transmission/emission, palette/QA/HDRI guidance) and build-template `srgb_to_linear`/`hex_to_linear` plus material transmission/emission parameters.
+- **Reference palette sampler** `review action=palette`: median RGB from normalized regions and/or dominant non-background swatches; sRGB→linear, suggested base colour/roughness, uniformity, plan-evidence snippets; writes `reviews/palette-NN.json`, never edits plan.json.
+- **Clay/wire QA passes** `qa_style: "clay"|"wire"`: style-prefixed views (`clay-iso`, `wire-iso`), workbench forced, conflict with lookdev rejected, normal renders not overwritten.
+- **Advisory quality audit** `stats.qualityAudit`: empty scene/mesh, no materials, triangle-high/zero, bad bounds, unlinked objects; warnings prefixed and never blocking/scoring.
+- **Optional local-HDRI lookdev** `lookdev_hdri`: local equirectangular file (no network), only temporary world swapped, report fields and soft decode fallback.
+
+### Added — review depth and provenance
+- **Explicit silhouette masks** `referenceMask`/`renderMask` in compare pairs; validated alpha/luma masks override auto per side (`explicit-mask` / `mixed`), size mismatch warning; same bbox-normalized pipeline.
+- **Blind independent critic**: `review action=critic_prepare` writes immutable `reviews/critic-NN/` packets (pictures + rubric + hashes only; no labels/plan/ledger); `critic_record` validates packet-local evidence and stores `reviews/critic-verdicts.json`.
+- **Optional relative-only grader** `review action=grade`: SSIM default (Pillow/NumPy), LPIPS/CLIP only when requested and installed (otherwise soft-skipped), same-pair across-iteration comparisons/history; no fidelity label or threshold, never a gate.
+- **External provenance**: optional `plan.reconstruction` (kind/source/confidence/license/method/files/notes) validation and Markdown; `docs/external-tools.md`; optional `scripts/optional-gltf-validator.mjs` (soft-skip without `gltf-validator`) and `npm run optional:gltf`.
+- Status now exposes `criticReview` and `graderHistory`; diagnostic review actions write their own review artifacts without changing plan/project timeline/acceptance.
+
+### Verification
+- Node **79** tests across 22 files; Python **105** tests (40 media, 16 compare, 29 Blender, 14 palette, 6 grader) in ~120 s; `npm run validate` 128 passed.
+- E2E adds qualityAudit, clay/wire QA renders, palette sampling (plan untouched), SSIM grader history and a blind critic packet + recorded verdict, plus all prior 0.4.x/0.5.x checks (refcam, recipe, preset, ledger, BUILD_BUSY).
+- Docs updated: READMEs, usage, architecture (new palette/critic/grader modules), testing, tool reference, SKILL, review checklist, plan-and-evidence, development plan, external-tools, NOTICE.
+
 ## [0.5.0] — 2026-12-18
 
 ### Added
@@ -120,6 +148,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - An original desk-lamp reference bundle (video, high-resolution stills, source `.blend`), an example plan and build, and a repeatable end-to-end test.
 - Bilingual README, architecture and usage guides, security policy, contribution guide, code of conduct, issue and PR templates, and CI.
 
+[0.6.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.6.0
 [0.5.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.5.0
 [0.4.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.4.0
 [0.3.3]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.3

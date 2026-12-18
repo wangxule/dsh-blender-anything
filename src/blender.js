@@ -58,6 +58,36 @@ export function validateLookdev(lookdev, fallback) {
   return value
 }
 
+/** Supported opt-in QA shading passes for build and render. */
+export const QA_STYLES = ['clay', 'wire']
+
+/** Resolve the optional QA shading pass; null/undefined means normal rendering. */
+export function validateQaStyle(qaStyle, fallback = null) {
+  const value = qaStyle === undefined ? fallback : qaStyle
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string' || !QA_STYLES.includes(value)) {
+    throw new Error(`qaStyle must be one of ${QA_STYLES.join(', ')} or null; got ${JSON.stringify(qaStyle)}`)
+  }
+  return value
+}
+
+const LOOKDEV_HDRI_EXTENSIONS = ['.hdr', '.exr', '.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff']
+
+/** Resolve an optional local HDRI path for the lookdev world (never downloaded). */
+export function validateLookdevHdri(lookdevHdri, projectDir) {
+  if (lookdevHdri === undefined || lookdevHdri === null || lookdevHdri === '') return null
+  if (typeof lookdevHdri !== 'string') throw new Error(`lookdevHdri must be a local file path string; got ${JSON.stringify(lookdevHdri)}`)
+  const value = lookdevHdri.trim()
+  if (!value) throw new Error('lookdevHdri must be a non-empty local file path')
+  const candidate = path.isAbsolute(value) ? path.resolve(value) : path.resolve(projectDir, value)
+  if (!existsSync(candidate) || !statSync(candidate).isFile()) throw new Error(`lookdevHdri file not found: ${candidate}`)
+  const extension = path.extname(candidate).toLowerCase()
+  if (!LOOKDEV_HDRI_EXTENSIONS.includes(extension)) {
+    throw new Error(`lookdevHdri must be a local equirectangular image (${LOOKDEV_HDRI_EXTENSIONS.join(', ')}); got ${JSON.stringify(extension || 'no extension')}`)
+  }
+  return candidate
+}
+
 function statsFromReport(report) {
   return isRecord(report?.stats) ? report.stats : null
 }
@@ -75,12 +105,14 @@ export async function doctorAction(config, options = {}) {
   return { ...result, action: 'doctor', ...(projectDir ? { projectDir } : {}) }
 }
 
-async function renderSceneInternal({ projectDir, project, blendFile, views, size, iteration, engine, lookdev = false, config, signal, logPath }) {
+async function renderSceneInternal({ projectDir, project, blendFile, views, size, iteration, engine, lookdev = false, qaStyle = null, lookdevHdri = null, config, signal, logPath }) {
   const runtime = await requireRuntime(config, projectDir, signal)
   const renderDir = path.join(projectPaths(projectDir).rendersDir, iterationLabel(iteration))
   await mkdir(renderDir, { recursive: true })
   const args = ['-b', '--factory-startup', blendFile, '--python-exit-code', '1', '-P', scriptPath('ba_blender.py'), '--', 'render', '--outdir', renderDir, '--views', views.join(','), '--size', String(size), '--engine', engine]
   if (lookdev) args.push('--lookdev')
+  if (lookdevHdri) args.push('--lookdev-hdri', lookdevHdri)
+  if (qaStyle) args.push('--qa-style', qaStyle)
   if (views.includes('refcam')) {
     const plan = await readPlan(projectDir)
     if (!isRecord(plan?.camera)) {
@@ -109,6 +141,8 @@ async function renderSceneInternal({ projectDir, project, blendFile, views, size
     report,
     engineId: isRecord(report) ? (report.engine ?? null) : null,
     lookdev: isRecord(report) ? report.lookdev === true : false,
+    qaStyle: isRecord(report) ? (report.qaStyle ?? qaStyle ?? null) : (qaStyle ?? null),
+    lookdevHdri: isRecord(report) ? (report.lookdevHdri ?? lookdevHdri ?? null) : (lookdevHdri ?? null),
     stats: statsFromReport(report),
     warnings,
     logPath,
@@ -121,7 +155,7 @@ async function renderSceneInternal({ projectDir, project, blendFile, views, size
 }
 
 export async function buildAction(options) {
-  const { rawProjectDir, script = 'build.py', autoRender = true, views, size, engine, lookdev, timeoutMs, config, signal } = options
+  const { rawProjectDir, script = 'build.py', autoRender = true, views, size, engine, lookdev, qaStyle, lookdevHdri, timeoutMs, config, signal } = options
   const projectDir = await ensureProjectDir(rawProjectDir)
   const project = await loadProject(projectDir)
   if (!project) throw new Error(`No project.json in ${projectDir}. Call blender_anything_ingest first to create the project.`)
@@ -130,8 +164,14 @@ export async function buildAction(options) {
   const effectiveViews = validateViews(views, config.renderViews)
   const effectiveSize = validateSize(size, config.renderSize)
   const requestedEngine = validateEngine(engine, config.renderEngine)
-  const useLookdev = validateLookdev(lookdev, config.renderLookdev)
-  const effectiveEngine = useLookdev ? 'eevee' : requestedEngine
+  const useQaStyle = validateQaStyle(qaStyle, config.renderQaStyle)
+  const hdriPath = validateLookdevHdri(lookdevHdri, projectDir)
+  const requestedLookdev = validateLookdev(lookdev, config.renderLookdev)
+  if (useQaStyle && (requestedLookdev || hdriPath !== null)) {
+    throw new Error(`qaStyle '${useQaStyle}' cannot be combined with lookdev: a QA pass uses Workbench shading and ignores scene lighting. Run the QA pass without lookdev or lookdevHdri.`)
+  }
+  const useLookdev = requestedLookdev || hdriPath !== null
+  const effectiveEngine = useQaStyle ? 'workbench' : (useLookdev ? 'eevee' : requestedEngine)
   const timeoutSeconds = timeoutMs === undefined ? config.blenderTimeoutSeconds : Math.ceil(timeoutMs / 1000)
   if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 3600) throw new Error('timeout_ms must be between 1000 and 3600000')
   const runtime = await requireRuntime(config, projectDir, signal)
@@ -165,11 +205,13 @@ export async function buildAction(options) {
   const parsed = parseBaResult(proc.stdout)
   const parsedWarnings = Array.isArray(parsed?.warnings) ? parsed.warnings.filter((warning) => typeof warning === 'string') : []
   const warnings = [...parsedWarnings]
+  if (useQaStyle && autoRender && requestedEngine !== 'workbench') warnings.push(`qaStyle '${useQaStyle}' uses the Workbench engine; ignored the requested engine '${requestedEngine}' for this QA pass.`)
   const buildOk = proc.exitCode === 0 && parsed?.ok === true && existsSync(paths.sceneBlend)
   let renderResult = null
   if (buildOk && autoRender) {
     renderResult = await renderSceneInternal({
       projectDir, project, blendFile: paths.sceneBlend, views: effectiveViews, size: effectiveSize, engine: effectiveEngine, lookdev: useLookdev,
+      qaStyle: useQaStyle, lookdevHdri: hdriPath,
       iteration: nextIteration, config, signal, logPath: path.join(runDir, 'render.log'),
     })
     warnings.push(...renderResult.warnings)
@@ -188,6 +230,8 @@ export async function buildAction(options) {
     engine: effectiveEngine,
     engineId: renderResult?.engineId ?? null,
     lookdev: useLookdev,
+    lookdevHdri: hdriPath,
+    qaStyle: useQaStyle,
     warnings,
   }
   if (buildOk) {
@@ -206,33 +250,36 @@ export async function buildAction(options) {
       exitCode: proc.exitCode, timedOut: proc.timedOut, durationMs,
       logPath, logTail: tailText((proc.stdout || '') + '\n' + (proc.stderr || ''), 3500),
       scenePath: paths.sceneBlend, renderDir: null, reportPath: null, renders: [], stats: null, warnings,
-      engine: effectiveEngine, engineId: null, lookdev: useLookdev,
+      engine: effectiveEngine, engineId: null, lookdev: useLookdev, lookdevHdri: hdriPath, qaStyle: useQaStyle,
       nextSteps: [`Read the build log at ${logPath} for the traceback.`, 'Fix build.py, then call blender_anything_run action=build again.'],
     }
   }
   const statsText = stats ? ` ${stats.objectCount} objects, ${stats.triangleCount} triangles.` : ''
   const audit = stats && isRecord(stats.meshAudit) ? stats.meshAudit : null
   const auditText = audit ? (audit.ok ? ' Mesh QA clean.' : ` Mesh QA: ${Array.isArray(audit.warnings) ? audit.warnings.length : 0} warning(s).`) : ''
-  const lookdevText = useLookdev && renderResult?.ok ? ' Lookdev studio rig used (temporary).' : ''
+  const lookdevText = useLookdev && renderResult?.ok ? (hdriPath ? ' Lookdev studio rig used (temporary) with a local HDRI world.' : ' Lookdev studio rig used (temporary).') : ''
+  const qaNames = useQaStyle ? effectiveViews.map((view) => `${useQaStyle}-${view}`) : []
+  const qaText = useQaStyle && renderResult?.ok ? ` QA pass: ${useQaStyle} shading; style-prefixed view names ${qaNames.join(', ')}.` : ''
   const renderText = renderResult && renderResult.ok ? ` Rendered ${renderResult.renders.length} view(s) to ${renderResult.renderDir}.` : (autoRender ? ' Preview render did not complete; see warnings.' : ' Automatic preview render was skipped.')
   const nextSteps = []
   if (audit && audit.ok === false) nextSteps.push('Review the meshAudit warnings (non-manifold edges, degenerate faces, loose vertices, materials, negative scale) and fix build.py before export.')
   if (renderResult && renderResult.ok) {
     nextSteps.push(`Inspect the new renders with read_image: ${renderResult.renders.map((r) => r.path).join(', ')}`)
+    if (useQaStyle) nextSteps.push(`Compare the QA pass by view name: ${qaNames.join(', ')} (for example { reference: "image-01", render: "${qaNames[0]}" }). QA renders replace latestBuild.renders for this iteration; normal render files are untouched on disk.`)
     nextSteps.push('Call blender_anything_review action=compare with reference/render pairs to build a side-by-side sheet before changing the model again.')
   } else if (autoRender) {
     nextSteps.push('Call blender_anything_run action=render after fixing the render problem, or inspect the log.')
   }
   return {
     ok: true, action: 'build', projectDir, runId, iteration: nextIteration, script: scriptFile, scriptSha256, scriptSnapshot: scriptSnapshotPath,
-    summary: `Build iteration ${nextIteration} succeeded in ${formatDuration(durationMs)}.${statsText}${auditText}${renderText}${lookdevText}`,
+    summary: `Build iteration ${nextIteration} succeeded in ${formatDuration(durationMs)}.${statsText}${auditText}${renderText}${lookdevText}${qaText}`,
     exitCode: proc.exitCode, timedOut: false, durationMs, logPath,
     scenePath: paths.sceneBlend,
     renderDir: renderResult?.renderDir || null,
     reportPath: renderResult?.reportPath || null,
     renders: renderResult?.renders?.map((r) => r.path) || [],
     stats, warnings, nextSteps,
-    engine: effectiveEngine, engineId: renderResult?.engineId ?? null, lookdev: useLookdev,
+    engine: effectiveEngine, engineId: renderResult?.engineId ?? null, lookdev: useLookdev, lookdevHdri: hdriPath, qaStyle: useQaStyle,
   }
   } finally {
     await lock.release()
@@ -249,7 +296,7 @@ async function writeTextJson(filePath, value) {
 }
 
 export async function renderAction(options) {
-  const { rawProjectDir, blend, views, size, iteration, engine, lookdev, config, signal } = options
+  const { rawProjectDir, blend, views, size, iteration, engine, lookdev, qaStyle, lookdevHdri, config, signal } = options
   const projectDir = await ensureProjectDir(rawProjectDir)
   const project = await loadProject(projectDir)
   const paths = projectPaths(projectDir)
@@ -257,13 +304,19 @@ export async function renderAction(options) {
   const effectiveViews = validateViews(views, config.renderViews)
   const effectiveSize = validateSize(size, config.renderSize)
   const requestedEngine = validateEngine(engine, config.renderEngine)
-  const useLookdev = validateLookdev(lookdev, config.renderLookdev)
-  const effectiveEngine = useLookdev ? 'eevee' : requestedEngine
+  const useQaStyle = validateQaStyle(qaStyle, config.renderQaStyle)
+  const hdriPath = validateLookdevHdri(lookdevHdri, projectDir)
+  const requestedLookdev = validateLookdev(lookdev, config.renderLookdev)
+  if (useQaStyle && (requestedLookdev || hdriPath !== null)) {
+    throw new Error(`qaStyle '${useQaStyle}' cannot be combined with lookdev: a QA pass uses Workbench shading and ignores scene lighting. Run the QA pass without lookdev or lookdevHdri.`)
+  }
+  const useLookdev = requestedLookdev || hdriPath !== null
+  const effectiveEngine = useQaStyle ? 'workbench' : (useLookdev ? 'eevee' : requestedEngine)
   const chosenIteration = iteration === undefined ? Math.max(1, Number.isInteger(project?.iteration) ? project.iteration : 1) : iteration
   if (!Number.isInteger(chosenIteration) || chosenIteration < 1 || chosenIteration > 999) throw new Error('iteration must be an integer between 1 and 999')
   const runId = newRunId('render')
   const logPath = path.join(paths.runsDir, runId, 'render.log')
-  const result = await renderSceneInternal({ projectDir, project, blendFile, views: effectiveViews, size: effectiveSize, engine: effectiveEngine, lookdev: useLookdev, iteration: chosenIteration, config, signal, logPath })
+  const result = await renderSceneInternal({ projectDir, project, blendFile, views: effectiveViews, size: effectiveSize, engine: effectiveEngine, lookdev: useLookdev, qaStyle: useQaStyle, lookdevHdri: hdriPath, iteration: chosenIteration, config, signal, logPath })
   if (project && project.latestBuild && project.latestBuild.iteration === chosenIteration && result.ok) {
     project.latestBuild.renderDir = path.relative(projectDir, result.renderDir).split(path.sep).join('/')
     project.latestBuild.reportPath = path.relative(projectDir, result.reportPath).split(path.sep).join('/')
@@ -272,27 +325,36 @@ export async function renderAction(options) {
     project.latestBuild.engine = effectiveEngine
     project.latestBuild.engineId = result.engineId
     project.latestBuild.lookdev = useLookdev
+    project.latestBuild.lookdevHdri = hdriPath
+    project.latestBuild.qaStyle = useQaStyle
     await saveProject(projectDir, project)
   }
-  await writeRunSummary(path.dirname(logPath), { action: 'render', ok: result.ok, runId, iteration: chosenIteration, at: nowIso(), engine: effectiveEngine, engineId: result.engineId, renders: result.renders.map((r) => r.path), logPath })
+  await writeRunSummary(path.dirname(logPath), { action: 'render', ok: result.ok, runId, iteration: chosenIteration, at: nowIso(), engine: effectiveEngine, engineId: result.engineId, lookdevHdri: hdriPath, qaStyle: useQaStyle, renders: result.renders.map((r) => r.path), logPath })
+  const warnings = [...result.warnings]
+  if (useQaStyle && requestedEngine !== 'workbench') warnings.push(`qaStyle '${useQaStyle}' uses the Workbench engine; ignored the requested engine '${requestedEngine}' for this QA pass.`)
   if (!result.ok) {
     return {
       ok: false, action: 'render', projectDir, runId, iteration: chosenIteration, logPath,
       summary: `Render failed: ${result.error || 'unknown render error'}.`,
       exitCode: result.exitCode, timedOut: result.timedOut, durationMs: result.durationMs,
-      renderDir: result.renderDir, reportPath: null, renders: [], stats: null, warnings: result.warnings,
+      renderDir: result.renderDir, reportPath: null, renders: [], stats: null, warnings,
       logTail: result.logTail, nextSteps: [`Read ${logPath} for details.`, 'Fix the scene and call blender_anything_run action=render again.'],
-      engine: effectiveEngine, engineId: null, lookdev: useLookdev,
+      engine: effectiveEngine, engineId: null, lookdev: useLookdev, lookdevHdri: hdriPath, qaStyle: useQaStyle,
     }
   }
+  const qaNames = useQaStyle ? effectiveViews.map((view) => `${useQaStyle}-${view}`) : []
+  const lookdevText = useLookdev ? (hdriPath ? ' Lookdev studio rig used (temporary) with a local HDRI world.' : ' Lookdev studio rig used (temporary).') : ''
+  const qaText = useQaStyle ? ` QA pass: ${useQaStyle} shading; style-prefixed view names ${qaNames.join(', ')}.` : ''
+  const nextSteps = [`Inspect the renders with read_image: ${result.renders.map((r) => r.path).join(', ')}`, 'Call blender_anything_review action=compare to compare them with the reference.']
+  if (useQaStyle) nextSteps.push(`Compare the QA pass by view name: ${qaNames.join(', ')} (for example { reference: "image-01", render: "${qaNames[0]}" }). QA renders replace latestBuild.renders for this iteration; normal render files are untouched on disk.`)
   return {
     ok: true, action: 'render', projectDir, runId, iteration: chosenIteration, logPath,
-    summary: `Rendered ${result.renders.length} view(s) for iteration ${chosenIteration} in ${formatDuration(result.durationMs)} to ${result.renderDir}.` + (useLookdev ? ' Lookdev studio rig used (temporary).' : ''),
+    summary: `Rendered ${result.renders.length} view(s) for iteration ${chosenIteration} in ${formatDuration(result.durationMs)} to ${result.renderDir}.${lookdevText}${qaText}`,
     exitCode: result.exitCode, timedOut: false, durationMs: result.durationMs,
     renderDir: result.renderDir, reportPath: result.reportPath, renders: result.renders.map((r) => r.path), stats: result.stats,
-    warnings: result.warnings,
-    engine: effectiveEngine, engineId: result.engineId, lookdev: useLookdev,
-    nextSteps: [`Inspect the renders with read_image: ${result.renders.map((r) => r.path).join(', ')}`, 'Call blender_anything_review action=compare to compare them with the reference.'],
+    warnings,
+    engine: effectiveEngine, engineId: result.engineId, lookdev: useLookdev, lookdevHdri: hdriPath, qaStyle: useQaStyle,
+    nextSteps,
   }
 }
 

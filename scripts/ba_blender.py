@@ -58,6 +58,13 @@ _DEFAULT_BASE_COLOR = (0.8, 0.8, 0.8)
 MESH_AUDIT_AREA_EPSILON = 1e-10
 MESH_AUDIT_VOLUME_EPSILON = 1e-12
 
+# Conservative scene-quality hints shown in build/inspect stats. They are
+# advisory warnings only: never a score, never blocking, never a geometry edit.
+QUALITY_AUDIT_TRIANGLE_HIGH = 2_000_000
+QUALITY_AUDIT_BOUNDS_MIN_EXTENT_M = 0.001
+QUALITY_AUDIT_BOUNDS_MAX_EXTENT_M = 1000.0
+QUALITY_AUDIT_BOUNDS_EPSILON = 1e-6
+
 EXPORT_OPTIONS = {
     "export_format": "GLB",
     "export_apply": True,
@@ -103,6 +110,8 @@ def _build_parser():
     render.add_argument("--engine", default="workbench", help="Render engine: workbench (default) or eevee")
     render.add_argument("--lookdev", action="store_true", help="Use the temporary studio lookdev rig (implies EEVEE; scene lights/world are bypassed for this render)")
     render.add_argument("--refcam-json", default=None, help="Optional JSON camera block for the refcam perspective view (position_m, look_at_m, focal_length_mm, sensor_width_mm?)")
+    render.add_argument("--qa-style", default=None, choices=("clay", "wire"), help="Opt-in QA shading pass: clay (neutral matte single colour) or wire (clear topology wireframe); forces Workbench, cannot be combined with lookdev, and writes style-prefixed files such as clay-iso.png")
+    render.add_argument("--lookdev-hdri", default=None, help="Local equirectangular HDRI image used as the lookdev world environment (implies --lookdev; never downloaded)")
     render.add_argument("--prefix", default="", help="Filename prefix for rendered views")
 
     export = sub.add_parser("export", help="Export the scene as a self-contained GLB")
@@ -489,6 +498,137 @@ def _collect_mesh_audit(mesh_objects, depsgraph, missing_images, warnings):
     }
 
 
+def _collect_quality_audit(scene, all_objects, mesh_objects, bounds, triangle_count, material_count, mesh_audit):
+    """Conservative, advisory scene-quality checks for the build/inspect report.
+
+    Findings are warnings only: this never blocks a build, never edits geometry,
+    and never calculates a score. Checks that depend on scene semantics (for
+    example floating or intersecting parts) are intentionally omitted because
+    they cannot be judged without the plan.
+    """
+    checks = []
+    warnings = []
+    object_count = len(all_objects)
+    mesh_count = len(mesh_objects)
+    counts = mesh_audit.get("counts") if isinstance(mesh_audit, dict) else None
+    counts = counts if isinstance(counts, dict) else {}
+    objects_without_material = int(counts.get("objectsWithoutMaterial") or 0)
+
+    def record(check_id, ok, detail, warning=None):
+        checks.append({"id": check_id, "ok": bool(ok), "detail": detail})
+        if not ok and warning:
+            warnings.append("Quality audit: " + warning)
+
+    record(
+        "empty-scene",
+        object_count > 0,
+        f"{object_count} object(s) in the active scene." if object_count > 0 else "The active scene has 0 objects.",
+        None if object_count > 0 else "the active scene is empty (0 objects); the build script did not create anything.",
+    )
+
+    record(
+        "no-mesh",
+        mesh_count > 0,
+        f"{mesh_count} mesh object(s) in the active scene." if mesh_count > 0 else f"{object_count} object(s) in the active scene, none of them a mesh.",
+        None if mesh_count > 0 else "no mesh objects are in the active scene; there is nothing to render or export.",
+    )
+
+    has_materials = material_count > 0 and objects_without_material < mesh_count
+    if mesh_count == 0:
+        material_warning = None
+    elif material_count == 0:
+        material_warning = f"no materials are defined for {mesh_count} mesh object(s); add Principled BSDF materials for preview colour and export."
+    elif objects_without_material >= mesh_count:
+        material_warning = f"all {mesh_count} mesh object(s) lack a material slot; assign Principled BSDF materials."
+    else:
+        material_warning = None
+    record(
+        "no-materials",
+        mesh_count == 0 or has_materials,
+        f"{material_count} material(s) for {mesh_count} mesh object(s); {objects_without_material} mesh object(s) without a material.",
+        material_warning,
+    )
+
+    record(
+        "triangles-high",
+        triangle_count <= QUALITY_AUDIT_TRIANGLE_HIGH,
+        f"{triangle_count} evaluated triangle(s) (high-count threshold {QUALITY_AUDIT_TRIANGLE_HIGH}).",
+        None if triangle_count <= QUALITY_AUDIT_TRIANGLE_HIGH else f"evaluated triangle count {triangle_count} exceeds {QUALITY_AUDIT_TRIANGLE_HIGH}; check subdivision/array counts or decimate before export.",
+    )
+
+    record(
+        "triangles-zero",
+        mesh_count == 0 or triangle_count > 0,
+        f"{triangle_count} evaluated triangle(s) from {mesh_count} mesh object(s).",
+        "mesh objects exist but the evaluated triangle count is 0 (empty meshes or edge-only geometry)."
+        if mesh_count > 0 and triangle_count == 0
+        else None,
+    )
+
+    flat_axes = []
+    if bounds is not None:
+        flat_axes = [axis for axis in ("X", "Y", "Z") if float(bounds["size"]["XYZ".index(axis)]) <= QUALITY_AUDIT_BOUNDS_EPSILON]
+    bounds_detail = f"bounds size {bounds['size']}." if bounds is not None else "bounds unavailable (no visible mesh)."
+    record(
+        "bounds-zero-size",
+        not flat_axes,
+        bounds_detail,
+        f"scene bounds have zero or near-zero extent along {', '.join(flat_axes)} (size {bounds['size']}); check for a collapsed or flat dimension." if flat_axes else None,
+    )
+
+    if bounds is not None and not flat_axes:
+        extent = max(float(value) for value in bounds["size"])
+        if extent < QUALITY_AUDIT_BOUNDS_MIN_EXTENT_M:
+            scale_ok = False
+            scale_detail = f"longest bounds extent {extent:.3g} m is below {QUALITY_AUDIT_BOUNDS_MIN_EXTENT_M:.3g} m."
+            scale_warning = f"scene bounds span only {extent:.3g} m on the longest axis; this is unusually small for a metre-scale model - check the unit scale."
+        elif extent > QUALITY_AUDIT_BOUNDS_MAX_EXTENT_M:
+            scale_ok = False
+            scale_detail = f"longest bounds extent {extent:.3g} m is above {QUALITY_AUDIT_BOUNDS_MAX_EXTENT_M:.3g} m."
+            scale_warning = f"scene bounds span {extent:.3g} m on the longest axis; this is unusually large for a metre-scale model - check the unit scale."
+        else:
+            scale_ok = True
+            scale_detail = f"longest bounds extent {extent:.3g} m is inside the expected metre range."
+            scale_warning = None
+        record("bounds-scale", scale_ok, scale_detail, scale_warning)
+    else:
+        record("bounds-scale", True, "skipped: no usable bounds to scale-check.")
+
+    scene_names = set()
+    try:
+        scene_names = {obj.name for obj in scene.objects}
+    except Exception:
+        pass
+    unlinked = []
+    try:
+        unlinked = sorted(obj.name for obj in bpy.data.objects if obj.name not in scene_names)
+    except Exception:
+        pass
+    record(
+        "unlinked-objects",
+        not unlinked,
+        f"all {object_count} object(s) are linked to the active scene." if not unlinked else f"{len(unlinked)} object(s) in the file are not linked to the active scene: {', '.join(unlinked[:8])}",
+        None if not unlinked else f"{len(unlinked)} object(s) exist in the file but are not linked to the active scene ({', '.join(unlinked[:8])}); they will not render or export.",
+    )
+
+    return {
+        "ok": not warnings,
+        "warnings": warnings,
+        "checks": checks,
+        "thresholds": {
+            "triangleCountHigh": QUALITY_AUDIT_TRIANGLE_HIGH,
+            "boundsMinExtentM": QUALITY_AUDIT_BOUNDS_MIN_EXTENT_M,
+            "boundsMaxExtentM": QUALITY_AUDIT_BOUNDS_MAX_EXTENT_M,
+            "boundsEpsilon": QUALITY_AUDIT_BOUNDS_EPSILON,
+        },
+        "note": (
+            "Advisory scene-quality hints only: warnings, never a score and never a geometry edit. "
+            "Floating or intersecting parts are deliberately not guessed here; judge those from renders "
+            "and planReconciliation."
+        ),
+    }
+
+
 def _collect_cameras(scene, objects):
     cameras = []
     for obj in objects:
@@ -624,6 +764,11 @@ def collect_scene_report():
     mesh_audit = _collect_mesh_audit(mesh_objects, depsgraph, missing_images, warnings)
     warnings.extend(mesh_audit["warnings"])
 
+    quality_audit = _collect_quality_audit(
+        scene, all_objects, mesh_objects, bounds, triangle_total, len(material_infos), mesh_audit
+    )
+    warnings.extend(quality_audit["warnings"])
+
     report = {
         "ok": True,
         "blenderVersion": bpy.app.version_string,
@@ -642,6 +787,7 @@ def collect_scene_report():
         "collections": _collect_collections(scene),
         "missingImages": missing_images,
         "meshAudit": mesh_audit,
+        "qualityAudit": quality_audit,
         "warnings": warnings,
     }
     return report
@@ -855,6 +1001,125 @@ def _configure_workbench(scene, size, warnings):
     _try_set(scene.view_settings, "gamma", 1.0, warnings, "view_settings.gamma")
 
 
+# ---------------------------------------------------------------------------
+# Opt-in QA shading passes (clay / wire; temporary, never saved)
+# ---------------------------------------------------------------------------
+
+QA_STYLES = ("clay", "wire")
+QA_CLAY_COLOR = (0.62, 0.62, 0.62)
+QA_CLAY_BACKGROUND = (0.82, 0.82, 0.82)
+QA_WIRE_COLOR = (0.045, 0.045, 0.045)
+QA_WIRE_BACKGROUND = (0.93, 0.93, 0.93)
+QA_WIRE_THICKNESS_FACTOR = 0.008
+QA_WIRE_MIN_THICKNESS = 0.0005
+
+QA_STYLE_DESCRIPTIONS = {
+    "clay": "Neutral matte single-colour Workbench studio pass; material colours, textures and scene lights are ignored.",
+    "wire": "Workbench topology wireframe pass; visible meshes are drawn as dark edges (wireframe modifier on temporary copies) on a light background.",
+}
+
+
+def _configure_qa_shading(scene, style, size, warnings):
+    """Configure Workbench shading for an opt-in clay or wire QA pass (in memory only)."""
+    _configure_workbench(scene, size, warnings)
+    shading = scene.display.shading
+    if style == "clay":
+        for attr, value in (
+            ("light", "STUDIO"),
+            ("color_type", "SINGLE"),
+            ("single_color", QA_CLAY_COLOR),
+            ("show_shadows", True),
+            ("show_cavity", True),
+            ("cavity_type", "BOTH"),
+            ("show_specular_highlight", False),
+            ("show_object_outline", False),
+            ("show_xray", False),
+        ):
+            _try_set(shading, attr, value, warnings, "display.shading.%s" % attr)
+        _try_set(shading, "background_type", "VIEWPORT", warnings, "display.shading.background_type")
+        _try_set(shading, "background_color", QA_CLAY_BACKGROUND, warnings, "display.shading.background_color")
+    elif style == "wire":
+        for attr, value in (
+            ("light", "FLAT"),
+            ("color_type", "SINGLE"),
+            ("single_color", QA_WIRE_COLOR),
+            ("show_shadows", False),
+            ("show_cavity", False),
+            ("show_specular_highlight", False),
+            ("show_object_outline", False),
+            ("show_xray", False),
+        ):
+            _try_set(shading, attr, value, warnings, "display.shading.%s" % attr)
+        _try_set(shading, "background_type", "VIEWPORT", warnings, "display.shading.background_type")
+        _try_set(shading, "background_color", QA_WIRE_BACKGROUND, warnings, "display.shading.background_color")
+
+
+def _prepare_wireframe_rig(scene, mesh_objects, half_diag, warnings):
+    """Temporarily draw visible meshes as wireframe copies for a QA wire pass.
+
+    Each visible mesh gets a temporary copy (data copied, modifiers copied) with
+    a WIREFRAME modifier appended; the original object is hidden for the render
+    only. Returns a rig dict that must be passed to _remove_wireframe_rig.
+    """
+    thickness = max(QA_WIRE_MIN_THICKNESS, float(half_diag) * QA_WIRE_THICKNESS_FACTOR)
+    rig = {"wires": [], "hidden": [], "thickness": round(float(thickness), 6)}
+    for obj in mesh_objects:
+        wire_obj = None
+        try:
+            if _object_is_hidden(obj):
+                continue
+            if len(obj.data.polygons) == 0:
+                continue
+            wire_obj = obj.copy()
+            wire_obj.data = obj.data.copy()
+            wire_obj.name = "_BA_QA_Wire_" + obj.name
+            scene.collection.objects.link(wire_obj)
+            wire_obj.hide_render = False
+            modifier = wire_obj.modifiers.new("_BA_QA_Wireframe", "WIREFRAME")
+            modifier.thickness = thickness
+            modifier.use_replace = True
+            modifier.use_even_offset = True
+            modifier.use_relative_offset = False
+            modifier.use_boundary = True
+            modifier.offset = 0.0
+            previous_hide = bool(obj.hide_render)
+            obj.hide_render = True
+            rig["hidden"].append((obj, previous_hide))
+            rig["wires"].append(wire_obj)
+        except Exception as exc:
+            warnings.append("Could not build QA wireframe for %s: %s" % (getattr(obj, "name", "?"), exc))
+            if wire_obj is not None:
+                try:
+                    wire_mesh = wire_obj.data
+                    bpy.data.objects.remove(wire_obj, do_unlink=True)
+                    if wire_mesh is not None:
+                        bpy.data.meshes.remove(wire_mesh)
+                except Exception:
+                    pass
+    if not rig["wires"]:
+        warnings.append("QA wireframe pass found no visible mesh objects with faces to draw.")
+    return rig
+
+
+def _remove_wireframe_rig(rig):
+    """Restore original hide_render flags and delete the temporary wire copies."""
+    if not rig:
+        return
+    for obj, previous_hide in rig.get("hidden", []):
+        try:
+            obj.hide_render = previous_hide
+        except Exception:
+            pass
+    for wire_obj in rig.get("wires", []):
+        try:
+            wire_mesh = wire_obj.data
+            bpy.data.objects.remove(wire_obj, do_unlink=True)
+            if wire_mesh is not None:
+                bpy.data.meshes.remove(wire_mesh)
+        except Exception:
+            pass
+
+
 EEVEE_TEMP_WORLD_COLOR = (0.05, 0.07, 0.12)
 EEVEE_TEMP_WORLD_STRENGTH = 0.8
 # (object name, sun energy W/m^2, colour, travel direction, angular diameter in degrees)
@@ -1012,23 +1277,45 @@ LOOKDEV_LIGHTS = (
 )
 
 
-def _configure_lookdev_world(world, warnings):
-    """Plain neutral studio world for the lookdev preset."""
+def _lookdev_world_background(node_tree):
+    """Return the world Background node, creating Background/Output if absent."""
+    background = _find_shader_node(node_tree, "ShaderNodeBackground", "BACKGROUND")
+    if background is not None:
+        return background
+    background = node_tree.nodes.new("ShaderNodeBackground")
+    output = _find_shader_node(node_tree, "ShaderNodeOutputWorld", "OUTPUT_WORLD")
+    if output is None:
+        output = node_tree.nodes.new("ShaderNodeOutputWorld")
+    node_tree.links.new(background.outputs[0], output.inputs[0])
+    return background
+
+
+def _configure_lookdev_world(world, warnings, hdri_image=None):
+    """Neutral studio world, or a local equirectangular HDRI environment map."""
     try:
         world.use_nodes = True
         node_tree = getattr(world, "node_tree", None)
         if node_tree is not None:
-            background = _find_shader_node(node_tree, "ShaderNodeBackground", "BACKGROUND")
-            if background is not None:
-                background.inputs[0].default_value = LOOKDEV_WORLD_COLOR + (1.0,)
-                background.inputs[1].default_value = LOOKDEV_WORLD_STRENGTH
-                return
+            background = _lookdev_world_background(node_tree)
+            if hdri_image is not None:
+                environment = _find_shader_node(node_tree, "ShaderNodeTexEnvironment", "TEX_ENVIRONMENT")
+                if environment is None:
+                    environment = node_tree.nodes.new("ShaderNodeTexEnvironment")
+                environment.image = hdri_image
+                node_tree.links.new(environment.outputs[0], background.inputs[0])
+                background.inputs[1].default_value = LOOKDEV_HDRI_STRENGTH
+                return True
+            background.inputs[0].default_value = LOOKDEV_WORLD_COLOR + (1.0,)
+            background.inputs[1].default_value = LOOKDEV_WORLD_STRENGTH
+            return True
     except Exception as exc:
         warnings.append("Could not configure the lookdev world: %s" % exc)
-    try:
-        world.color = LOOKDEV_WORLD_COLOR
-    except Exception:
-        pass
+    if hdri_image is None:
+        try:
+            world.color = LOOKDEV_WORLD_COLOR
+        except Exception:
+            pass
+    return False
 
 
 def _create_lookdev_floor(scene, center, bounds, half_diag, warnings):
@@ -1070,12 +1357,14 @@ def _create_lookdev_floor(scene, center, bounds, half_diag, warnings):
         return None, None, None
 
 
-def _prepare_lookdev_rig(scene, center, half_diag, bounds, warnings):
+def _prepare_lookdev_rig(scene, center, half_diag, bounds, warnings, hdri_path=None):
     """Temporarily replace scene lighting with a neutral three-light studio rig.
 
-    Returns a dict with the temporary objects and a report; the caller restores
-    hidden scene lights and removes every temporary datablock after rendering.
-    The scene and its .blend are never saved from a render.
+    When hdri_path is given, the temporary world uses that local equirectangular
+    image as an environment texture at LOOKDEV_HDRI_STRENGTH and the neutral
+    world colour is not used. Lighting, world and loaded image are temporary;
+    the caller restores hidden scene lights and removes every temporary datablock
+    after rendering. The scene and its .blend are never saved from a render.
     """
     scene_light_count = 0
     hidden_lights = []
@@ -1088,8 +1377,49 @@ def _prepare_lookdev_rig(scene, center, half_diag, bounds, warnings):
         except Exception:
             continue
     had_scene_world = scene.world is not None
+    hdri_image = None
+    hdri_report = None
+    if hdri_path:
+        hdri_report = {
+            "path": hdri_path,
+            "strength": LOOKDEV_HDRI_STRENGTH,
+            "used": False,
+            "source": "local-file",
+        }
+        try:
+            hdri_image = bpy.data.images.load(hdri_path, check_existing=False)
+        except Exception as exc:
+            warnings.append(
+                "Could not load lookdev HDRI %s: %s; falling back to the neutral studio world."
+                % (hdri_path, exc)
+            )
+            hdri_report["error"] = "%s: %s" % (type(exc).__name__, exc)
+        if hdri_image is not None:
+            hdri_width = hdri_height = 0
+            try:
+                hdri_width = int(hdri_image.size[0])
+                hdri_height = int(hdri_image.size[1])
+            except Exception:
+                pass
+            if hdri_width <= 0 or hdri_height <= 0:
+                # Blender can return an empty image datablock for an undecodable file.
+                warnings.append(
+                    "Could not decode lookdev HDRI %s (image size is %sx%s); falling back to the neutral studio world."
+                    % (hdri_path, hdri_width, hdri_height)
+                )
+                hdri_report["error"] = "image could not be decoded (size %dx%d)" % (hdri_width, hdri_height)
+                try:
+                    bpy.data.images.remove(hdri_image)
+                except Exception:
+                    pass
+                hdri_image = None
+            else:
+                hdri_report["width"] = hdri_width
+                hdri_report["height"] = hdri_height
     world = bpy.data.worlds.new("_BA_Lookdev_World")
-    _configure_lookdev_world(world, warnings)
+    world_configured = _configure_lookdev_world(world, warnings, hdri_image if hdri_image is not None else None)
+    if hdri_report is not None:
+        hdri_report["used"] = bool(hdri_image is not None and world_configured)
     scene.world = world
 
     scale = max(0.05, float(half_diag) / LOOKDEV_REFERENCE_RADIUS)
@@ -1135,6 +1465,7 @@ def _prepare_lookdev_rig(scene, center, half_diag, bounds, warnings):
             "bypassedSceneLightCount": scene_light_count,
             "worldColor": list(LOOKDEV_WORLD_COLOR),
             "worldStrength": LOOKDEV_WORLD_STRENGTH,
+            "hdri": hdri_report,
             "backdrop": floor_obj is not None,
             "lights": light_report,
         },
@@ -1144,6 +1475,7 @@ def _prepare_lookdev_rig(scene, center, half_diag, bounds, warnings):
         "lights": lights,
         "hiddenLights": hidden_lights,
         "floor": (floor_obj, floor_mesh, floor_material),
+        "hdriImage": hdri_image,
         "lighting": lighting,
     }
 
@@ -1196,6 +1528,12 @@ def _remove_lookdev_rig(rig, scene, previous_world):
         bpy.data.worlds.remove(rig["world"])
     except Exception:
         pass
+    hdri_image = rig.get("hdriImage")
+    if hdri_image is not None:
+        try:
+            bpy.data.images.remove(hdri_image)
+        except Exception:
+            pass
 
 
 def _png_dimensions(path):
@@ -1212,6 +1550,24 @@ def _png_dimensions(path):
     return width, height
 
 
+LOOKDEV_HDRI_EXTENSIONS = (".hdr", ".exr", ".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff")
+LOOKDEV_HDRI_STRENGTH = 1.0
+
+
+def _validate_lookdev_hdri(raw):
+    """Resolve and validate a local equirectangular HDRI path (never downloaded)."""
+    path = _abs_path(raw)
+    if not os.path.isfile(path):
+        raise CliError("--lookdev-hdri file not found: %s" % path)
+    extension = os.path.splitext(path)[1].lower()
+    if extension not in LOOKDEV_HDRI_EXTENSIONS:
+        raise CliError(
+            "--lookdev-hdri must be a local equirectangular image (%s); got %r"
+            % (", ".join(LOOKDEV_HDRI_EXTENSIONS), extension or "no extension")
+        )
+    return path
+
+
 def action_render(args, started):
     outdir = _abs_path(args.outdir)
     size = int(args.size)
@@ -1225,8 +1581,21 @@ def action_render(args, started):
         engine_id = "BLENDER_EEVEE"
     else:
         raise CliError("Unsupported --engine %r. Supported: workbench, eevee" % args.engine)
-    lookdev_enabled = bool(getattr(args, "lookdev", False))
-    if lookdev_enabled:
+    qa_style = getattr(args, "qa_style", None)
+    if qa_style is not None and qa_style not in QA_STYLES:
+        raise CliError("Unsupported --qa-style %r. Supported: %s" % (qa_style, ", ".join(QA_STYLES)))
+    lookdev_hdri = getattr(args, "lookdev_hdri", None)
+    hdri_path = _validate_lookdev_hdri(lookdev_hdri) if lookdev_hdri else None
+    lookdev_enabled = bool(getattr(args, "lookdev", False)) or hdri_path is not None
+    if qa_style and lookdev_enabled:
+        raise CliError(
+            "--qa-style %s cannot be combined with --lookdev or --lookdev-hdri: a QA pass uses "
+            "Workbench shading and ignores scene lighting; run it in a separate call." % qa_style
+        )
+    if qa_style:
+        engine_arg = "workbench"
+        engine_id = "BLENDER_WORKBENCH"
+    elif lookdev_enabled:
         engine_arg = "eevee"
         engine_id = "BLENDER_EEVEE"
 
@@ -1268,17 +1637,23 @@ def action_render(args, started):
     temporary_lights = []
     lighting = None
     lookdev_rig = None
+    wire_rig = None
     camera_data = None
     camera_obj = None
     views = []
     try:
-        if engine_id == "BLENDER_WORKBENCH":
+        if qa_style:
+            _configure_qa_shading(scene, qa_style, size, warnings)
+            if qa_style == "wire":
+                wire_meshes = [obj for obj in scene.objects if obj.type == "MESH"]
+                wire_rig = _prepare_wireframe_rig(scene, wire_meshes, half_diag, warnings)
+        elif engine_id == "BLENDER_WORKBENCH":
             _configure_workbench(scene, size, warnings)
             _apply_preview_colors(warnings)
         else:
             _configure_eevee(scene, size, warnings)
             if lookdev_enabled:
-                lookdev_rig = _prepare_lookdev_rig(scene, center, half_diag, bounds, warnings)
+                lookdev_rig = _prepare_lookdev_rig(scene, center, half_diag, bounds, warnings, hdri_path)
                 temporary_world = lookdev_rig["world"]
                 temporary_lights = lookdev_rig["lights"]
                 lighting = lookdev_rig["lighting"]
@@ -1353,7 +1728,8 @@ def action_render(args, started):
                     "rotationEuler": _round_list(camera_obj.rotation_euler),
                 }
 
-            view_path = os.path.join(outdir, prefix + view + ".png")
+            view_name = (qa_style + "-" + view) if qa_style else view
+            view_path = os.path.join(outdir, prefix + view_name + ".png")
             view_parent = os.path.dirname(view_path)
             if view_parent:
                 os.makedirs(view_parent, exist_ok=True)
@@ -1370,18 +1746,20 @@ def action_render(args, started):
             if (width_px, height_px) != (size, size):
                 warnings.append(
                     "View %s rendered at %sx%s instead of %sx%s"
-                    % (view, width_px, height_px, size, size)
+                    % (view_name, width_px, height_px, size, size)
                 )
 
-            views.append(
-                {
-                    "name": view,
-                    "path": view_path,
-                    "width": width_px,
-                    "height": height_px,
-                    "camera": view_camera,
-                }
-            )
+            view_entry = {
+                "name": view_name,
+                "path": view_path,
+                "width": width_px,
+                "height": height_px,
+                "camera": view_camera,
+            }
+            if qa_style:
+                view_entry["baseView"] = view
+                view_entry["style"] = qa_style
+            views.append(view_entry)
     finally:
         try:
             scene.camera = previous_camera
@@ -1419,6 +1797,14 @@ def action_render(args, started):
                     bpy.data.materials.remove(floor_material)
                 except Exception:
                     pass
+            hdri_image = lookdev_rig.get("hdriImage")
+            if hdri_image is not None:
+                try:
+                    bpy.data.images.remove(hdri_image)
+                except Exception:
+                    pass
+        if wire_rig is not None:
+            _remove_wireframe_rig(wire_rig)
         for light_obj in temporary_lights:
             try:
                 light_data = light_obj.data
@@ -1438,6 +1824,18 @@ def action_render(args, started):
                 pass
 
     duration_ms = _elapsed_ms(started)
+    qa_report = None
+    if qa_style:
+        qa_report = {
+            "style": qa_style,
+            "description": QA_STYLE_DESCRIPTIONS[qa_style],
+            "viewNames": [item["name"] for item in views],
+        }
+        if qa_style == "clay":
+            qa_report["singleColor"] = list(QA_CLAY_COLOR)
+        elif wire_rig is not None:
+            qa_report["wireObjects"] = len(wire_rig["wires"])
+            qa_report["wireThickness"] = wire_rig["thickness"]
     report = {
         "ok": True,
         "views": views,
@@ -1448,9 +1846,13 @@ def action_render(args, started):
         "outdir": outdir,
         "prefix": prefix,
         "lookdev": lookdev_enabled,
+        "lookdevHdri": hdri_path,
+        "qaStyle": qa_style,
         "durationMs": duration_ms,
         "warnings": warnings,
     }
+    if qa_report is not None:
+        report["qa"] = qa_report
     if lighting is not None:
         report["lighting"] = lighting
     if refcam is not None:
@@ -1465,6 +1867,9 @@ def action_render(args, started):
         "stats": stats,
         "engine": engine_id,
         "lookdev": lookdev_enabled,
+        "lookdevHdri": hdri_path,
+        "qaStyle": qa_style,
+        "qa": qa_report,
         "refcam": refcam,
         "durationMs": duration_ms,
         "warnings": warnings,

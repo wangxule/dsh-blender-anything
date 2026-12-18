@@ -42,6 +42,7 @@ function ingestSummaryText(result) {
   const videos = Number(summary.videos ?? 0)
   const frames = Number(summary.videoFrames ?? 0)
   const closeups = Number(summary.closeups ?? 0)
+  const grids = Number(summary.grids ?? 0)
   const pieces = []
   if (images) pieces.push(`${images} image${images === 1 ? '' : 's'} (${high} high-resolution)`)
   if (videos) pieces.push(`${videos} video${videos === 1 ? '' : 's'}`)
@@ -49,6 +50,7 @@ function ingestSummaryText(result) {
   const derived = []
   if (frames) derived.push(`${frames} video frame${frames === 1 ? '' : 's'}`)
   if (closeups) derived.push(`${closeups} detail crop${closeups === 1 ? '' : 's'}`)
+  if (grids) derived.push(`${grids} measurement grid${grids === 1 ? '' : 's'}`)
   return `Indexed ${pieces.join(' and ')}${derived.length ? `; prepared ${derived.join(' and ')}` : ''}.`
 }
 
@@ -70,20 +72,31 @@ function validateMaxVideoFrames(value, fallback) {
   return value
 }
 
+/** Validate an optional boolean ingest option; undefined keeps the default false. */
+function validateBooleanOption(value, name) {
+  if (value === undefined) return false
+  if (typeof value !== 'boolean') throw new Error(`${name} must be a boolean; got ${JSON.stringify(value)}`)
+  return value
+}
+
 /**
  * Ingest video/image references into a project via ba_media.py.
  * Throws on validation or subprocess failure; otherwise returns the tool-facing result.
  */
 export async function ingestMedia(options) {
-  const { rawProjectDir, inputs, title, config, force = false, signal, maxVideoFrames, videoSampleFps } = options
+  const { rawProjectDir, inputs, title, config, force = false, signal, maxVideoFrames, videoSampleFps, includeEdges, measurementGrid } = options
   const effectiveMaxVideoFrames = validateMaxVideoFrames(maxVideoFrames, config.maxVideoFrames)
   const effectiveVideoSampleFps = validateVideoSampleFps(videoSampleFps, config.videoSampleFps)
+  const effectiveIncludeEdges = validateBooleanOption(includeEdges, 'include_edges')
+  const effectiveMeasurementGrid = validateBooleanOption(measurementGrid, 'measurement_grid')
   const projectDir = await ensureProjectDir(rawProjectDir)
   const existing = await loadProject(projectDir)
   const paths = projectPaths(projectDir)
   const normalizedInputs = await normalizeIngestInputs(inputs, projectDir)
   const runtime = await requireRuntime(config, projectDir, signal)
   const args = [scriptPath('ba_media.py'), 'ingest', '--project-dir', projectDir, '--max-video-frames', String(effectiveMaxVideoFrames), '--video-sample-fps', String(effectiveVideoSampleFps), '--high-res-min-edge', String(config.highResolutionMinEdge), '--video-backend', config.videoBackend]
+  if (effectiveIncludeEdges) args.push('--include-video-edges')
+  if (effectiveMeasurementGrid) args.push('--measurement-grid')
   if (config.ffmpegPath) args.push('--ffmpeg', config.ffmpegPath)
   if (config.ffprobePath) args.push('--ffprobe', config.ffprobePath)
   const effectiveTitle = (typeof title === 'string' && title.trim()) || existing?.title || path.basename(projectDir)
@@ -102,12 +115,37 @@ export async function ingestMedia(options) {
   const derived = isRecord(manifest.derived) ? manifest.derived : {}
   const summary = isRecord(manifest.summary) ? manifest.summary : {}
   const imageOverview = absoluteFromProject(projectDir, derived.imageOverview)
-  const videoSheets = (Array.isArray(derived.videoSheets) ? derived.videoSheets : []).map((sheet) => ({ videoId: sheet.videoId, path: absoluteFromProject(projectDir, sheet.path) }))
-  const frames = (Array.isArray(derived.frames) ? derived.frames : []).map((frame) => ({ id: frame.id, videoId: frame.videoId, path: absoluteFromProject(projectDir, frame.path), timeSeconds: frame.timeSeconds, width: frame.width, height: frame.height }))
+  const videoSheets = (Array.isArray(derived.videoSheets) ? derived.videoSheets : []).map((sheet) => ({
+    videoId: sheet.videoId,
+    path: absoluteFromProject(projectDir, sheet.path),
+    page: Number.isInteger(sheet.page) ? sheet.page : 1,
+    pageCount: Number.isInteger(sheet.pageCount) ? sheet.pageCount : 1,
+    frameIds: Array.isArray(sheet.frameIds) ? sheet.frameIds : [],
+  }))
+  const frames = (Array.isArray(derived.frames) ? derived.frames : []).map((frame) => ({
+    id: frame.id, videoId: frame.videoId, path: absoluteFromProject(projectDir, frame.path), timeSeconds: frame.timeSeconds,
+    ...(typeof frame.timeConfidence === 'string' ? { timeConfidence: frame.timeConfidence } : {}),
+    ...(typeof frame.sourceTimeSeconds === 'number' ? { sourceTimeSeconds: frame.sourceTimeSeconds } : {}),
+    ...(typeof frame.seekSeconds === 'number' ? { seekSeconds: frame.seekSeconds } : {}),
+    ...(typeof frame.sourceFrameIndex === 'number' ? { sourceFrameIndex: frame.sourceFrameIndex } : {}),
+    width: frame.width, height: frame.height,
+  }))
   const closeups = (Array.isArray(derived.closeups) ? derived.closeups : []).map((crop) => ({ id: crop.id, sourceId: crop.sourceId, path: absoluteFromProject(projectDir, crop.path), box: crop.box }))
+  const grids = (Array.isArray(derived.grids) ? derived.grids : []).map((grid) => ({
+    id: grid.id, sourceId: grid.sourceId, kind: grid.kind, path: absoluteFromProject(projectDir, grid.path),
+    width: grid.width, height: grid.height, box: grid.box, gridStepPx: grid.gridStepPx, coordinateSpace: grid.coordinateSpace,
+  }))
   const sources = (Array.isArray(manifest.sources) ? manifest.sources : []).map((source) => ({
     id: source.id, type: source.type, name: source.name, path: source.path, width: source.width, height: source.height,
-    ...(source.type === 'image' ? { highResolution: Boolean(source.highResolution), pixels: source.pixels } : { fps: source.fps, durationSeconds: source.durationSeconds, frameCount: source.frameCount, ...(source.videoBackend ? { videoBackend: source.videoBackend } : {}) }),
+    ...(source.type === 'image' ? { highResolution: Boolean(source.highResolution), pixels: source.pixels } : {
+      fps: source.fps, durationSeconds: source.durationSeconds, frameCount: source.frameCount,
+      ...(source.videoBackend ? { videoBackend: source.videoBackend } : {}),
+      ...(typeof source.avgFrameRate === 'number' ? { avgFrameRate: source.avgFrameRate } : {}),
+      ...(typeof source.rFrameRate === 'number' ? { rFrameRate: source.rFrameRate } : {}),
+      ...(typeof source.variableFrameRate === 'boolean' ? { variableFrameRate: source.variableFrameRate } : {}),
+      ...(source.frameExtraction ? { frameExtraction: source.frameExtraction } : {}),
+      ...(source.fallbackFrom ? { fallbackFrom: source.fallbackFrom } : {}),
+    }),
     ...(source.note ? { note: source.note } : {}),
   }))
   const warnings = Array.isArray(manifest.warnings) ? manifest.warnings : []
@@ -118,6 +156,7 @@ export async function ingestMedia(options) {
     videoFrames: Number(summary.videoFrames ?? frames.length),
     closeups: Number(summary.closeups ?? closeups.length),
     duplicateGroups: Array.isArray(manifest.duplicates) ? manifest.duplicates.length : 0,
+    grids: Number(summary.grids ?? grids.length),
   }
   const manifestPath = path.join(projectDir, 'references', 'reference.json')
   const evidencePath = path.join(projectDir, 'references', 'EVIDENCE.md')
@@ -134,8 +173,12 @@ export async function ingestMedia(options) {
   const summaryText = ingestSummaryText({ summary: counts })
   const nextSteps = []
   if (imageOverview) nextSteps.push(`Call read_image on ${imageOverview} to review all reference images at once.`)
-  for (const sheet of videoSheets) nextSteps.push(`Call read_image on ${sheet.path} to review the ${sheet.videoId} keyframes and their times.`)
+  for (const sheet of videoSheets) {
+    const pageNote = sheet.pageCount > 1 ? ` (page ${sheet.page} of ${sheet.pageCount})` : ''
+    nextSteps.push(`Call read_image on ${sheet.path} to review the ${sheet.videoId} keyframes${pageNote} and their times.`)
+  }
   if (closeups.length > 0) nextSteps.push(`Read the high-resolution detail crops in data.closeups (or references/reference.json) when a feature needs close inspection.`)
+  if (grids.length > 0) nextSteps.push('Reference a data.grids path when quoting pixel coordinates; labels use source-image pixels on a 100 px grid.')
   nextSteps.push(`Write the evidence-backed plan for ${projectDir} with blender_anything_plan action=save, then implement build.py and call blender_anything_run action=build.`)
   return {
     ok: true,
@@ -149,6 +192,7 @@ export async function ingestMedia(options) {
     videoSheets,
     frames,
     closeups,
+    grids,
     sources,
     duplicates: Array.isArray(manifest.duplicates) ? manifest.duplicates : [],
     warnings,

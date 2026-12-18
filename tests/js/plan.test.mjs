@@ -94,3 +94,24 @@ test('validatePlan validates the optional camera block, source and confidence', 
   plan.camera = { position_m: [0, 0], look_at_m: [0, 0, 0] }
   assert.match(validatePlan(plan).errors.join('\n'), /camera\.position_m/)
 })
+
+test('validatePlan requires source and confidence for external reconstruction inputs', () => {
+  const plan = validPlan()
+  plan.reconstruction = { kind: 'mesh', source: 'TRELLIS coarse mesh', confidence: 'estimated', license: 'MIT', files: ['references/external/coarse.glb'] }
+  assert.equal(validatePlan(plan).ok, true, validatePlan(plan).errors.join('\n'))
+  delete plan.reconstruction.license
+  assert.match(validatePlan(plan).warnings.join('\n'), /reconstruction\.license is missing/)
+  plan.reconstruction.source = ''
+  plan.reconstruction.confidence = 'certain'
+  plan.reconstruction.files = ['../outside.glb']
+  const bad = validatePlan(plan)
+  assert.equal(bad.ok, false)
+  assert.match(bad.errors.join('\n'), /reconstruction\.source/)
+  assert.match(bad.errors.join('\n'), /reconstruction\.confidence/)
+  assert.match(bad.errors.join('\n'), /reconstruction\.files/)
+  const withReconstruction = validPlan()
+  withReconstruction.reconstruction = { kind: 'mesh', source: 'TRELLIS coarse mesh', confidence: 'estimated', license: 'MIT' }
+  const markdown = renderPlanMarkdown(normalizePlan(withReconstruction))
+  assert.match(markdown, /External reconstruction provenance/)
+  assert.match(markdown, /TRELLIS coarse mesh/)
+})

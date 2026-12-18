@@ -8,7 +8,7 @@
 2. **`dsh-blender-studio` 值得借的是工程账本、build 脚本快照、确定性验收与（以后）项目本地的验收预设；不值得整套搬。** 它的约 4.4 万行里大部分是 Workbench UI、模板/范例生成器、Live Bridge 和资产库，与本工程“host-only、`project_dir` 即边界、无 UI、无网络、模型写 `build.py`”的定位冲突。
 3. **写实度最该先补的是可测性：轮廓对比 → Mesh QA → Lookdev 预设 → 迭代协议/参考相机。** 不需要引入 PyTorch；Pillow + NumPy + Blender 自带 bmesh 就能做出可操作的版本。外部生态仅作为方法论来源（并注意 GPL 只借思路、不拷代码）。
 
-本轮已经落地（0.3.0）的视频与工作流改进见 §2.1 和 §3.3；0.3.1 落地了 §4 第一项 P0 的轮廓对比 v1；0.3.2 落地了 §4 第二项 P0 的 Mesh QA v1 与 plan↔bounds 弱对账；0.3.3 落地了 §4 第三项 P0 的 lookdev 预设 v1 与 Mesh QA 的导出后 GLB 回读；0.4.0 落地了 §4 的迭代协议 v1（P0–P3 rubric、`reviews/iterations.json` 缺陷台账、停止建议）、`review-preset.json` + dryRun/stopOnError、acceptance 检查与 `build.lock`。0.5.0 落地了可复制的 `review-recipe.json`（可选 build、跨工程 dry-run 一致）与 `plan.camera` + `refcam` 透视视角。PBR 取值表、clay/wire QA 分轨、独立 critic 工具、显式 silhouette mask 与可选 ML grader 仍待做；其余按 §5 的路线图推进。
+本轮已经落地（0.3.0）的视频与工作流改进见 §2.1 和 §3.3；0.3.1 落地了 §4 第一项 P0 的轮廓对比 v1；0.3.2 落地了 §4 第二项 P0 的 Mesh QA v1 与 plan↔bounds 弱对账；0.3.3 落地了 §4 第三项 P0 的 lookdev 预设 v1 与 Mesh QA 的导出后 GLB 回读；0.4.0 落地了 §4 的迭代协议 v1（P0–P3 rubric、`reviews/iterations.json` 缺陷台账、停止建议）、`review-preset.json` + dryRun/stopOnError、acceptance 检查与 `build.lock`。0.5.0 落地了可复制的 `review-recipe.json`（可选 build、跨工程 dry-run 一致）与 `plan.camera` + `refcam` 透视视角。0.6.0 完成深度补全：§2.2 的 FFmpeg 单遍抽帧/分页/PTS/VFR/测量网格/首尾帧全部落地；PBR 取值表、调色板取样、clay/wire QA、质量审计、可选本地 HDRI、显式 silhouette mask、独立 blind critic、可选 relative-only grader、`plan.reconstruction` 外部出处与可选 glTF 验证脚本也已落地。按路线图剩余项均已实现；后续只保留明确不做的方向（自动相机求解、默认联网/下载、全局库、0–100 质量分等）。
 
 ## 1. 许可与引用边界
 
@@ -37,7 +37,9 @@ MIT 允许借鉴和复用，只要保留版权与许可声明。本工程当前�
 - **rotation 显式记录**：source 记录 `rotation`；90/270 宽高交换；测试扩展到 270° 并检查 source 与 frame 尺寸一致。
 - **清理**：删除未使用的 `_extract_video_frames_ffmpeg`；保留测试数据生成器与少量小辅助函数。
 
-### 2.2 留到后续的 FFmpeg 改进
+### 2.2 留到后续的 FFmpeg 改进（0.6.0 已全部落地）
+
+> **0.6.0 已落地：** 单遍 ffmpeg `split`/`trim`/`showinfo` 抽帧（失败回退逐 target `-ss`）；18 格分页联系表（首页保持 `video-01.jpg`，后页 `video-01-02.jpg`）；`sourceTimeSeconds` 真实 PTS 与 `timeConfidence`；avg/r fps 的 `variableFrameRate` 警告与 OpenCV 计时不可信提示；可选 100px 测量网格 `derived.grids`；`include_edges` 首尾帧。
 
 | 优先级 | 事项 | 原因/验收 |
 | --- | --- | --- |
@@ -98,9 +100,9 @@ studio 是含 Workbench UI、项目全局库、8 模板 + 5 个 Pro Exemplar 大
 
 ### 4.1 推荐顺序
 
-> **0.3.3 已落地 P0 第三项 v1：** `lookdev: true` / `renderLookdev` 临时影棚（3 盏按尺寸缩放 area light、world、ground plane、EEVEE/AgX、渲染后全清理），以及导出后的 GLB 回读结构校验（`glbReadback` 进入 manifest/report/result）。PBR 取值表、clay/wire 分轨、可选 HDRI 仍待做。
+> **0.3.3 已落地 P0 第三项 v1：** `lookdev: true` / `renderLookdev` 临时影棚（3 盏按尺寸缩放 area light、world、ground plane、EEVEE/AgX、渲染后全清理），以及导出后的 GLB 回读结构校验（`glbReadback` 进入 manifest/report/result）。**0.6.0 已落地：** PBR 取值表与 helper（`references/pbr-values.md`）、参考调色板取样、clay/wire QA 分轨、可选本地 HDRI lookdev、`qualityAudit`。
 >
-> **0.3.1 已落地 P0 第一项 v1：** 自动 border-background mask（border 需近均匀，容差 36，支持浅色棚拍渐变），碎片化时回退 border-seeded GrabCut（`grabcut-border-seeded`）、256×256 bbox 归一化、IoU / boundaryMeanPx / areaRatio / aspectDelta 与三色 overlay；mask 不可用时明确 `available:false`。仍待做：显式 mask 输入、同机位相机比较、更多真实案例阈值校准。
+> **0.3.1 已落地 P0 第一项 v1：** 自动 border-background mask（border 需近均匀，容差 36，支持浅色棚拍渐变），碎片化时回退 border-seeded GrabCut（`grabcut-border-seeded`）、256×256 bbox 归一化、IoU / boundaryMeanPx / areaRatio / aspectDelta 与三色 overlay；mask 不可用时明确 `available:false`。**0.6.0：** 支持显式 `referenceMask`/`renderMask`（`explicit-mask`/`mixed`）。同机位比较仍不声称——`refcam` 是显式估计相机，不是标定解；阈值仍不做硬门槛。
 
 | 优先级 | 建议 | 我们缺什么 | 最小可实现版本 | 外部依据（许可） |
 | --- | --- | --- | --- | --- |
@@ -139,7 +141,7 @@ studio 是含 Workbench UI、项目全局库、8 模板 + 5 个 Pro Exemplar 大
 | **0.3.3（已完成 v1）** | Optional `lookdev` studio rig：按 half-diagonal 缩放的 3 盏 AREA 灯（逐视图按相机基向量摆位）、中性 world、接地平面、EEVEE + AgX；临时隐藏场景灯/换 world 并在渲染后清理，不写回 blend。导出的 GLB 回读：结构摘要进入 manifest/report/project，计数低于 build stats 时 warning。 | 已实施：Blender 测试 + E2E（3 灯/backdrop、EEVEE override、scene.blend 字节不变）+ `src/glb.js` 单测。PBR 取值表、clay/wire QA 分轨仍待做；默认 Workbench/EEVEE 行为未变。 |
 | **0.4.0（已完成）** | 迭代协议 v1：P0–P3 rubric + `review action=ledger` → `reviews/iterations.json`（必须带 evidence、按 iteration 替换、P0/P1 停止建议）；`review-preset.json`（compare / render_views / export）与 `review action=preset`（dry_run/stopOnError）；`status.acceptance` 6 项确定性检查；`.build.lock` O_EXCL + stale reclaim；新增 ledger timeline kind。独立 critic 仅保留 checklist 规范，未单独做工具。 | 已实施：Node 50 / Python 56 单测、E2E 验证 dryRun 零写入与 round-trip、预设执行 3 步、acceptance 生命周期、ledger、`BUILD_BUSY`；见 `docs/verification.md`。 |
 | **0.5.0（已完成）** | 可复制 `review-recipe.json`：`review action=recipe`，步骤 build / compare / render_views / export（可选 build）；同 preset 的 dryRun/stopOnError/前置检查；不读全局目录，复制 JSON 即导入。可选 `plan.camera`（position/look_at/focal/sensor/confidence/source）+ `refcam` 透视视角；EXIF 焦距仅可作 estimated 初值，不自动求解相机。E2E 验证跨项目同 recipe dry-run 一致、build step、camera 明确 source/confidence。 | 已实施：Node 54 / Python 58 单测、E2E（refcam 55 mm estimated、recipe 构建 iteration 2 并 compare/export）；文档更新。 |
-| 以后 | 可选 ML grader；重建输入（TRELLIS 等）；contact sheet 分页、单遍 ffmpeg、真实 PTS。 | 独立 optional 脚本/依赖；失败 soft-skip。 |
+| **0.6.0（已完成）** | 深度补全：单遍 ffmpeg + PTS/VFR + 分页 + 首尾帧 + 测量网格；PBR 表/调色板/clay-wire/qualityAudit/本地 HDRI；显式 mask；blind critic packet/record；relative-only grader（SSIM+LPS/CLIP soft-skip）；`plan.reconstruction` 出处与可选 glTF 验证脚本。 | 已实施：Node 79 / Python 105（含真实 Blender）测试、E2E（含 clay/wire、palette、critic、grader 深度步骤）全过；`docs/verification.md` 记录证据。 |
 
 ## 6. 不采纳清单（避免过度工程）
 
@@ -152,5 +154,5 @@ studio 是含 Workbench UI、项目全局库、8 模板 + 5 个 Pro Exemplar 大
 ## 7. 待用户确认的点（不阻塞 0.3.0）
 
 1. ~~P1 的验收预设 / recipe 是挂在 `blender_anything_review` 的新 action，还是新开第五个工具？~~ 已按建议挂在 `review action=preset`（0.4.0），仍保持四个工具。
-2. Lookdev 是否以新 `engine: "cycles"` 或单独 `lookdev` 模式提供？建议先做 EEVEE lookdev 预设，避免 CPU 时长与 CI 成本。
+2. ~~Lookdev 是否以新 `engine: "cycles"` 或单独 `lookdev` 模式提供？~~ 已决定不新增 Cycles：保持 EEVEE lookdev；0.6.0 补了可选本地 HDRI（仍为 look check，不是证据）。
 3. ~~参考相机 `camera` 块是否值得进入 plan schema？~~ 已在 0.5.0 以可选 `plan.camera` 引入，带必填 `source`/`confidence`，仍是显式估计而非相机求解；`refcam` 只作取景辅助，不声称同机位准确率。

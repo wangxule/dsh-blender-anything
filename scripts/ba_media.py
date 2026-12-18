@@ -6,6 +6,7 @@ Usage:
         [--inputs-json '<json array>'] [--title '<title>']
         [--max-video-frames 12] [--video-sample-fps 1] [--high-res-min-edge 1600]
         [--video-backend auto] [--ffmpeg PATH] [--ffprobe PATH] [--force]
+        [--include-video-edges] [--measurement-grid]
 
 Reads reference images and videos and writes only inside
 <project>/references/:
@@ -58,8 +59,13 @@ EVIDENCE_REL = "references/EVIDENCE.md"
 CONTACT_SHEETS_REL = "references/contact-sheets"
 FRAMES_REL = "references/frames"
 CLOSEUPS_REL = "references/closeups"
+CONTACT_SHEET_PAGE_SIZE = 18
+MEASUREMENT_GRID_STEP_PX = 100
+VFR_RATE_TOLERANCE = 0.05
+OPENCV_SEQUENTIAL_FRAME_LIMIT = 600
 
 _ID_RE = re.compile(r"^(image|video)-(\d+)$")
+_SHOWINFO_PTS_RE = re.compile(r"Parsed_showinfo_(\d+)[^\n]*?\bpts_time:\s*([-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)")
 
 try:
     _LANCZOS = Image.Resampling.LANCZOS
@@ -85,6 +91,12 @@ HEADLINE_LINE_HEIGHT = 26
 META_LINE_HEIGHT = 20
 LABEL_BOTTOM = 8
 MAX_SHEET_WIDTH = 1600
+
+# Measurement grid styling: translucent lines, opaque coordinate labels on dark badges.
+GRID_LINE_COLOR = (0, 220, 255, 150)
+GRID_LABEL_COLOR = (255, 240, 96)
+GRID_BADGE_BG = (10, 12, 16)
+GRID_FONT_SIZE = 14
 
 _FONT_REGULAR_CANDIDATES = (
     "C:/Windows/Fonts/segoeui.ttf",
@@ -204,6 +216,8 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument("--video-backend", default="auto", help="video decoder preference: auto (ffmpeg first, then OpenCV), ffmpeg, or opencv (default auto)")
     ingest.add_argument("--ffmpeg", default=None, help="ffmpeg executable path (default: FFMPEG_PATH / BLENDER_ANYTHING_FFMPEG / PATH)")
     ingest.add_argument("--ffprobe", default=None, help="ffprobe executable path (optional; FFPROBE_PATH / BLENDER_ANYTHING_FFPROBE / PATH)")
+    ingest.add_argument("--include-video-edges", "--include-edges", dest="include_video_edges", action="store_true", help="video sampling: also extract the first and last frame in addition to the midpoint targets (default off)")
+    ingest.add_argument("--measurement-grid", dest="measurement_grid", action="store_true", help="write additive 100 px coordinate-grid reference images for high-resolution stills and their detail crops (default off)")
     return parser
 
 
@@ -562,6 +576,21 @@ def _parse_rate(value: Any) -> Optional[float]:
     return rate
 
 
+def _frame_rate_is_variable(avg_rate: Optional[float], r_rate: Optional[float]) -> Optional[bool]:
+    """True when avg_frame_rate and r_frame_rate differ meaningfully; None when either is unknown."""
+    if avg_rate is None or r_rate is None or avg_rate <= 0 or r_rate <= 0:
+        return None
+    return abs(avg_rate - r_rate) / max(avg_rate, r_rate) > VFR_RATE_TOLERANCE
+
+
+def _format_rate(value: Any) -> str:
+    """Format a frame rate for a warning, or "?" when it is unavailable."""
+    try:
+        return ("%.3f" % float(value)).rstrip("0").rstrip(".")
+    except (TypeError, ValueError):
+        return "?"
+
+
 def _ffprobe_rotation(stream: dict) -> int:
     for side_data in stream.get("side_data_list") or []:
         if isinstance(side_data, dict) and side_data.get("rotation") is not None:
@@ -617,9 +646,12 @@ def _probe_video_ffprobe(ffprobe: str, path: str, max_video_frames: int, sample_
     fmt = data.get("format") if isinstance(data.get("format"), dict) else {}
     fmt_tags = fmt.get("tags") if isinstance(fmt.get("tags"), dict) else {}
     stream_tags = stream.get("tags") if isinstance(stream.get("tags"), dict) else {}
-    fps_raw = _parse_rate(stream.get("avg_frame_rate")) or _parse_rate(stream.get("r_frame_rate"))
+    avg_frame_rate = _parse_rate(stream.get("avg_frame_rate"))
+    r_frame_rate = _parse_rate(stream.get("r_frame_rate"))
+    fps_raw = avg_frame_rate or r_frame_rate
     fps_assumed = fps_raw is None
     fps = round(float(fps_raw), 3) if fps_raw is not None else FALLBACK_VIDEO_FPS
+    variable_frame_rate = _frame_rate_is_variable(avg_frame_rate, r_frame_rate)
     # Prefer the video stream's own duration: container duration can be extended by a longer audio track.
     stream_duration = _positive_float(stream.get("duration"))
     container_duration = _positive_float(fmt.get("duration"))
@@ -662,6 +694,9 @@ def _probe_video_ffprobe(ffprobe: str, path: str, max_video_frames: int, sample_
         "pixelFormat": pixel_format,
         "containerDurationSeconds": round(float(container_duration), 3) if container_duration is not None else None,
         "hdr": bool(hdr),
+        "avgFrameRate": round(float(avg_frame_rate), 3) if avg_frame_rate is not None else None,
+        "rFrameRate": round(float(r_frame_rate), 3) if r_frame_rate is not None else None,
+        "variableFrameRate": variable_frame_rate,
     }
 
 
@@ -688,10 +723,15 @@ def _probe_video_ffmpeg_metadata(ffmpeg: str, path: str, max_video_frames: int, 
     rotation = int(round(float(rotation_match.group(1)))) if rotation_match else 0
     if abs(rotation) % 180 == 90:
         width, height = height, width
-    fps_match = re.search(r"(\d+(?:\.\d+)?)\s*fps\b", video_line) or re.search(r"(\d+(?:\.\d+)?)\s*tbr\b", video_line)
-    fps_raw = _positive_float(fps_match.group(1)) if fps_match else None
+    # The banner prints the average rate as "fps" and the nominal base rate as "tbr".
+    avg_match = re.search(r"(\d+(?:\.\d+)?)\s*fps\b", video_line)
+    tbr_match = re.search(r"(\d+(?:\.\d+)?)\s*tbr\b", video_line)
+    avg_frame_rate = _positive_float(avg_match.group(1)) if avg_match else None
+    r_frame_rate = _positive_float(tbr_match.group(1)) if tbr_match else None
+    fps_raw = avg_frame_rate or r_frame_rate
     fps_assumed = fps_raw is None
     fps = round(float(fps_raw), 3) if fps_raw is not None else FALLBACK_VIDEO_FPS
+    variable_frame_rate = _frame_rate_is_variable(avg_frame_rate, r_frame_rate)
     if duration <= 0 or width <= 0 or height <= 0:
         raise MediaError("Cannot decode video: %s (invalid video metadata)" % path)
     pixel_match = re.search(r"\b(yuv[0-9a-z]+|gbr[0-9a-z]+|gray[0-9a-z]*)\b", video_line)
@@ -719,6 +759,9 @@ def _probe_video_ffmpeg_metadata(ffmpeg: str, path: str, max_video_frames: int, 
         "pixelFormat": pixel_format,
         "containerDurationSeconds": float(round(duration, 3)),
         "hdr": _pixel_format_is_high_bit_depth(pixel_format),
+        "avgFrameRate": round(float(avg_frame_rate), 3) if avg_frame_rate is not None else None,
+        "rFrameRate": round(float(r_frame_rate), 3) if r_frame_rate is not None else None,
+        "variableFrameRate": variable_frame_rate,
     }
 
 
@@ -734,16 +777,83 @@ def _probe_video_ffmpeg(backend: dict, path: str, max_video_frames: int, sample_
     return _probe_video_ffmpeg_metadata(backend["ffmpeg"], path, max_video_frames, sample_fps)
 
 
-def _extract_ffmpeg(ffmpeg: str, path: str, targets: list[float], fps: float = FALLBACK_VIDEO_FPS) -> Optional[list[tuple]]:
+def _extract_ffmpeg_single_pass(ffmpeg: str, path: str, targets: list[float], temp_dir: str) -> list[dict]:
+    """Extract every target in one ffmpeg process and record each selected frame's real source PTS.
+
+    Each target gets a trim branch that keeps the first frame at or after the target time;
+    showinfo reports that frame's original PTS before setpts resets the branch timestamps.
+    Any missing output or timestamp makes the caller fall back to per-target seeks.
+    """
+    count = len(targets)
+    if count == 0:
+        return []
+    outputs = [os.path.join(temp_dir, "single-%03d.jpg" % (index + 1)) for index in range(count)]
+    graph_parts = ["[0:v:0]split=%d%s" % (count, "".join("[s%d]" % index for index in range(count)))]
+    for index, target in enumerate(targets):
+        graph_parts.append(
+            "[s%d]trim=start=%.6f,select='isnan(prev_selected_n)',showinfo,setpts=PTS-STARTPTS[o%d]"
+            % (index, max(0.0, float(target)), index)
+        )
+    # The space after ';' keeps the filter graph quoted as one argument on Windows command lines.
+    graph = "; ".join(graph_parts)
+    command = [
+        ffmpeg, "-hide_banner", "-loglevel", "info", "-nostats", "-nostdin", "-y",
+        "-i", path, "-filter_complex", graph,
+    ]
+    for index, output in enumerate(outputs):
+        command += ["-map", "[o%d]" % index, "-frames:v", "1", "-q:v", "2", output]
+    completed = _run_probe_command(command, path)
+    stderr_text = _decode_text(completed.stderr)
+    if completed.returncode != 0:
+        detail = stderr_text.strip().splitlines()[-1] if stderr_text.strip() else "ffmpeg exit code %d" % completed.returncode
+        raise MediaError("Cannot decode video: %s (ffmpeg single-pass extraction failed: %s)" % (path, detail))
+    timestamps = [(int(match.group(1)), float(match.group(2))) for match in _SHOWINFO_PTS_RE.finditer(stderr_text)]
+    timestamps.sort(key=lambda item: item[0])
+    if len(timestamps) != count:
+        raise MediaError(
+            "Cannot decode video: %s (single-pass extraction reported %d source timestamps for %d targets)"
+            % (path, len(timestamps), count)
+        )
+    frames: list[dict] = []
+    for index, target in enumerate(targets):
+        output = outputs[index]
+        if not os.path.isfile(output) or os.path.getsize(output) <= 0:
+            raise MediaError("Cannot decode video: %s (single-pass extraction wrote no frame at %.2fs)" % (path, float(target)))
+        with Image.open(output) as image:
+            image.load()
+            frame_width, frame_height = image.size
+        with open(output, "rb") as handle:
+            encoded = handle.read()
+        if not encoded or frame_width <= 0 or frame_height <= 0:
+            raise MediaError("Cannot decode video: %s (single-pass extraction wrote an unusable frame at %.2fs)" % (path, float(target)))
+        frames.append(
+            {
+                "timeSeconds": float(target),
+                "timeConfidence": "pts",
+                "sourceTimeSeconds": round(float(timestamps[index][1]), 3),
+                "seekSeconds": None,
+                "sourceFrameIndex": None,
+                "width": int(frame_width),
+                "height": int(frame_height),
+                "data": encoded,
+                "frameExtraction": "ffmpeg-single-pass",
+            }
+        )
+    return frames
+
+
+def _extract_ffmpeg_per_target(ffmpeg: str, path: str, targets: list[float], fps: float = FALLBACK_VIDEO_FPS) -> list[dict]:
+    """Legacy seek-per-target ffmpeg extraction, kept as the fallback for a failed single pass."""
     try:
         frame_interval = 1.0 / max(float(fps), 0.001)
         with tempfile.TemporaryDirectory(prefix="ba-ffmpeg-") as temp_dir:
-            results: list[tuple] = []
+            results: list[dict] = []
             for index, target in enumerate(targets, 1):
                 output = os.path.join(temp_dir, "frame-%02d.jpg" % index)
                 # A target right at the container end can have no frame (for example when a
                 # longer audio track extends the container duration). Step back by at most
-                # two source frames before failing; the recorded time is the time actually used.
+                # two source frames before failing. timeSeconds stays the requested target;
+                # seekSeconds records the earlier seek time that produced the frame.
                 candidates = [float(target)]
                 for step in (1, 2):
                     candidate = max(0.0, float(target) - step * frame_interval)
@@ -777,7 +887,20 @@ def _extract_ffmpeg(ffmpeg: str, path: str, targets: list[float], fps: float = F
                     encoded = handle.read()
                 if not encoded or frame_width <= 0 or frame_height <= 0:
                     raise MediaError("Cannot decode video: %s (ffmpeg wrote no usable frame at %.2fs)" % (path, float(used_time)))
-                results.append((float(used_time), int(frame_width), int(frame_height), encoded))
+                stepped = abs(float(used_time) - float(target)) > 1e-9
+                results.append(
+                    {
+                        "timeSeconds": float(target),
+                        "timeConfidence": "stepped" if stepped else "seek",
+                        "sourceTimeSeconds": None,
+                        "seekSeconds": float(used_time) if stepped else None,
+                        "sourceFrameIndex": None,
+                        "width": int(frame_width),
+                        "height": int(frame_height),
+                        "data": encoded,
+                        "frameExtraction": "ffmpeg-per-target-fallback",
+                    }
+                )
             return results
     except MediaError:
         raise
@@ -785,6 +908,16 @@ def _extract_ffmpeg(ffmpeg: str, path: str, targets: list[float], fps: float = F
         raise MediaError("Cannot decode video: %s (%s)" % (path, exc)) from exc
 
 
+def _extract_ffmpeg(ffmpeg: str, path: str, targets: list[float], fps: float = FALLBACK_VIDEO_FPS) -> list[dict]:
+    """Prefer one single-pass ffmpeg call; fall back to the legacy per-target seeks on failure."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="ba-ffmpeg-single-") as temp_dir:
+            return _extract_ffmpeg_single_pass(ffmpeg, path, targets, temp_dir)
+    except MediaError as single_error:
+        try:
+            return _extract_ffmpeg_per_target(ffmpeg, path, targets, fps)
+        except MediaError as per_target_error:
+            raise per_target_error from single_error
 
 
 def _text_or_none(value: Any) -> Optional[str]:
@@ -897,12 +1030,12 @@ def _jpeg_encode(cv2: Any, frame: Any) -> Optional[bytes]:
     return buffer.tobytes()
 
 
-def _extract_by_seek(cv2: Any, path: str, targets: list[float]) -> Optional[list[tuple]]:
+def _extract_by_seek(cv2: Any, path: str, targets: list[float]) -> Optional[list[dict]]:
     cap = cv2.VideoCapture(path)
     try:
         if not cap.isOpened():
             return None
-        results: list[tuple] = []
+        results: list[dict] = []
         for target in targets:
             cap.set(cv2.CAP_PROP_POS_MSEC, float(target) * 1000.0)
             ok, frame = cap.read()
@@ -912,23 +1045,40 @@ def _extract_by_seek(cv2: Any, path: str, targets: list[float]) -> Optional[list
             if encoded is None:
                 return None
             height, width = int(frame.shape[0]), int(frame.shape[1])
-            results.append((float(target), width, height, encoded))
+            results.append(
+                {
+                    "timeSeconds": float(target),
+                    "timeConfidence": "opencv-seek",
+                    "sourceTimeSeconds": None,
+                    "seekSeconds": None,
+                    "sourceFrameIndex": None,
+                    "width": width,
+                    "height": height,
+                    "data": encoded,
+                    "frameExtraction": "opencv-seek",
+                }
+            )
         return results
     finally:
         cap.release()
 
 
-def _extract_sequential(cv2: Any, path: str, targets: list[float]) -> Optional[list[tuple]]:
-    count = _count_video_frames(cv2, path)
+def _extract_sequential(cv2: Any, path: str, targets: list[float], fps: float, count: Optional[int] = None) -> Optional[list[dict]]:
+    if count is None:
+        count = _count_video_frames(cv2, path)
     if count <= 0:
         return None
     total = len(targets)
-    indices = [min(count - 1, int(math.floor(count * (index + 0.5) / total))) for index in range(total)]
+    indices: list[int] = []
+    for target in targets:
+        # First frame at or after the target; targets past the last frame clamp to it.
+        frame_index = int(math.ceil(max(0.0, float(target)) * float(fps) - 1e-6))
+        indices.append(min(count - 1, max(0, frame_index)))
     wanted: dict[int, list[int]] = {}
     for index, frame_index in enumerate(indices):
         wanted.setdefault(frame_index, []).append(index)
 
-    results: list[Optional[tuple]] = [None] * total
+    results: list[Optional[dict]] = [None] * total
     cap = cv2.VideoCapture(path)
     index = 0
     try:
@@ -944,7 +1094,17 @@ def _extract_sequential(cv2: Any, path: str, targets: list[float]) -> Optional[l
                     return None
                 height, width = int(frame.shape[0]), int(frame.shape[1])
                 for slot in wanted[index]:
-                    results[slot] = (float(targets[slot]), width, height, encoded)
+                    results[slot] = {
+                        "timeSeconds": float(targets[slot]),
+                        "timeConfidence": "opencv-sequential",
+                        "sourceTimeSeconds": None,
+                        "seekSeconds": None,
+                        "sourceFrameIndex": index,
+                        "width": width,
+                        "height": height,
+                        "data": encoded,
+                        "frameExtraction": "opencv-sequential",
+                    }
             index += 1
     finally:
         cap.release()
@@ -954,26 +1114,47 @@ def _extract_sequential(cv2: Any, path: str, targets: list[float]) -> Optional[l
     return [item for item in results if item is not None]
 
 
-def _extract_video_frames(path: str, duration: float, n: int, fps: float, backend: Optional[dict] = None) -> list[tuple]:
+def _sample_video_targets(duration: float, n: int, fps: float, include_edges: bool = False) -> list[float]:
+    """Return midpoint sampling targets with the legacy tail clamp, optionally plus edge frames."""
+    if n <= 0:
+        return []
+    frame_interval = 1.0 / max(float(fps), 0.001)
+    # Keep the last sample inside the video stream's own range (container duration can be inflated by audio).
+    safe_limit = max(0.0, float(duration) - 0.5 * frame_interval)
+    targets = [min(max(0.0, (index + 0.5) * duration / n), safe_limit) for index in range(n)]
+    if include_edges:
+        last_frame_target = max(0.0, float(duration) - frame_interval)
+        targets = [0.0] + targets + [last_frame_target]
+    return targets
+
+
+def _extract_video_frames(
+    path: str, duration: float, n: int, fps: float, backend: Optional[dict] = None, include_edges: bool = False
+) -> list[dict]:
     if n <= 0:
         raise MediaError("Cannot decode video: %s (no frames requested)" % path)
-    targets = [(index + 0.5) * duration / n for index in range(n)]
-    # Keep the last sample inside the video stream's own range (container duration can be inflated by audio).
-    safe_limit = max(0.0, float(duration) - 0.5 / max(float(fps), 0.001))
-    targets = [min(max(0.0, target), safe_limit) for target in targets]
+    targets = _sample_video_targets(duration, n, fps, include_edges)
     try:
         if backend and backend.get("name") == "ffmpeg":
             frames = _extract_ffmpeg(backend["ffmpeg"], path, targets, fps)
         else:
             cv2 = _import_cv2()
-            frames = _extract_by_seek(cv2, path, targets)
-            if frames is None:
-                frames = _extract_sequential(cv2, path, targets)
+            estimated_count = int(round(float(duration) * float(fps)))
+            if 0 < estimated_count <= OPENCV_SEQUENTIAL_FRAME_LIMIT:
+                # Sequential decode is frame-index exact and cheap for short clips; POS_MSEC seeks
+                # are fast but their timestamps are not PTS-verified, so use them for longer clips.
+                frames = _extract_sequential(cv2, path, targets, fps)
+                if frames is None:
+                    frames = _extract_by_seek(cv2, path, targets)
+            else:
+                frames = _extract_by_seek(cv2, path, targets)
+                if frames is None:
+                    frames = _extract_sequential(cv2, path, targets, fps)
     except MediaError:
         raise
     except Exception as exc:
         raise MediaError("Cannot decode video: %s (%s)" % (path, exc)) from exc
-    if frames is None or len(frames) != n:
+    if frames is None or len(frames) != len(targets):
         raise MediaError("Cannot decode video: %s" % path)
     return frames
 
@@ -1110,8 +1291,67 @@ def _image_sheet_meta(record: dict) -> str:
     return " | ".join(parts)
 
 
+def _draw_label_badge(draw: "ImageDraw.ImageDraw", x: int, y: int, text: str, font: Any) -> tuple[int, int]:
+    """Draw a dark badge behind yellow grid text; returns the badge size."""
+    bbox = draw.textbbox((0, 0), text, font=font)
+    text_width = int(math.ceil(draw.textlength(text, font=font)))
+    text_height = int(bbox[3] - bbox[1])
+    pad = 2
+    draw.rectangle([x, y, x + text_width + 2 * pad, y + text_height + 2 * pad], fill=GRID_BADGE_BG)
+    draw.text((x + pad, y + pad - bbox[1]), text, font=font, fill=GRID_LABEL_COLOR)
+    return text_width + 2 * pad, text_height + 2 * pad
+
+
+def _draw_measurement_grid(source: "Image.Image", box: tuple[int, int, int, int], out_path: str, label: str) -> None:
+    """Write a 100 px coordinate-grid copy of source[box]; labels are source-image pixel coordinates."""
+    try:
+        x0, y0, x1, y1 = (int(value) for value in box)
+        crop = source.crop((x0, y0, x1, y1)).convert("RGB")
+        width, height = crop.size
+        step = MEASUREMENT_GRID_STEP_PX
+        overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(overlay)
+        first_x = max(step, int(math.ceil(x0 / step)) * step)
+        first_y = max(step, int(math.ceil(y0 / step)) * step)
+        for x in range(first_x, x1, step):
+            local_x = x - x0
+            if 0 < local_x < width:
+                draw.line([(local_x, 0), (local_x, height - 1)], fill=GRID_LINE_COLOR, width=2)
+        for y in range(first_y, y1, step):
+            local_y = y - y0
+            if 0 < local_y < height:
+                draw.line([(0, local_y), (width - 1, local_y)], fill=GRID_LINE_COLOR, width=2)
+        canvas = Image.alpha_composite(crop.convert("RGBA"), overlay).convert("RGB")
+        draw = ImageDraw.Draw(canvas)
+        font = _load_font(GRID_FONT_SIZE, bold=True)
+        for x in range(first_x, x1, step):
+            local_x = x - x0
+            text = str(x)
+            text_width = int(math.ceil(draw.textlength(text, font=font)))
+            text_x = min(max(0, local_x + 3), max(0, width - text_width - 4))
+            _draw_label_badge(draw, text_x, max(0, height - GRID_FONT_SIZE - 14), text, font)
+        for y in range(first_y, y1, step):
+            local_y = y - y0
+            text_y = min(max(0, local_y + 3), max(0, height - GRID_FONT_SIZE - 10))
+            _draw_label_badge(draw, 3, text_y, str(y), font)
+        title = _fit_text(draw, "%s | %d px grid | source px" % (label, step), font, max(40, width - 16))
+        _draw_label_badge(draw, 3, 3, title, font)
+        canvas.save(out_path, "JPEG", quality=92)
+    except MediaError:
+        raise
+    except Exception as exc:
+        raise MediaError("Cannot build measurement grid %s: %s" % (out_path, exc)) from exc
+
+
 def _frame_sheet_meta(frame: dict) -> str:
-    return "t = %.2f s | %d x %d | frame" % (frame["timeSeconds"], frame["width"], frame["height"])
+    parts = ["t = %.2f s" % frame["timeSeconds"]]
+    if frame.get("sourceTimeSeconds") is not None:
+        parts.append("PTS %.3f s" % float(frame["sourceTimeSeconds"]))
+    elif frame.get("timeConfidence"):
+        parts.append(str(frame["timeConfidence"]))
+    parts.append("%d x %d" % (frame["width"], frame["height"]))
+    parts.append("frame")
+    return " | ".join(parts)
 
 
 # ---------------------------------------------------------------------------
@@ -1200,12 +1440,17 @@ def _build_evidence(doc: dict) -> str:
     overview = derived.get("imageOverview")
     video_sheets = derived.get("videoSheets") or []
     if overview or video_sheets:
-        lines.append("| Sheet | Path |")
-        lines.append("| --- | --- |")
+        lines.append("| Sheet | Page | Path |")
+        lines.append("| --- | --- | --- |")
         if overview:
-            lines.append("| Images overview | %s |" % _md_cell(overview))
+            lines.append("| Images overview | - | %s |" % _md_cell(overview))
         for sheet in video_sheets:
-            lines.append("| %s keyframes | %s |" % (_md_cell(sheet.get("videoId", "")), _md_cell(sheet.get("path", ""))))
+            page = sheet.get("page") or 1
+            page_count = sheet.get("pageCount") or 1
+            lines.append(
+                "| %s keyframes | %s/%s | %s |"
+                % (_md_cell(sheet.get("videoId", "")), page, page_count, _md_cell(sheet.get("path", "")))
+            )
     else:
         lines.append("None.")
     lines.append("")
@@ -1214,15 +1459,19 @@ def _build_evidence(doc: dict) -> str:
     lines.append("")
     frames = derived.get("frames") or []
     if frames:
-        lines.append("| Frame ID | Video | Time (s) | Size | Path |")
-        lines.append("| --- | --- | --- | --- | --- |")
+        lines.append("| Frame ID | Video | Time (s) | Source PTS (s) | Timing | Size | Path |")
+        lines.append("| --- | --- | --- | --- | --- | --- | --- |")
         for frame in frames:
+            source_pts = frame.get("sourceTimeSeconds")
+            source_pts_text = "%.3f" % float(source_pts) if isinstance(source_pts, (int, float)) else "-"
             lines.append(
-                "| %s | %s | %.3f | %s x %s | %s |"
+                "| %s | %s | %.3f | %s | %s | %s x %s | %s |"
                 % (
                     _md_cell(frame.get("id", "")),
                     _md_cell(frame.get("videoId", "")),
                     float(frame.get("timeSeconds", 0.0)),
+                    source_pts_text,
+                    _md_cell(frame.get("timeConfidence") or "-"),
                     frame.get("width", "?"),
                     frame.get("height", "?"),
                     _md_cell(frame.get("path", "")),
@@ -1253,6 +1502,32 @@ def _build_evidence(doc: dict) -> str:
     else:
         lines.append("None.")
     lines.append("")
+
+    grids = derived.get("grids") or []
+    if grids:
+        lines.append("### Measurement grids")
+        lines.append("")
+        lines.append(
+            "Labels and boxes use source-image pixel coordinates (origin at the top-left of the source image); "
+            "box is the covered source region [x0,y0,x1,y1]. Read a grid path when quoting pixel coordinates."
+        )
+        lines.append("")
+        lines.append("| Grid ID | Source | Kind | Box (x0,y0,x1,y1) | Path |")
+        lines.append("| --- | --- | --- | --- | --- |")
+        for grid in grids:
+            box = grid.get("box") or []
+            box_text = ",".join(str(value) for value in box)
+            lines.append(
+                "| %s | %s | %s | %s | %s |"
+                % (
+                    _md_cell(grid.get("id", "")),
+                    _md_cell(grid.get("sourceId", "")),
+                    _md_cell(grid.get("kind", "")),
+                    _md_cell(box_text),
+                    _md_cell(grid.get("path", "")),
+                )
+            )
+        lines.append("")
 
     lines.append("## Duplicates")
     lines.append("")
@@ -1303,7 +1578,7 @@ def _derived_relpaths(derived: Any) -> list[str]:
     overview = derived.get("imageOverview")
     if isinstance(overview, str) and overview:
         paths.append(overview)
-    for key in ("videoSheets", "frames", "closeups"):
+    for key in ("videoSheets", "frames", "closeups", "grids"):
         items = derived.get(key)
         if isinstance(items, list):
             for item in items:
@@ -1356,6 +1631,8 @@ def run_ingest(args: argparse.Namespace) -> dict:
         raise MediaError("--high-res-min-edge must be at least 1.")
     if args.video_backend not in ("auto", "ffmpeg", "opencv"):
         raise MediaError("--video-backend must be one of auto, ffmpeg, opencv; got %r" % args.video_backend)
+    include_video_edges = bool(getattr(args, "include_video_edges", False))
+    measurement_grid = bool(getattr(args, "measurement_grid", False))
     raw_project_dir = args.project_dir
     if not isinstance(raw_project_dir, str) or not raw_project_dir.strip():
         raise MediaError("--project-dir must be a non-empty directory path.")
@@ -1415,6 +1692,7 @@ def run_ingest(args: argparse.Namespace) -> dict:
 
     sources: list[dict] = []
     image_digests: list[tuple[str, int]] = []
+    opencv_timing_warned: set[str] = set()
     for record in inputs:
         info = record["info"]
         if record["kind"] == "image":
@@ -1448,7 +1726,10 @@ def run_ingest(args: argparse.Namespace) -> dict:
                 "frameCount": info["frameCount"],
                 "videoBackend": info.get("videoBackend", "opencv"),
             }
-            for meta_key in ("rotation", "creationTime", "colorTransfer", "colorPrimaries", "colorSpace", "pixelFormat", "containerDurationSeconds", "fallbackFrom"):
+            for meta_key in (
+                "rotation", "creationTime", "colorTransfer", "colorPrimaries", "colorSpace", "pixelFormat",
+                "containerDurationSeconds", "fallbackFrom", "avgFrameRate", "rFrameRate", "variableFrameRate",
+            ):
                 if info.get(meta_key) is not None:
                     source[meta_key] = info[meta_key]
             if record.get("note"):
@@ -1470,6 +1751,17 @@ def run_ingest(args: argparse.Namespace) -> dict:
                     "%s: HDR/HLG video (colorTransfer=%s, pixelFormat=%s); extracted JPEGs are an SDR approximation and colours may be washed out or clipped."
                     % (record["id"], info.get("colorTransfer") or "unknown", info.get("pixelFormat") or "unknown"),
                 )
+            if info.get("variableFrameRate"):
+                warnings.append(
+                    "%s: variable frame rate detected (avgFrameRate=%s, rFrameRate=%s); timeSeconds is a sampling target only, check sourceTimeSeconds when present for the decoded frame PTS."
+                    % (record["id"], _format_rate(info.get("avgFrameRate")), _format_rate(info.get("rFrameRate"))),
+                )
+            if info.get("videoBackend") == "opencv":
+                warnings.append(
+                    "%s: OpenCV video extraction time is not PTS-verified; timeSeconds is only the requested sampling target and may differ from the actual frame time (especially for variable frame rate)."
+                    % record["id"]
+                )
+                opencv_timing_warned.add(record["id"])
 
     source_by_id = {source["id"]: source for source in sources}
 
@@ -1481,6 +1773,8 @@ def run_ingest(args: argparse.Namespace) -> dict:
     video_records = [record for record in inputs if record["kind"] == "video"]
 
     derived: dict = {"imageOverview": None, "videoSheets": [], "frames": [], "closeups": []}
+    if measurement_grid:
+        derived["grids"] = []
     staged: dict[str, str] = {}
     staging_dir: Optional[str] = None
 
@@ -1517,6 +1811,28 @@ def run_ingest(args: argparse.Namespace) -> dict:
                                 "box": list(box),
                             }
                         )
+                    if measurement_grid:
+                        grid_specs = [("%s-grid" % record["id"], (0, 0, record["info"]["width"], record["info"]["height"]), "source")]
+                        for index, box in enumerate(boxes, 1):
+                            grid_specs.append(("%s-detail-%02d-grid" % (record["id"], index), tuple(box), "closeup"))
+                        for grid_id, grid_box, grid_kind in grid_specs:
+                            relative = "grids/%s.jpg" % grid_id
+                            target = _staging_file(staging_dir, relative)
+                            _draw_measurement_grid(source, grid_box, target, grid_id)
+                            staged[relative] = target
+                            derived["grids"].append(
+                                {
+                                    "id": grid_id,
+                                    "sourceId": record["id"],
+                                    "kind": grid_kind,
+                                    "path": "references/" + relative,
+                                    "width": int(grid_box[2] - grid_box[0]),
+                                    "height": int(grid_box[3] - grid_box[1]),
+                                    "box": [int(value) for value in grid_box],
+                                    "gridStepPx": MEASUREMENT_GRID_STEP_PX,
+                                    "coordinateSpace": "source-pixels",
+                                }
+                            )
             except MediaError:
                 raise
             except Exception as exc:
@@ -1540,13 +1856,17 @@ def run_ingest(args: argparse.Namespace) -> dict:
             info = record["info"]
             record_backend = record.get("backend_used") or {"name": info.get("videoBackend", "opencv")}
             try:
-                frames = _extract_video_frames(record["path"], info["durationSeconds"], info["nFrames"], info["fps"], record_backend)
+                frames = _extract_video_frames(
+                    record["path"], info["durationSeconds"], info["nFrames"], info["fps"], record_backend, include_video_edges
+                )
             except MediaError as exc:
                 if args.video_backend != "auto" or record_backend.get("name") != "ffmpeg":
                     raise
                 # ffmpeg was only preferred: retry the whole frame extraction with OpenCV.
                 try:
-                    frames = _extract_video_frames(record["path"], info["durationSeconds"], info["nFrames"], info["fps"], {"name": "opencv"})
+                    frames = _extract_video_frames(
+                        record["path"], info["durationSeconds"], info["nFrames"], info["fps"], {"name": "opencv"}, include_video_edges
+                    )
                 except MediaError:
                     raise exc
                 info["videoBackend"] = "opencv"
@@ -1557,35 +1877,69 @@ def run_ingest(args: argparse.Namespace) -> dict:
                     source_by_id[record["id"]]["videoBackend"] = "opencv"
                     source_by_id[record["id"]]["fallbackFrom"] = "ffmpeg"
                 warnings.append("%s: ffmpeg frame extraction failed (%s); fell back to OpenCV." % (record["id"], str(exc)[:240]))
+                if record["id"] not in opencv_timing_warned:
+                    warnings.append(
+                        "%s: OpenCV video extraction time is not PTS-verified; timeSeconds is only the requested sampling target and may differ from the actual frame time (especially for variable frame rate)."
+                        % record["id"]
+                    )
+                    opencv_timing_warned.add(record["id"])
             video_id = record["id"]
+            if frames and frames[0].get("frameExtraction"):
+                source_by_id[video_id]["frameExtraction"] = frames[0]["frameExtraction"]
             cells: list[dict] = []
             for index, item in enumerate(frames, 1):
-                time_seconds, frame_width, frame_height, encoded = item
                 frame_id = "%s-frame-%02d" % (video_id, index)
                 relative = "frames/%s/frame-%02d.jpg" % (video_id, index)
                 target = _staging_file(staging_dir, relative)
                 with open(target, "wb") as handle:
-                    handle.write(encoded)
+                    handle.write(item["data"])
                 staged[relative] = target
                 frame_entry = {
                     "id": frame_id,
                     "videoId": video_id,
                     "path": "references/" + relative,
-                    "timeSeconds": round(float(time_seconds), 3),
-                    "width": int(frame_width),
-                    "height": int(frame_height),
+                    "timeSeconds": round(float(item["timeSeconds"]), 3),
+                    "timeConfidence": item["timeConfidence"],
                 }
+                if item.get("sourceTimeSeconds") is not None:
+                    frame_entry["sourceTimeSeconds"] = round(float(item["sourceTimeSeconds"]), 3)
+                if item.get("seekSeconds") is not None:
+                    frame_entry["seekSeconds"] = round(float(item["seekSeconds"]), 3)
+                if item.get("sourceFrameIndex") is not None:
+                    frame_entry["sourceFrameIndex"] = int(item["sourceFrameIndex"])
+                frame_entry["width"] = int(item["width"])
+                frame_entry["height"] = int(item["height"])
                 derived["frames"].append(frame_entry)
                 cells.append({"headline": frame_id, "meta": _frame_sheet_meta(frame_entry), "imagePath": target})
             video_cells[video_id] = cells
 
         for record in video_records:
             video_id = record["id"]
-            relative = "contact-sheets/%s.jpg" % video_id
-            target = _staging_file(staging_dir, relative)
-            _make_contact_sheet(video_cells[video_id], target)
-            staged[relative] = target
-            derived["videoSheets"].append({"videoId": video_id, "path": "references/" + relative})
+            cells = video_cells[video_id]
+            page_total = max(1, int(math.ceil(len(cells) / float(CONTACT_SHEET_PAGE_SIZE))))
+            for page_index in range(page_total):
+                page_cells = cells[page_index * CONTACT_SHEET_PAGE_SIZE:(page_index + 1) * CONTACT_SHEET_PAGE_SIZE]
+                if page_total > 1:
+                    page_cells = [
+                        {**cell, "meta": "%s | page %d/%d" % (cell["meta"], page_index + 1, page_total)}
+                        for cell in page_cells
+                    ]
+                if page_index == 0:
+                    relative = "contact-sheets/%s.jpg" % video_id
+                else:
+                    relative = "contact-sheets/%s-%02d.jpg" % (video_id, page_index + 1)
+                target = _staging_file(staging_dir, relative)
+                _make_contact_sheet(page_cells, target)
+                staged[relative] = target
+                derived["videoSheets"].append(
+                    {
+                        "videoId": video_id,
+                        "path": "references/" + relative,
+                        "page": page_index + 1,
+                        "pageCount": page_total,
+                        "frameIds": [cell["headline"] for cell in page_cells],
+                    }
+                )
 
         # Publish all staged derived files into references/.
         for relative, source_path in list(staged.items()):
@@ -1612,6 +1966,8 @@ def run_ingest(args: argparse.Namespace) -> dict:
         "closeups": len(derived["closeups"]),
         "duplicateGroups": len(duplicates),
     }
+    if measurement_grid:
+        summary["grids"] = len(derived.get("grids", []))
     doc = {
         "ok": True,
         "schemaVersion": SCHEMA_VERSION,

@@ -11,6 +11,9 @@ import { recordTimelineEvent } from './journal.js'
 import { validateReviewPreset, saveReviewPreset, planReviewPreset, presetPath, executeReviewPreset, PRESET_SCHEMA_VERSION } from './preset.js'
 import { recordIterationLedgerEntry, readIterationLedger } from './iteration-ledger.js'
 import { validateRecipe, planRecipe, saveRecipe, recipePath, RECIPE_SCHEMA_VERSION } from './recipe.js'
+import { paletteAction } from './palette.js'
+import { criticPrepareAction, criticRecordAction, criticSummary } from './critic.js'
+import { graderAction, graderHistorySummary } from './grader.js'
 
 const RESULT_SCHEMA = {
   type: 'object',
@@ -42,20 +45,32 @@ function renderIngest(_args, value) {
   const counts = value.counts || {}
   const lines = [value.summary]
   lines.push('')
-  lines.push(`Counts: ${counts.images ?? 0} image(s), ${counts.highResolutionImages ?? 0} high-resolution, ${counts.videos ?? 0} video(s), ${counts.videoFrames ?? 0} video frame(s), ${counts.closeups ?? 0} detail crop(s).`)
+  lines.push(`Counts: ${counts.images ?? 0} image(s), ${counts.highResolutionImages ?? 0} high-resolution, ${counts.videos ?? 0} video(s), ${counts.videoFrames ?? 0} video frame(s), ${counts.closeups ?? 0} detail crop(s)${counts.grids ? `, ${counts.grids} measurement grid(s)` : ''}.`)
   lines.push(`Reference manifest: ${value.manifestPath}`)
   lines.push(`Evidence ledger: ${value.evidencePath}`)
   lines.push('')
   if (value.imageOverview) lines.push(`Image contact sheet: ${value.imageOverview}`)
-  for (const sheet of value.videoSheets || []) lines.push(`Video contact sheet (${sheet.videoId}): ${sheet.path}`)
+  for (const sheet of value.videoSheets || []) {
+    const page = sheet.pageCount > 1 ? `, page ${sheet.page}/${sheet.pageCount}` : ''
+    lines.push(`Video contact sheet (${sheet.videoId}${page}): ${sheet.path}`)
+  }
   if (Array.isArray(value.frames) && value.frames.length > 0) {
     lines.push('', `Frames (${value.frames.length}):`)
-    for (const frame of value.frames) lines.push(`- ${frame.id}: ${frame.path} (${Number(frame.timeSeconds).toFixed(2)}s)`)
+    for (const frame of value.frames) {
+      const pts = typeof frame.sourceTimeSeconds === 'number' ? `, source PTS ${Number(frame.sourceTimeSeconds).toFixed(2)}s` : ''
+      const confidence = frame.timeConfidence ? `, ${frame.timeConfidence}` : ''
+      lines.push(`- ${frame.id}: ${frame.path} (target ${Number(frame.timeSeconds).toFixed(2)}s${pts}${confidence})`)
+    }
   }
   if (Array.isArray(value.closeups) && value.closeups.length > 0) {
     lines.push('', `High-resolution detail crops (${value.closeups.length}):`)
     for (const crop of value.closeups.slice(0, 32)) lines.push(`- ${crop.id}: ${crop.path}`)
     if (value.closeups.length > 32) lines.push(`- … and ${value.closeups.length - 32} more; see references/reference.json`)
+  }
+  if (Array.isArray(value.grids) && value.grids.length > 0) {
+    lines.push('', `Measurement grids (${value.grids.length}; 100px, source-image pixel labels):`)
+    for (const grid of value.grids.slice(0, 24)) lines.push(`- ${grid.id}: ${grid.path}`)
+    if (value.grids.length > 24) lines.push(`- … and ${value.grids.length - 24} more; see references/reference.json`)
   }
   if (value.warnings?.length) lines.push('', ...listBlock('Warnings', value.warnings))
   if (value.nextSteps?.length) lines.push('', ...listBlock('Next steps', value.nextSteps))
@@ -131,6 +146,8 @@ function renderReview(_args, value) {
       const ledger = value.state.iterationLedger
       lines.push('', `Iteration ledger: ${ledger.entries} entry/entries; latest iteration ${ledger.latest.iteration} has open P0/P1 = ${ledger.currentP0P1}; stop advice: ${ledger.stop?.code || 'continue'}`)
     }
+    if (value.criticReview?.latestVerdict) lines.push('', `Independent critic: ${value.criticReview.packets} packet(s), ${value.criticReview.verdicts} verdict(s); latest ${value.criticReview.latestVerdict.packetId} — ${value.criticReview.latestVerdict.counts?.total ?? 0} defect(s). Visual-review record, not a gate.`)
+    if (value.graderHistory?.latest) lines.push('', `Grader history: ${value.graderHistory.runs} run(s); latest iteration ${value.graderHistory.latest.iteration ?? '?'} — ${value.graderHistory.latest.metricsComputed.join(', ') || 'no metrics computed'} (relative only, no pass threshold).`)
     if (value.warnings?.length) lines.push('', ...listBlock('Warnings', value.warnings))
     if (value.nextSteps?.length) lines.push('', ...listBlock('Next steps', value.nextSteps))
     return [{ type: 'text', text: lines.join('\n') }]
@@ -165,6 +182,66 @@ function renderReview(_args, value) {
     if (value.nextSteps?.length) lines.push('', ...listBlock('Next steps', value.nextSteps))
     return [{ type: 'text', text: lines.join('\n') }]
   }
+  if (value.action === 'critic_prepare') {
+    const lines = [value.summary || 'Blind critic packet prepared.']
+    if (value.packetDir) lines.push(`Packet: ${value.packetDir}`)
+    if (value.briefPath) lines.push(`Brief: ${value.briefPath}`)
+    if (value.manifestPath) lines.push(`Manifest: ${value.manifestPath}`)
+    if (Array.isArray(value.files)) lines.push('', 'Packet files:', ...value.files.map((file) => `- ${file}`))
+    if (value.note) lines.push('', value.note)
+    if (value.nextSteps?.length) lines.push('', ...listBlock('Next steps', value.nextSteps))
+    return [{ type: 'text', text: lines.join('\n') }]
+  }
+  if (value.action === 'critic_record') {
+    const lines = [value.summary || 'Critic verdict recorded.']
+    if (value.verdictPath) lines.push(`Verdicts: ${value.verdictPath}`)
+    if (value.defects?.length) {
+      lines.push('', 'Critic defects:')
+      for (const defect of value.defects) lines.push(`- ${defect.priority} ${defect.observation} [${Array.isArray(defect.evidence) ? defect.evidence.join(', ') : defect.evidence}]`)
+    }
+    if (value.note) lines.push('', value.note)
+    if (value.nextSteps?.length) lines.push('', ...listBlock('Next steps', value.nextSteps))
+    return [{ type: 'text', text: lines.join('\n') }]
+  }
+  if (value.action === 'grade') {
+    const lines = [value.summary || 'Relative-only grader completed.']
+    if (value.reportPath) lines.push(`Report: ${value.reportPath}`)
+    if (value.historyPath) lines.push(`History: ${value.historyPath}`)
+    if (Array.isArray(value.comparisons) && value.comparisons.length) {
+      lines.push('', 'Same-pair history comparisons (relative only):')
+      for (const item of value.comparisons.slice(0, 12)) lines.push(`- ${item.key || item.label || 'pair'}: ${JSON.stringify(item.delta ?? item.deltas ?? item)}`)
+    }
+    if (Array.isArray(value.skipped) && value.skipped.length) {
+      lines.push('', 'Soft-skipped metrics:')
+      for (const item of value.skipped) lines.push(`- ${item.metric}: ${item.reason || 'unavailable'}`)
+    }
+    if (value.note) lines.push('', value.note)
+    if (value.nextSteps?.length) lines.push('', ...listBlock('Next steps', value.nextSteps))
+    return [{ type: 'text', text: lines.join('\n') }]
+  }
+  if (value.action === 'palette') {
+    const lines = [value.summary || 'Palette sampled.']
+    if (value.reportPath) lines.push(`Report: ${value.reportPath}`)
+    if (Array.isArray(value.regions) && value.regions.length) {
+      lines.push('', 'Sampled regions:')
+      for (const region of value.regions) {
+        const uniformity = region.uniformity && typeof region.uniformity === 'object' ? `; uniformity ${region.uniformity.level} (mean abs deviation ${region.uniformity.meanAbsDeviation}/255)` : ''
+        lines.push(`- ${region.label || region.name || 'region'}: ${region.hex} sRGB; baseColor ${JSON.stringify(region.baseColor ?? region.linear)}${uniformity}`)
+      }
+    }
+    if (Array.isArray(value.swatches) && value.swatches.length) {
+      lines.push('', 'Dominant swatches:')
+      for (const swatch of value.swatches) lines.push(`- ${swatch.hex} (${Math.round(Number(swatch.share) * 100)}% share); linear ${JSON.stringify(swatch.linear)}`)
+    }
+    if (value.roughnessGuidance) lines.push('', `Roughness guidance: ${typeof value.roughnessGuidance === 'string' ? value.roughnessGuidance : JSON.stringify(value.roughnessGuidance)}`)
+    if (Array.isArray(value.planEvidence) && value.planEvidence.length) lines.push('', 'Plan evidence suggestions (copy only what the image confirms):', ...value.planEvidence.map((item) => '- ' + JSON.stringify(item)))
+    if (value.planModified === false) lines.push('', 'plan.json was not modified.')
+    if (value.caveats?.length) lines.push('', ...listBlock('Caveats', value.caveats))
+    if (value.warnings?.length) lines.push('', ...listBlock('Warnings', value.warnings))
+    if (value.nextSteps?.length) lines.push('', ...listBlock('Next steps', value.nextSteps))
+    return [{ type: 'text', text: lines.join('\n') }]
+  }
+
   const lines = [value.summary || 'Review sheet created.']
   if (value.sheetPath) lines.push(`Sheet: ${value.sheetPath}`)
   if (value.reportPath) lines.push(`Report: ${value.reportPath}`)
@@ -379,7 +456,7 @@ async function reviewPresetAction(args, projectDir, config, signal) {
 export function createTools(config) {
   const ingestTool = defineTool({
     name: 'blender_anything_ingest',
-    description: 'Create or extend a reference-driven Blender project from video and/or image files. Extracts labeled video keyframes and contact sheets, indexes images, makes 2x2 detail crops for high-resolution stills, detects duplicate images, and writes references/reference.json plus EVIDENCE.md. Video decoding prefers ffmpeg (with ffprobe metadata when available) and falls back to OpenCV; each video source records its videoBackend. Pass max_video_frames (1-60) to override the configured per-video keyframe cap for one call, for example to sample a long video more or less densely. Call this first; then view the returned sheets with read_image and save an evidence-backed plan.',
+    description: 'Create or extend a reference-driven Blender project from video and/or image files. Extracts labeled video keyframes and contact sheets, indexes images, makes 2x2 detail crops for high-resolution stills, detects duplicate images, and writes references/reference.json plus EVIDENCE.md. Video decoding prefers ffmpeg (with ffprobe metadata when available) and falls back to OpenCV; each video source records its videoBackend. Pass max_video_frames (1-60) to override the configured per-video keyframe cap for one call, for example to sample a long video more or less densely. Optional include_edges adds first/last video frames; measurement_grid writes additive 100px coordinate-grid reference images. Video frames may carry sourceTimeSeconds (actual PTS) alongside the target timeSeconds. Call this first; then view the returned sheets with read_image and save an evidence-backed plan.',
     parameters: {
       project_dir: { type: 'string', required: true, description: 'Absolute directory for the modeling project. Created if missing.' },
       inputs: { type: 'array', items: { type: 'string' }, description: 'Image/video file paths. Omit to re-index inputs already recorded in references/reference.json.' },
@@ -387,16 +464,18 @@ export function createTools(config) {
       force: { type: 'boolean', description: 'Rebuild all derived reference files and IDs. Default false.' },
       max_video_frames: { type: 'integer', description: 'Optional per-video keyframe cap for this call (1-60). Overrides config.maxVideoFrames; default from plugin config (12).' },
       video_sample_fps: { type: 'number', description: 'Optional target sampled frames per second before the keyframe cap (0.1-30; default from plugin config 1). Raise it for denser sampling of short videos; combine with max_video_frames to allow more frames.' },
+      include_edges: { type: 'boolean', description: 'Video sampling only: also capture the first and last safe video frame in addition to midpoint targets. Default false.' },
+      measurement_grid: { type: 'boolean', description: 'Optional additive measurement helpers: write 100px labelled coordinate-grid reference images under references/grids/ and list them in derived.grids. Default false.' },
     },
     output: { schema: RESULT_SCHEMA, render: renderIngest },
     async execute(args, exec) {
-      return await withTimeline(args.project_dir, 'ingest', () => ingestMedia({ rawProjectDir: args.project_dir, inputs: args.inputs, title: args.title, force: args.force === true, maxVideoFrames: args.max_video_frames, videoSampleFps: args.video_sample_fps, config, signal: exec.signal }))
+      return await withTimeline(args.project_dir, 'ingest', () => ingestMedia({ rawProjectDir: args.project_dir, inputs: args.inputs, title: args.title, force: args.force === true, maxVideoFrames: args.max_video_frames, videoSampleFps: args.video_sample_fps, includeEdges: args.include_edges === true, measurementGrid: args.measurement_grid === true, config, signal: exec.signal }))
     },
   })
 
   const planTool = defineTool({
     name: 'blender_anything_plan',
-    description: 'Save or read the evidence-backed modeling plan before writing geometry. The plan is a JSON object: {title, summary, scale:{status:"known"|"estimated"|"unknown", basis, unit?}, evidence:[{id, source, observation, confidence:"measured"|"estimated"|"guessed"}], parts:[{id, name, confidence, evidence:[evidence ids], dimensions_m?:[x,y,z], position_m?:[x,y,z], rotation_deg?:[x,y,z], notes?}], camera?:{position_m:[x,y,z], look_at_m:[x,y,z], focal_length_mm, sensor_width_mm?, confidence:"measured"|"estimated"|"guessed", source, notes?}, assumptions?:[string]}. A plan camera lets render views=["refcam"] use a perspective camera instead of the auto-framed orthographic QA views; it needs explicit source and confidence, and is never calibrated automatically. action=save validates evidence references and writes plan.json + plan.md; action=get returns the current plan. Add extra design fields if useful. The plan records evidence and intent; it is not executable geometry.',
+    description: 'Save or read the evidence-backed modeling plan before writing geometry. The plan is a JSON object: {title, summary, scale:{status:"known"|"estimated"|"unknown", basis, unit?}, evidence:[{id, source, observation, confidence:"measured"|"estimated"|"guessed"}], parts:[{id, name, confidence, evidence:[evidence ids], dimensions_m?:[x,y,z], position_m?:[x,y,z], rotation_deg?:[x,y,z], notes?}], camera?:{position_m:[x,y,z], look_at_m:[x,y,z], focal_length_mm, sensor_width_mm?, confidence:"measured"|"estimated"|"guessed", source, notes?}, reconstruction?:{kind:"mesh"|"point-cloud"|"depth"|"camera-solve"|"other", source, confidence, license?, method?, files?:[project-relative paths], notes?}, assumptions?:[string]}. A plan camera lets render views=["refcam"] use a perspective camera instead of the auto-framed orthographic QA views; it needs explicit source and confidence, and is never calibrated automatically. action=save validates evidence references and writes plan.json + plan.md; action=get returns the current plan. Add extra design fields if useful. The plan records evidence and intent; it is not executable geometry.',
     parameters: {
       project_dir: { type: 'string', required: true, description: 'Absolute project directory created by blender_anything_ingest.' },
       action: { type: 'string', enum: ['save', 'get'], required: true, description: 'save writes and validates the supplied plan; get reads the saved plan.' },
@@ -454,6 +533,8 @@ export function createTools(config) {
       size: { type: 'integer', description: 'Render resolution in pixels (square, 256-2048). Default from plugin config (800).' },
       engine: { type: 'string', enum: [...RENDER_ENGINES], description: 'build and render only: preview render engine. workbench (default) shades material viewport colours; eevee renders scene materials, textures, world and lights and adds a temporary world and/or key, fill and rim sun lights only when the scene lacks them. Default from plugin config (workbench).' },
       lookdev: { type: 'boolean', description: 'build and render only: use the temporary lookdev studio rig instead of the scene lighting — three area lights scaled to the object, a neutral studio world and a ground plane, rendered with EEVEE/AgX. The scene lights/world are hidden during the render only; nothing is saved. Default from plugin config (false).' },
+      lookdev_hdri: { type: 'string', description: 'build and render only: optional local equirectangular HDRI path for lookdev (implies lookdev, no network/download; cannot combine with qa_style). The world is replaced only for this render and restored; report.lighting.lookdev.hdri records path/source/size. Default neutral studio world.' },
+      qa_style: { type: 'string', enum: ['clay', 'wire'], description: 'build and render only: optional QA shading pass — clay (neutral matte studio colour) or wire (topology wireframe). Forces Workbench, cannot be combined with lookdev:true, and writes style-prefixed views (clay-iso, wire-iso) without overwriting normal renders. Default none.' },
       timeout_ms: { type: 'integer', description: 'build only: override the Blender timeout from plugin config (1000-3600000 ms).' },
       basename: { type: 'string', description: 'export only: output file basename without extension. Default derives from the project title.' },
     },
@@ -464,10 +545,10 @@ export function createTools(config) {
       }
       const projectDir = requireProjectDir(args)
       if (args.action === 'build') {
-        return await withTimeline(projectDir, 'build', () => buildAction({ rawProjectDir: projectDir, script: args.script, autoRender: args.auto_render !== false, views: args.views, size: args.size, engine: args.engine, lookdev: args.lookdev, timeoutMs: args.timeout_ms, config, signal: exec.signal }))
+        return await withTimeline(projectDir, 'build', () => buildAction({ rawProjectDir: projectDir, script: args.script, autoRender: args.auto_render !== false, views: args.views, size: args.size, engine: args.engine, lookdev: args.lookdev, lookdevHdri: args.lookdev_hdri, qaStyle: args.qa_style, timeoutMs: args.timeout_ms, config, signal: exec.signal }))
       }
       if (args.action === 'render') {
-        return await withTimeline(projectDir, 'render', () => renderAction({ rawProjectDir: projectDir, views: args.views, size: args.size, engine: args.engine, lookdev: args.lookdev, config, signal: exec.signal }))
+        return await withTimeline(projectDir, 'render', () => renderAction({ rawProjectDir: projectDir, views: args.views, size: args.size, engine: args.engine, lookdev: args.lookdev, lookdevHdri: args.lookdev_hdri, qaStyle: args.qa_style, config, signal: exec.signal }))
       }
       if (args.action === 'export') {
         return await withTimeline(projectDir, 'export', () => exportAction({ rawProjectDir: projectDir, basename: args.basename, config, signal: exec.signal }))
@@ -478,26 +559,45 @@ export function createTools(config) {
 
   const reviewTool = defineTool({
     name: 'blender_anything_review',
-    description: 'Review a project. action=status reports the checklist (including meshAudit), acceptance checks and next missing step. action=compare builds a side-by-side reference-vs-render JPG from pairs [{reference, render, label?}] and returns its path plus heuristic pixel metrics; read the sheet with read_image. reference is a reference id (image-01, a frame id, a detail-crop id) or an image path; render is a latest view name (front, iso, …) or an image path. Omit pairs to get a contact sheet of the latest renders only. action=preset validates or saves a project-local review-preset.json (compare / render_views / export steps), supports dry_run planning and stop_on_error, and executes the steps in order. action=recipe validates/saves/executes a copyable project-local review-recipe.json (optional build + compare/render_views/export) with the same dry_run/stopOnError semantics. action=ledger records a P0-P3 defect ledger for one iteration (each defect needs observation + evidence) to reviews/iterations.json and returns a heuristic stop recommendation.',
+    description: 'Review a project. action=status reports the checklist (including meshAudit), acceptance checks and next missing step. action=compare builds a side-by-side reference-vs-render JPG from pairs [{reference, render, label?}] and returns its path plus heuristic pixel metrics; read the sheet with read_image. reference is a reference id (image-01, a frame id, a detail-crop id) or an image path; render is a latest view name (front, iso, …) or an image path. Omit pairs to get a contact sheet of the latest renders only. action=preset validates or saves a project-local review-preset.json (compare / render_views / export steps), supports dry_run planning and stop_on_error, and executes the steps in order. action=recipe validates/saves/executes a copyable project-local review-recipe.json (optional build + compare/render_views/export) with the same dry_run/stopOnError semantics. action=ledger records a P0-P3 defect ledger for one iteration (each defect needs observation + evidence) to reviews/iterations.json and returns a heuristic stop recommendation. action=palette samples median sRGB/linear colours from normalized regions and/or dominant non-background swatches of a reference image, writes reviews/palette-NN.json and returns ready-to-paste plan evidence (never edits plan.json). action=critic_prepare builds an immutable blind critic packet (references + renders + rubric only) under reviews/critic-NN/; action=critic_record validates and records a separate reviewer verdict. action=grade runs optional relative-only image metrics (SSIM default; LPIPS/CLIP only when installed, otherwise soft-skipped), with same-pair across-iteration history and no pass threshold.',
     parameters: {
-      action: { type: 'string', enum: ['compare', 'status', 'preset', 'recipe', 'ledger'], required: true, description: 'compare makes a review sheet; status summarizes acceptance and the project; preset dry-runs or executes review-preset.json; recipe dry-runs or executes a copyable review-recipe.json (optional build); ledger records one iteration of P0-P3 defects.' },
+      action: { type: 'string', enum: ['compare', 'status', 'preset', 'recipe', 'ledger', 'palette', 'critic_prepare', 'critic_record', 'grade'], required: true, description: 'compare makes a review sheet; status summarizes acceptance and the project; preset dry-runs or executes review-preset.json; recipe dry-runs or executes a copyable review-recipe.json (optional build); ledger records one iteration of P0-P3 defects; palette samples reference colours; critic_prepare builds a blind critic packet and critic_record stores its verdict; grade runs relative-only optional metrics.' },
+      image: { type: 'string', description: 'palette only: reference id (image-01, detail crop id, etc.) or image path to sample.' },
+      regions: { type: 'json', description: 'palette only: optional normalized regions, e.g. [{name, x, y, w, h, weight?}] with 0..1 coordinates; each region reports a median colour, uniformity and sRGB→linear suggestion.' },
+      max_swatches: { type: 'integer', description: 'palette only: number of automatic dominant non-background swatches (1-12, default 5).' },
+      source_id: { type: 'string', description: 'palette only: evidence source id for the suggested plan evidence (defaults to the image name/reference id).' },
+      out: { type: 'string', description: 'palette only: optional project-relative JSON report path; default reviews/palette-NN.json.' },
       project_dir: { type: 'string', required: true, description: 'Absolute project directory.' },
-      pairs: { type: 'array', items: { type: 'json' }, description: 'compare only: up to 6 objects {reference: string, render: string, label?: string}. Reference ids come from references/reference.json; render names come from the latest rendered views.' },
+      pairs: { type: 'array', items: { type: 'json' }, description: 'compare/critic_prepare/grade only: up to 6 objects {reference, render, label?, referenceMask?, renderMask?} (grade also accepts key). reference ids come from references/reference.json; render names come from the latest rendered views.' },
       preset: { type: 'json', description: 'preset only: optional review preset object. Without dry_run it is validated and written to review-preset.json before execution; omit it to load the existing file. Schema: {schemaVersion:1, name?, description?, stopOnError?, steps:[{action:"compare", pairs:[...]}|{action:"render_views", views?, size?, engine?, lookdev?}|{action:"export", basename?}]}.' },
       recipe: { type: 'json', description: 'recipe only: optional copyable review recipe object (schemaVersion 1). Same fields as preset but steps may be build/compare/render_views/export; a build step accepts script?, auto_render?, views?, size?, engine?, lookdev?, timeout_ms?. Without dry_run it is written to review-recipe.json before execution; omit it to load the existing file.' },
       dry_run: { type: 'boolean', description: 'preset/recipe only: validate and plan without writing files, changing the timeline, or executing any step. Default false.' },
       stop_on_error: { type: 'boolean', description: 'preset/recipe only: stop at the first failed step (default from preset.stopOnError / recipe.stopOnError, which defaults to true).' },
       defects: { type: 'array', items: { type: 'json' }, description: 'ledger only: array of {priority:"P0"|"P1"|"P2"|"P3", observation:string, evidence:string|string[], area?, id?, status?:"open"|"fixed"|"accepted"}. Empty allowed for a clean round. Each defect must cite evidence.' },
-      iteration: { type: 'integer', description: 'ledger only: build iteration to record (defaults to the latest build iteration, or last ledger iteration + 1).' },
+      iteration: { type: 'integer', description: 'ledger/grade only: build iteration to record (ledger defaults to the latest build iteration, or last ledger iteration + 1; grade defaults to the latest build iteration).' },
       summary: { type: 'string', description: 'ledger only: optional one-line summary of the round (max 500 chars).' },
+      packet: { type: 'string', description: 'critic_record only: critic packet id, e.g. critic-01, returned by critic_prepare.' },
+      verdict: { type: 'json', description: 'critic_record only: independent critic verdict object {reviewer?, summary?, defects:[{priority:"P0"…"P3", observation, evidence, area?, id?}]}. Must match the packet manifest; only the verdict is recorded, never builder reasoning.' },
+      metrics: { type: 'array', items: { type: 'string', enum: ['ssim', 'lpips', 'clip'] }, description: 'grade only: optional metric names (default ssim). LPIPS/CLIP require optional Python dependencies and soft-skip when unavailable.' },
+      record_history: { type: 'boolean', description: 'grade only: append this run to reviews/grader-history.json. Default true.' },
+      report_path: { type: 'string', description: 'grade only: optional report JSON path (project-relative or absolute); default reviews/grader-NN.json.' },
+      disable_optional: { type: 'boolean', description: 'grade only: force LPIPS/CLIP to soft-skip even if installed (useful for deterministic runs).' },
     },
     output: { schema: RESULT_SCHEMA, render: renderReview },
     async execute(args, exec) {
       const projectDir = requireProjectDir(args)
-      if (args.action === 'status') return await statusAction({ rawProjectDir: projectDir, config })
+      if (args.action === 'status') {
+        const value = await statusAction({ rawProjectDir: projectDir, config })
+        const [criticReview, graderHistory] = await Promise.all([criticSummary(projectDir), graderHistorySummary(projectDir)])
+        return { ...value, criticReview, graderHistory }
+      }
       if (args.action === 'ledger') return await withTimeline(projectDir, 'ledger', () => reviewLedgerAction(args, projectDir))
       if (args.action === 'preset') return await reviewPresetAction(args, projectDir, config, exec.signal)
       if (args.action === 'recipe') return await reviewRecipeAction(args, projectDir, config, exec.signal)
+      if (args.action === 'palette') return await paletteAction({ rawProjectDir: projectDir, image: args.image, regions: args.regions, maxSwatches: args.max_swatches, sourceId: args.source_id, out: args.out, config, signal: exec.signal })
+      if (args.action === 'critic_prepare') return await criticPrepareAction({ rawProjectDir: projectDir, pairs: args.pairs, config })
+      if (args.action === 'critic_record') return await criticRecordAction({ rawProjectDir: projectDir, packet: args.packet, verdict: args.verdict })
+      if (args.action === 'grade') return await graderAction({ rawProjectDir: projectDir, pairs: args.pairs, iteration: args.iteration, metrics: args.metrics, recordHistory: args.record_history !== false, reportPath: args.report_path, disableOptional: args.disable_optional === true, config, signal: exec.signal })
       return await withTimeline(projectDir, 'compare', () => compareAction({ rawProjectDir: projectDir, pairs: args.pairs, config, signal: exec.signal }))
     },
   })

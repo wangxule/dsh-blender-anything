@@ -1,4 +1,4 @@
-# Verification record — 0.1.0 / 0.2.0 / 0.2.1 / 0.3.0 / 0.3.1 / 0.3.2 / 0.3.3 / 0.4.0 / 0.5.0
+# Verification record — 0.1.0 / 0.2.0 / 0.2.1 / 0.3.0 / 0.3.1 / 0.3.2 / 0.3.3 / 0.4.0 / 0.5.0 / 0.6.0
 
 Date: 2026-12-18 (Asia/Shanghai). This is the record of what was actually run and observed on the development machine before the first public release. It is not a promise that every environment behaves the same; reproduce with the commands in [testing.md](testing.md).
 
@@ -41,6 +41,28 @@ New Python tests cover EEVEE with scene lights + missing world (`test_04b`), no 
 The 0.2.0 features came directly from building [Shuyou Taishan](https://github.com/wangxule/shuyou-taishan) — a 512×512 SRTM terrain draped with satellite imagery and a 26-stop Hongmen route diorama — through the plugin workflow. The terrain scene's first build exposed negative zero in the report, and its Workbench previews could not show the satellite texture or PBR materials; the long reference video also wanted more than 12 keyframes. The case study in `docs/case-study-shuyou-taishan.md` records the exact project paths, measurements and limits.
 
 **Not re-verified for 0.2.0:** a fresh live DSH Desktop session after the schema change; the new parameters were exercised through the e2e harness against the real tool definitions. The linked plugin in the running Desktop session picks up the source files, but the session's tool schema was established at session start. Reload/re-enable the bundle before using `engine` or `max_video_frames` live.
+
+## 0.6.0 addendum — full depth pass: video P2, QA/palette, critic/grader and provenance (2026-12-18)
+
+### New in 0.6.0
+
+- **Video P2.** One-pass ffmpeg extraction (split/trim/showinfo) with per-target fallback; actual source PTS (`sourceTimeSeconds`) and `timeConfidence` (`pts`/`seek`/`stepped`/`opencv-seek`/`opencv-sequential`, `seekSeconds`); VFR avg/r frame-rate detection and warnings; OpenCV timing-not-PTS-verified warning; 18-cell contact-sheet pagination (legacy page-1 path, pages `video-01-02.jpg`…, per-sheet `page`/`pageCount`/`frameIds`, first-page video-id lookup); optional `include_edges`; optional 100px `measurement_grid` → `derived.grids` (usable reference tokens/evidence sources).
+- **QA/lighting.** `qa_style: "clay"|"wire"` style-prefixed QA views (no overwrite; workbench forced; conflict with lookdev rejected); advisory `stats.qualityAudit` checks; reference palette sampler (`review action=palette`, sRGB→linear, plan evidence only); PBR reference/helper (`references/pbr-values.md`, template helpers); optional local-only `lookdev_hdri` lookdev (recorded, soft decode fallback, no network).
+- **Review depth.** Explicit `referenceMask`/`renderMask` per side (validated, alpha/luma, `explicit-mask`/`mixed`, size warnings); immutable blind critic packets (`critic_prepare` only images+rubric+hashes; `critic_record` validates packet-local evidence and hash integrity); optional relative-only grader (`grade`: SSIM default, LPIPS/CLIP soft-skip, same-pair cross-iteration history, no threshold); status exposes `criticReview` and `graderHistory`.
+- **Provenance.** Optional `plan.reconstruction` validation/Markdown + `docs/external-tools.md`; optional Khronos glTF-Validator wrapper (`scripts/optional-gltf-validator.mjs`, soft-skips without the package); `npm run optional:gltf`.
+
+### Commands observed
+
+| Command | Result |
+| --- | --- |
+| `npm test` (ffmpeg 9.0.2 + ffprobe 4.0.2 in env) | Node **79 tests** across 22 files, 79 pass; Python **105 tests** in 121.706 s (observed ~118–122 s), OK — 40 media, 16 compare, 29 real-Blender, 14 palette, 6 grader. No skips with ffmpeg present. |
+| `npm run validate` | 128 passed, 0 failed. |
+| `npm run test:e2e` | **PASS** with the 0.6.0 depth step: qualityAudit checks, clay-iso + wire-iso QA renders, palette report with unchanged plan.json, SSIM grader history, blind critic packet (label not leaked) + recorded P3 verdict, status critic/grader summaries; all prior 0.4.x/0.5.x checks (preset, ledger, BUILD_BUSY, refcam, recipe) still pass. |
+
+### Known limits of this evidence
+
+- Optional LPIPS/CLIP compute paths are implemented defensively but not exercised live because torch/LPIPS/CLIP are not installed; SSIM runs and skip paths are tested. The optional glTF validator was verified only on its missing-dependency skip path.
+- No live DSH profile session was re-run for 0.6.0; this layer is verified through the Node tool harness plus real Blender/Python E2E. 0.4.0/0.5.0 CI runs are recorded below; 0.6.0 CI is appended after the unified push.
 
 ## 0.5.0 addendum — copyable recipe with optional build and reference camera refcam (2026-12-18)
 

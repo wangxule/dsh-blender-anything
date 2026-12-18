@@ -218,6 +218,40 @@ def analyze_png(path, background_tolerance=6):
     }
 
 
+def write_test_png(path, width, height, pixel):
+    """Write a minimal 8-bit RGB PNG; pixel(x, y) -> (r, g, b)."""
+    raw = bytearray()
+    for y in range(height):
+        raw.append(0)
+        for x in range(width):
+            raw.extend(pixel(x, y))
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    payload = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
+    Path(path).write_bytes(payload)
+
+
+def count_dark_pixels(path, threshold=100):
+    """Count pixels whose brightest channel is below threshold (wire QA lines)."""
+    width, height, channels, rows = decode_png(path)
+    count = 0
+    for row in rows:
+        for x in range(width):
+            r, g, b = row[x * channels:x * channels + 3]
+            if max(r, g, b) < threshold:
+                count += 1
+    return count
+
+
+QUALITY_AUDIT_CHECK_IDS = {
+    "empty-scene", "no-mesh", "no-materials", "triangles-high", "triangles-zero",
+    "bounds-zero-size", "bounds-scale", "unlinked-objects",
+}
+
+
 # ---------------------------------------------------------------------------
 # Fixture build script: a beveled cube + an arrayed cylinder, two Principled
 # materials, a camera, a light and one image-texture node with a missing file.
@@ -1231,6 +1265,410 @@ class BlenderPipelineTests(unittest.TestCase):
         objects = {item["name"]: item for item in stats["objects"]}
         self.assertTrue(objects["HiddenCube"]["hidden"])
         self.assertFalse(objects["VisibleCube"]["hidden"])
+
+    def test_01c_quality_audit_is_advisory_and_clean_for_fixture(self):
+        proc = run_blender(["-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "inspect"])
+        result = self._expect_ok(proc, "inspect for quality audit")
+        audit = result["report"]["qualityAudit"]
+        self.assertTrue(audit["ok"])
+        self.assertEqual(audit["warnings"], [])
+        self.assertEqual({check["id"] for check in audit["checks"]}, QUALITY_AUDIT_CHECK_IDS)
+        self.assertTrue(all(check["ok"] for check in audit["checks"]))
+        self.assertTrue(all(isinstance(check["detail"], str) and check["detail"] for check in audit["checks"]))
+        self.assertEqual(audit["thresholds"]["triangleCountHigh"], 2000000)
+        self.assertEqual(audit["thresholds"]["boundsMinExtentM"], 0.001)
+        self.assertEqual(audit["thresholds"]["boundsMaxExtentM"], 1000.0)
+        self.assertIn("warnings, never a score", audit["note"])
+        self.assertEqual(self.build_result["stats"]["qualityAudit"], audit)
+        self.assertFalse(any("Quality audit:" in warning for warning in result["report"]["warnings"]))
+
+    def test_01d_quality_audit_flags_empty_no_material_flat_and_unlinked_objects(self):
+        empty_script = self.tmp / "quality_empty.py"
+        empty_script.write_text("import bpy\n", encoding="utf-8")
+        empty_scene = self.tmp / "quality_empty.blend"
+        empty_proc = run_blender([
+            "-b", "--factory-startup", "-P", str(SCRIPT_PATH), "--", "build",
+            "--script", str(empty_script), "--scene", str(empty_scene),
+        ], cwd=self.tmp)
+        empty_result = self._expect_ok(empty_proc, "empty quality build")
+        empty_audit = empty_result["stats"]["qualityAudit"]
+        self.assertFalse(empty_audit["ok"])
+        failed = {check["id"] for check in empty_audit["checks"] if not check["ok"]}
+        self.assertEqual(failed, {"empty-scene", "no-mesh"})
+        self.assertTrue(any("Quality audit:" in warning and "empty" in warning for warning in empty_result["warnings"]))
+
+        defect_script = self.tmp / "quality_defects.py"
+        defect_script.write_text(
+            "import bpy\n"
+            "mesh = bpy.data.meshes.new('FlatQuad')\n"
+            "mesh.from_pydata([(0,0,0),(1,0,0),(1,1,0),(0,1,0)], [], [(0,1,2,3)])\n"
+            "mesh.update()\n"
+            "obj = bpy.data.objects.new('FlatQuad', mesh)\n"
+            "bpy.context.scene.collection.objects.link(obj)\n"
+            "loose = bpy.data.meshes.new('UnlinkedTri')\n"
+            "loose.from_pydata([(0,0,0),(1,0,0),(0,1,0)], [], [(0,1,2)])\n"
+            "loose.update()\n"
+            "bpy.data.objects.new('UnlinkedTri', loose)\n",
+            encoding="utf-8",
+        )
+        defect_scene = self.tmp / "quality_defects.blend"
+        defect_proc = run_blender([
+            "-b", "--factory-startup", "-P", str(SCRIPT_PATH), "--", "build",
+            "--script", str(defect_script), "--scene", str(defect_scene),
+        ], cwd=self.tmp)
+        defect_result = self._expect_ok(defect_proc, "quality defect build")
+        stats = defect_result["stats"]
+        self.assertEqual(stats["objectCount"], 1)
+        self.assertEqual(stats["meshCount"], 1)
+        self.assertEqual(stats["materialCount"], 0)
+        audit = stats["qualityAudit"]
+        self.assertFalse(audit["ok"])
+        checks = {check["id"]: check for check in audit["checks"]}
+        self.assertEqual(set(checks), QUALITY_AUDIT_CHECK_IDS)
+        self.assertTrue(checks["empty-scene"]["ok"])
+        self.assertTrue(checks["no-mesh"]["ok"])
+        self.assertFalse(checks["no-materials"]["ok"])
+        self.assertFalse(checks["bounds-zero-size"]["ok"])
+        self.assertFalse(checks["unlinked-objects"]["ok"])
+        self.assertTrue(checks["triangles-high"]["ok"])
+        self.assertTrue(checks["triangles-zero"]["ok"])
+        joined = " ".join(audit["warnings"])
+        self.assertIn("no materials are defined", joined)
+        self.assertIn("zero or near-zero extent", joined)
+        self.assertIn("UnlinkedTri", joined)
+        self.assertIn("not linked to the active scene", joined)
+        self.assertTrue(all(warning.startswith("Quality audit: ") for warning in audit["warnings"]))
+        self.assertTrue(any("Quality audit:" in warning for warning in defect_result["warnings"]))
+        names = {item["name"] for item in stats["objects"]}
+        self.assertEqual(names, {"FlatQuad"})
+        self.assertFalse(any(name.startswith("UnlinkedTri") for name in names))
+
+        # Orphan objects are not written to scene.blend, so a reloaded inspect sees
+        # unlinked-objects pass again; the other findings persist and stay read-only.
+        inspect_proc = run_blender(["-b", str(defect_scene), "-P", str(SCRIPT_PATH), "--", "inspect"])
+        inspected = self._expect_ok(inspect_proc, "quality defect inspect")
+        inspected_checks = {check["id"]: check for check in inspected["report"]["qualityAudit"]["checks"]}
+        self.assertTrue(inspected_checks["unlinked-objects"]["ok"])
+        self.assertFalse(inspected_checks["no-materials"]["ok"])
+        self.assertFalse(inspected_checks["bounds-zero-size"]["ok"])
+
+    def test_01e_quality_audit_thresholds_are_configurable_constants_in_the_probe(self):
+        probe = self.tmp / "quality_threshold_probe.py"
+        probe.write_text(
+            "import importlib.util\n"
+            "import json\n"
+            "import bpy\n"
+            f"spec = importlib.util.spec_from_file_location('ba_quality_probe', {str(SCRIPT_PATH)!r})\n"
+            "mod = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(mod)\n"
+            "scene = bpy.context.scene\n"
+            "fake = [object()]\n"
+            "counts = {'counts': {'objectsWithoutMaterial': 0}}\n"
+            "unit = {'min': [0.0, 0.0, 0.0], 'max': [1.0, 1.0, 1.0], 'size': [1.0, 1.0, 1.0]}\n"
+            "def sample(triangles, bounds):\n"
+            "    report = mod._collect_quality_audit(scene, fake, fake, bounds, triangles, 1, counts)\n"
+            "    return {check['id']: check for check in report['checks']}, report['warnings']\n"
+            "out = {\n"
+            "    'high': sample(2000001, unit),\n"
+            "    'limit': sample(2000000, unit),\n"
+            "    'small': sample(100, {'min': [0,0,0], 'max': [0.0001,0.0001,0.0001], 'size': [0.0001,0.0001,0.0001]}),\n"
+            "    'large': sample(100, {'min': [0,0,0], 'max': [2000.0,1.0,1.0], 'size': [2000.0,1.0,1.0]}),\n"
+            "}\n"
+            "print('BA_QA_PROBE ' + json.dumps(out))\n",
+            encoding="utf-8",
+        )
+        proc = run_blender(["-b", "--factory-startup", "-P", str(probe)], cwd=self.tmp)
+        self.assertEqual(proc.returncode, 0, msg=diagnose(proc))
+        lines = [line[len("BA_QA_PROBE "):] for line in proc.stdout.splitlines() if line.startswith("BA_QA_PROBE ")]
+        self.assertEqual(len(lines), 1, msg=diagnose(proc))
+        probe_result = json.loads(lines[0])
+        high_checks, high_warnings = probe_result["high"]
+        self.assertFalse(high_checks["triangles-high"]["ok"])
+        self.assertTrue(any("exceeds 2000000" in warning for warning in high_warnings))
+        limit_checks, _limit_warnings = probe_result["limit"]
+        self.assertTrue(limit_checks["triangles-high"]["ok"])
+        small_checks, small_warnings = probe_result["small"]
+        self.assertFalse(small_checks["bounds-scale"]["ok"])
+        self.assertTrue(any("unusually small" in warning for warning in small_warnings))
+        large_checks, large_warnings = probe_result["large"]
+        self.assertFalse(large_checks["bounds-scale"]["ok"])
+        self.assertTrue(any("unusually large" in warning for warning in large_warnings))
+
+    def test_04g_qa_style_clay_render_uses_style_prefixed_views(self):
+        outdir = self.tmp / "renders-clay"
+        proc = run_blender([
+            "-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "render",
+            "--outdir", str(outdir), "--views", "front,iso", "--size", "200", "--qa-style", "clay",
+        ])
+        result = self._expect_ok(proc, "clay QA render")
+        self.assertEqual(len(result_lines(proc.stdout)), 1, msg=diagnose(proc))
+        self.assertEqual(result["qaStyle"], "clay")
+        self.assertEqual(result["engine"], "BLENDER_WORKBENCH")
+        self.assertEqual(result["qa"]["style"], "clay")
+        self.assertEqual(result["qa"]["viewNames"], ["clay-front", "clay-iso"])
+        views = result["views"]
+        self.assertEqual([view["name"] for view in views], ["clay-front", "clay-iso"])
+        report = json.loads((outdir / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["qaStyle"], "clay")
+        self.assertEqual(report["qa"]["style"], "clay")
+        self.assertEqual(report["qa"]["viewNames"], ["clay-front", "clay-iso"])
+        self.assertEqual(report["qa"]["singleColor"], [0.62, 0.62, 0.62])
+        self.assertEqual(report["engineRequested"], "workbench")
+        self.assertFalse(report["lookdev"])
+        self.assertIsNone(report["lookdevHdri"])
+        self.assertEqual(report["views"], views)
+        for index, view in enumerate(views):
+            base = "front" if index == 0 else "iso"
+            self.assertEqual(view["baseView"], base)
+            self.assertEqual(view["style"], "clay")
+            expected_path = outdir / ("clay-" + base + ".png")
+            self.assertEqual(norm_path(view["path"]), norm_path(expected_path))
+            self.assertTrue(expected_path.is_file())
+            self.assertFalse((outdir / (base + ".png")).exists(), "the QA pass must not write default view names")
+            image = analyze_png(expected_path)
+            self.assertEqual((image["width"], image["height"]), (200, 200))
+            self.assertGreater(image["distinct_colors"], 10)
+            self.assertGreater(image["foreground_pixels"], 1000)
+            self.assertLess(image["saturated_pixels"], 30, "clay shading should be neutral, not material-coloured")
+            left, top, right, bottom = image["foreground_bbox"]
+            self.assertGreater(left, 0)
+            self.assertGreater(top, 0)
+            self.assertLess(right, 199)
+            self.assertLess(bottom, 199)
+        self._assert_scene_untouched()
+
+    def test_04h_qa_style_wire_render_shows_topology_and_restores_scene(self):
+        outdir = self.tmp / "renders-wire"
+        proc = run_blender([
+            "-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "render",
+            "--outdir", str(outdir), "--views", "iso,front", "--size", "240", "--qa-style", "wire",
+        ])
+        result = self._expect_ok(proc, "wire QA render")
+        self.assertEqual(result["qaStyle"], "wire")
+        self.assertEqual(result["engine"], "BLENDER_WORKBENCH")
+        views = result["views"]
+        self.assertEqual([view["name"] for view in views], ["wire-iso", "wire-front"])
+        report = json.loads((outdir / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["qaStyle"], "wire")
+        self.assertEqual(report["qa"]["style"], "wire")
+        self.assertEqual(report["qa"]["wireObjects"], 2)
+        self.assertGreater(report["qa"]["wireThickness"], 0)
+        self.assertEqual(report["views"], views)
+        for view in views:
+            expected_path = outdir / (view["name"] + ".png")
+            self.assertEqual(norm_path(view["path"]), norm_path(expected_path))
+            self.assertEqual(view["style"], "wire")
+            self.assertTrue(expected_path.is_file())
+            self.assertFalse((outdir / (view["baseView"] + ".png")).exists())
+            image = analyze_png(expected_path)
+            self.assertEqual((image["width"], image["height"]), (240, 240))
+            self.assertGreater(image["foreground_pixels"], 500)
+            self.assertGreater(count_dark_pixels(expected_path), 100, "wire lines should be visibly dark")
+            self.assertLess(image["saturated_pixels"], 30, "wire QA should be neutral, not material-coloured")
+            self.assertGreater(min(image["background"]), 200)
+        self._assert_scene_untouched()
+        inspect_proc = run_blender(["-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "inspect"])
+        inspected = self._expect_ok(inspect_proc, "inspect after wire QA render")
+        self.assertEqual(inspected["report"]["objectCount"], 4)
+        self.assertEqual(inspected["report"]["meshCount"], 2)
+        self.assertEqual(inspected["report"]["vertexCount"], 56)
+        self.assertEqual([item["name"] for item in inspected["report"]["cameras"]], ["FixtureCam"])
+        self.assertFalse(any(item["name"].startswith("_BA_QA_Wire") for item in inspected["report"]["objects"]))
+
+    def test_04i_qa_style_does_not_overwrite_normal_view_files(self):
+        outdir = self.tmp / "renders-qa-mix"
+        normal_proc = run_blender([
+            "-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "render",
+            "--outdir", str(outdir), "--views", "iso", "--size", "160",
+        ])
+        self._expect_ok(normal_proc, "normal render before QA pass")
+        normal_path = outdir / "iso.png"
+        before = normal_path.read_bytes()
+        proc = run_blender([
+            "-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "render",
+            "--outdir", str(outdir), "--views", "iso", "--size", "160", "--qa-style", "clay",
+        ])
+        result = self._expect_ok(proc, "clay QA render beside normal view")
+        self.assertEqual(result["qaStyle"], "clay")
+        self.assertEqual(result["views"][0]["name"], "clay-iso")
+        self.assertEqual(normal_path.read_bytes(), before, "the QA pass must not overwrite iso.png")
+        self.assertTrue((outdir / "clay-iso.png").is_file())
+        report = json.loads((outdir / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual([view["name"] for view in report["views"]], ["clay-iso"])
+
+    def test_04j_qa_style_rejects_lookdev_and_overrides_the_engine_to_workbench(self):
+        outdir = self.tmp / "renders-qa-conflict"
+        conflict = run_blender([
+            "-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "render",
+            "--outdir", str(outdir), "--views", "iso", "--size", "96", "--qa-style", "clay", "--lookdev",
+        ])
+        result = self._expect_error(conflict, "qaStyle with lookdev")
+        self.assertIn("cannot be combined", result["error"])
+        self.assertIn("--lookdev", result["error"])
+        self.assertFalse(outdir.exists(), "no output directory should be created for a rejected combination")
+
+        outdir2 = self.tmp / "renders-qa-engine"
+        proc = run_blender([
+            "-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "render",
+            "--outdir", str(outdir2), "--views", "iso", "--size", "96", "--engine", "eevee", "--qa-style", "clay",
+        ])
+        result = self._expect_ok(proc, "qaStyle overrides engine")
+        self.assertEqual(result["engine"], "BLENDER_WORKBENCH")
+        self.assertEqual(result["qaStyle"], "clay")
+        report = json.loads((outdir2 / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["engineRequested"], "workbench")
+
+        bad = run_blender([
+            "-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "render",
+            "--outdir", str(self.tmp / "renders-qa-bad"), "--views", "iso", "--size", "96", "--qa-style", "hologram",
+        ])
+        error = self._expect_error(bad, "unknown qa style")
+        self.assertIn("hologram", error["error"])
+        self.assertIn("clay", error["error"])
+        self.assertIn("wire", error["error"])
+
+    def test_04k_lookdev_hdri_uses_local_environment_and_reports_it(self):
+        hdri = self.tmp / "hdri-studio.png"
+        write_test_png(hdri, 64, 32, lambda x, y: (235, 225, 200) if y < 16 else (35, 30, 25))
+        outdir = self.tmp / "renders-lookdev-hdri"
+        proc = run_blender([
+            "-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "render",
+            "--outdir", str(outdir), "--views", "iso", "--size", "160",
+            "--lookdev", "--lookdev-hdri", str(hdri),
+        ], timeout=420)
+        result = self._expect_ok(proc, "lookdev with local HDRI")
+        self.assertEqual(norm_path(result["lookdevHdri"]), norm_path(hdri))
+        self.assertTrue(result["lookdev"])
+        report = json.loads((outdir / "report.json").read_text(encoding="utf-8"))
+        self.assertTrue(report["lookdev"])
+        self.assertEqual(norm_path(report["lookdevHdri"]), norm_path(hdri))
+        self.assertEqual(report["engine"], "BLENDER_EEVEE")
+        hdri_report = report["lighting"]["lookdev"]["hdri"]
+        self.assertTrue(hdri_report["used"])
+        self.assertEqual(hdri_report["source"], "local-file")
+        self.assertEqual(hdri_report["strength"], 1.0)
+        self.assertEqual(hdri_report["width"], 64)
+        self.assertEqual(hdri_report["height"], 32)
+        self.assertEqual(norm_path(hdri_report["path"]), norm_path(hdri))
+        self.assertEqual(len(report["lighting"]["lookdev"]["lights"]), 3)
+        self.assertTrue(report["lighting"]["lookdev"]["backdrop"])
+        hdri_image = Path(result["views"][0]["path"])
+        self.assertTrue(hdri_image.is_file())
+        self.assertGreater(hdri_image.stat().st_size, 1000)
+        self._assert_scene_untouched()
+
+        # The HDRI changes the rendered pixels compared with the neutral lookdev world.
+        neutral_dir = self.tmp / "renders-lookdev-hdri-neutral"
+        neutral_proc = run_blender([
+            "-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "render",
+            "--outdir", str(neutral_dir), "--views", "iso", "--size", "160", "--lookdev",
+        ], timeout=420)
+        neutral_result = self._expect_ok(neutral_proc, "neutral lookdev for HDRI comparison")
+        self.assertIsNone(neutral_result["lookdevHdri"])
+        neutral_report = json.loads((neutral_dir / "report.json").read_text(encoding="utf-8"))
+        self.assertIsNone(neutral_report["lookdevHdri"])
+        self.assertIsNone(neutral_report["lighting"]["lookdev"]["hdri"])
+        self.assertNotEqual(hdri_image.read_bytes(), (neutral_dir / "iso.png").read_bytes())
+
+    def test_04l_lookdev_hdri_temp_state_is_removed_in_process(self):
+        hdri = self.tmp / "hdri-cleanup.png"
+        write_test_png(hdri, 32, 16, lambda x, y: (220, 220, 220) if y < 8 else (20, 20, 20))
+        outdir = self.tmp / "renders-lookdev-hdri-cleanup"
+        wrapper = self.tmp / "hdri_cleanup_probe.py"
+        wrapper.write_text(
+            "import importlib.util\n"
+            "import json\n"
+            "import sys\n"
+            "import bpy\n"
+            f"spec = importlib.util.spec_from_file_location('ba_blender_live', {str(SCRIPT_PATH)!r})\n"
+            "mod = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(mod)\n"
+            "def snap():\n"
+            "    return {\n"
+            "        'images': sorted(i.name for i in bpy.data.images),\n"
+            "        'worlds': sorted(w.name for w in bpy.data.worlds),\n"
+            "        'objects': sorted(o.name for o in bpy.data.objects),\n"
+            "        'cameras': sorted(c.name for c in bpy.data.cameras),\n"
+            "    }\n"
+            "before = snap()\n"
+            f"sys.argv = ['blender', '--', 'render', '--outdir', {str(outdir)!r}, '--views', 'iso', '--size', '64', '--lookdev', '--lookdev-hdri', {str(hdri)!r}]\n"
+            "code = 0\n"
+            "try:\n"
+            "    code = mod.entry()\n"
+            "except SystemExit as exc:\n"
+            "    code = exc.code\n"
+            "after = snap()\n"
+            "print('BA_QA_CLEANUP ' + json.dumps({'code': code, 'before': before, 'after': after}))\n",
+            encoding="utf-8",
+        )
+        proc = run_blender(["-b", str(self.scene_path), "-P", str(wrapper)], timeout=420)
+        self.assertEqual(proc.returncode, 0, msg=diagnose(proc))
+        lines = [line[len("BA_QA_CLEANUP "):] for line in proc.stdout.splitlines() if line.startswith("BA_QA_CLEANUP ")]
+        self.assertEqual(len(lines), 1, msg=diagnose(proc))
+        cleanup = json.loads(lines[0])
+        self.assertEqual(cleanup["code"], 0)
+        before = cleanup["before"]
+        after = cleanup["after"]
+        self.assertEqual(after["worlds"], before["worlds"])
+        self.assertEqual(after["objects"], before["objects"])
+        self.assertEqual(after["cameras"], before["cameras"])
+        extra_images = sorted(set(after["images"]) - set(before["images"]))
+        self.assertEqual(extra_images, ["Render Result"], "the temporary HDRI image must be removed after the render")
+        self.assertNotIn("hdri-cleanup.png", after["images"])
+        self.assertTrue((outdir / "report.json").is_file())
+
+    def test_04m_lookdev_hdri_validation_and_qa_conflict_are_clear(self):
+        hdri = self.tmp / "valid-hdri.png"
+        write_test_png(hdri, 8, 4, lambda x, y: (200, 200, 200))
+        missing = self.tmp / "missing-hdri.hdr"
+        outdir = self.tmp / "renders-hdri-bad"
+        missing_proc = run_blender([
+            "-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "render",
+            "--outdir", str(outdir), "--views", "iso", "--size", "64", "--lookdev-hdri", str(missing),
+        ])
+        missing_result = self._expect_error(missing_proc, "missing HDRI")
+        self.assertIn("--lookdev-hdri file not found", missing_result["error"])
+        self.assertFalse(outdir.exists())
+
+        bad_ext = self.tmp / "hdri.txt"
+        bad_ext.write_text("not an image", encoding="utf-8")
+        ext_proc = run_blender([
+            "-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "render",
+            "--outdir", str(outdir), "--views", "iso", "--size", "64", "--lookdev-hdri", str(bad_ext),
+        ])
+        ext_result = self._expect_error(ext_proc, "HDRI with wrong extension")
+        self.assertIn("--lookdev-hdri must be a local equirectangular image", ext_result["error"])
+        self.assertFalse(outdir.exists())
+
+        conflict_proc = run_blender([
+            "-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "render",
+            "--outdir", str(outdir), "--views", "iso", "--size", "64",
+            "--qa-style", "wire", "--lookdev", "--lookdev-hdri", str(hdri),
+        ])
+        conflict = self._expect_error(conflict_proc, "qaStyle with lookdevHdri")
+        self.assertIn("cannot be combined", conflict["error"])
+        self.assertFalse(outdir.exists())
+
+    def test_04n_lookdev_hdri_corrupt_file_falls_back_with_warning(self):
+        corrupt = self.tmp / "corrupt-hdri.png"
+        corrupt.write_text("this is not a PNG at all", encoding="ascii")
+        outdir = self.tmp / "renders-lookdev-hdri-corrupt"
+        proc = run_blender([
+            "-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "render",
+            "--outdir", str(outdir), "--views", "iso", "--size", "64",
+            "--lookdev", "--lookdev-hdri", str(corrupt),
+        ], timeout=420)
+        result = self._expect_ok(proc, "corrupt HDRI soft fallback")
+        self.assertEqual(norm_path(result["lookdevHdri"]), norm_path(corrupt))
+        report = json.loads((outdir / "report.json").read_text(encoding="utf-8"))
+        hdri = report["lighting"]["lookdev"]["hdri"]
+        self.assertFalse(hdri["used"])
+        self.assertIn("error", hdri)
+        self.assertNotIn("width", hdri)
+        self.assertTrue(any("Could not decode lookdev HDRI" in warning and "falling back" in warning for warning in report["warnings"]))
+        self.assertTrue(report["lookdev"])
+        self.assertTrue(Path(result["views"][0]["path"]).is_file())
+        self._assert_scene_untouched()
 
     def test_10_missing_arguments_are_reported_as_ba_result(self):
         proc = run_blender(

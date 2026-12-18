@@ -56,6 +56,33 @@ def _silhouette_shape(path: Path, size: tuple[int, int], box: tuple[int, int, in
     return path
 
 
+def _mask_rect(path: Path, size: tuple[int, int], box: tuple[int, int, int, int] | None, *, alpha: bool = False) -> Path:
+    """Create a binary silhouette mask: white opaque foreground on black/transparent background."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if alpha:
+        image = Image.new("RGBA", size, (0, 0, 0, 0))
+        if box is not None:
+            ImageDraw.Draw(image).rectangle(box, fill=(255, 255, 255, 255))
+    else:
+        image = Image.new("L", size, 0)
+        if box is not None:
+            ImageDraw.Draw(image).rectangle(box, fill=255)
+    image.save(path)
+    return path
+
+
+def _mask_gradient(path: Path, size: tuple[int, int]) -> Path:
+    """A photo-like gradient: mostly intermediate values, not a binary silhouette mask."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image = Image.new("L", size, 0)
+    pixels = image.load()
+    for y in range(size[1]):
+        for x in range(size[0]):
+            pixels[x, y] = int(round(255 * x / max(1, size[0] - 1)))
+    image.save(path)
+    return path
+
+
 def _color_bbox(image: Image.Image, predicate) -> tuple[int, int, int, int] | None:
     """Return the inclusive bounding box of pixels matching predicate."""
     rgb = image.convert("RGB")
@@ -112,6 +139,16 @@ class CompareCliTests(unittest.TestCase):
         cls.sil_reference = _silhouette_shape(fixtures / "silhouette_reference.png", (240, 140), (60, 20, 180, 120))
         cls.sil_same_scaled = _silhouette_shape(fixtures / "silhouette_same_scaled.png", (360, 210), (90, 30, 270, 180))
         cls.sil_narrow = _silhouette_shape(fixtures / "silhouette_narrow.png", (240, 140), (100, 20, 180, 120))
+
+        # Explicit silhouette masks: white foreground on black, plus an alpha-channel variant.
+        cls.mask_ref_200 = _mask_rect(fixtures / "mask_ref_200.png", (200, 100), (20, 20, 179, 79))
+        cls.mask_render_300 = _mask_rect(fixtures / "mask_render_300.png", (300, 200), (30, 30, 269, 119))
+        cls.mask_render_alpha_300 = _mask_rect(fixtures / "mask_render_alpha_300.png", (300, 200), (30, 30, 269, 119), alpha=True)
+        cls.mask_ref_200_scaled = _mask_rect(fixtures / "mask_ref_200_scaled.png", (400, 200), (40, 40, 359, 159))
+        cls.mask_sil_wide = _mask_rect(fixtures / "mask_sil_wide.png", (240, 140), (60, 20, 180, 120))
+        cls.mask_empty = _mask_rect(fixtures / "mask_empty.png", (200, 100), None)
+        cls.mask_full = _mask_rect(fixtures / "mask_full.png", (200, 100), (0, 0, 199, 99))
+        cls.mask_gradient = _mask_gradient(fixtures / "mask_gradient.png", (200, 100))
 
     # -- helpers ---------------------------------------------------------
 
@@ -641,6 +678,170 @@ class CompareCliTests(unittest.TestCase):
         self.assertGreater(silhouette["reference"]["largestComponentShare"], 0.8)
         self.assertEqual(silhouette["render"]["maskSource"], "border-background")
         self.assertTrue(Path(silhouette["overlayPath"]).is_file())
+
+    # -- explicit silhouette masks ---------------------------------------
+
+    def test_explicit_masks_override_auto_masks_and_report_source(self) -> None:
+        out = self.root / "explicit-mask" / "compare-01.jpg"
+        report_path = self.root / "explicit-mask" / "compare-01.json"
+        overlay_dir = self.root / "explicit-mask" / "overlays"
+        pairs = [
+            {
+                "label": "explicit masks over different auto silhouettes",
+                "reference": str(self.sil_reference),
+                "render": str(self.sil_narrow),
+                "referenceMask": str(self.mask_sil_wide),
+                "renderMask": str(self.mask_sil_wide),
+            },
+            {
+                "label": "reference mask only",
+                "reference": str(self.sil_reference),
+                "render": str(self.sil_narrow),
+                "referenceMask": str(self.mask_sil_wide),
+            },
+        ]
+        proc = self._run(
+            "--out", out, "--report", report_path, "--pairs-json", json.dumps(pairs),
+            "--overlay-dir", overlay_dir, "--panel-width", "160", "--panel-height", "120",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        report = self._json_stdout(proc)
+        self.assertEqual(report["warnings"], [])
+
+        both = report["pairs"][0]["silhouette"]
+        self.assertIs(both["available"], True)
+        self.assertEqual(both["maskSource"], "explicit-mask")
+        self.assertEqual(both["reference"]["maskSource"], "explicit-mask")
+        self.assertEqual(both["render"]["maskSource"], "explicit-mask")
+        self._assert_same_path(both["reference"]["maskPath"], self.mask_sil_wide)
+        self._assert_same_path(both["render"]["maskPath"], self.mask_sil_wide)
+        self.assertEqual((both["reference"]["maskWidth"], both["reference"]["maskHeight"]), (240, 140))
+        self.assertEqual((both["render"]["maskWidth"], both["render"]["maskHeight"]), (240, 140))
+        self.assertIs(both["reference"]["sizeMatchesImage"], True)
+        self.assertEqual(both["reference"]["channel"], "luma")
+        self.assertEqual(both["reference"]["threshold"], 128)
+        self.assertGreater(both["reference"]["foregroundFraction"], 0.3)
+        self.assertAlmostEqual(both["iou"], 1.0, places=3)
+        self.assertAlmostEqual(both["boundaryMeanPx"], 0.0, places=3)
+        self.assertAlmostEqual(both["areaRatio"], 1.0, places=3)
+        self.assertLess(both["aspectDelta"], 0.01)
+        self.assertEqual(Path(both["overlayPath"]).name, "compare-01-silhouette-01.png")
+        self.assertTrue(Path(both["overlayPath"]).is_file())
+
+        mixed = report["pairs"][1]["silhouette"]
+        self.assertIs(mixed["available"], True)
+        self.assertEqual(mixed["maskSource"], "mixed")
+        self.assertEqual(mixed["reference"]["maskSource"], "explicit-mask")
+        self.assertEqual(mixed["render"]["maskSource"], "border-background")
+        self.assertLess(mixed["iou"], 1.0)
+        self.assertEqual(Path(mixed["overlayPath"]).name, "compare-01-silhouette-02.png")
+
+    def test_explicit_masks_enable_silhouette_for_solid_images_and_alpha_masks(self) -> None:
+        out = self.root / "explicit-alpha" / "compare-01.jpg"
+        report_path = self.root / "explicit-alpha" / "compare-01.json"
+        overlay_dir = self.root / "explicit-alpha" / "overlays"
+        pairs = [
+            {
+                "label": "solid images with explicit masks",
+                "reference": str(self.red),
+                "render": str(self.blue),
+                "referenceMask": str(self.mask_ref_200),
+                "renderMask": str(self.mask_render_alpha_300),
+            }
+        ]
+        proc = self._run(
+            "--out", out, "--report", report_path, "--pairs-json", json.dumps(pairs),
+            "--overlay-dir", overlay_dir,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        report = self._json_stdout(proc)
+        silhouette = report["pairs"][0]["silhouette"]
+        self.assertIs(silhouette["available"], True)
+        self.assertEqual(silhouette["maskSource"], "explicit-mask")
+        self.assertEqual(silhouette["reference"]["channel"], "luma")
+        self.assertEqual(silhouette["render"]["channel"], "alpha")
+        self.assertIs(silhouette["reference"]["sizeMatchesImage"], True)
+        self.assertIs(silhouette["render"]["sizeMatchesImage"], True)
+        self.assertAlmostEqual(silhouette["iou"], 1.0, places=3)
+        self.assertAlmostEqual(silhouette["boundaryMeanPx"], 0.0, places=3)
+        self.assertAlmostEqual(silhouette["areaRatio"], 1.0, places=3)
+        self.assertLess(silhouette["aspectDelta"], 0.01)
+        self.assertTrue(Path(silhouette["overlayPath"]).is_file())
+
+    def test_explicit_masks_resolve_project_relative_paths_and_warn_on_size_mismatch(self) -> None:
+        out = self.root / "explicit-relative" / "sheet.jpg"
+        report_path = self.root / "explicit-relative" / "report.json"
+        pairs = [
+            {
+                "label": "relative mask paths",
+                "reference": "fixtures/red.png",
+                "render": "fixtures/red.png",
+                "referenceMask": "fixtures/mask_ref_200_scaled.png",
+                "renderMask": "fixtures/mask_ref_200.png",
+            }
+        ]
+        proc = self._run(
+            "--out", out, "--report", report_path, "--project-dir", self.root,
+            "--pairs-json", json.dumps(pairs), "--panel-width", "160", "--panel-height", "120",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        report = self._json_stdout(proc)
+        silhouette = report["pairs"][0]["silhouette"]
+        self.assertEqual(silhouette["maskSource"], "explicit-mask")
+        self.assertAlmostEqual(silhouette["iou"], 1.0, places=3)
+        reference = silhouette["reference"]
+        self.assertIs(reference["sizeMatchesImage"], False)
+        self.assertEqual((reference["maskWidth"], reference["maskHeight"]), (400, 200))
+        self._assert_same_path(reference["maskPath"], self.mask_ref_200_scaled)
+        self._assert_same_path(silhouette["render"]["maskPath"], self.mask_ref_200)
+        self.assertIs(silhouette["render"]["sizeMatchesImage"], True)
+        self.assertEqual(len(report["warnings"]), 1)
+        self.assertIn("pairs[0].referenceMask", report["warnings"][0])
+        self.assertIn("400x200", report["warnings"][0])
+        self.assertIn("200x100", report["warnings"][0])
+
+    def test_explicit_mask_validation_errors_are_clear(self) -> None:
+        out, report = self._error_target("explicit-mask-errors")
+        base = {"reference": str(self.red), "render": str(self.red)}
+
+        def pair_with(**extra: object) -> str:
+            return json.dumps([{**base, **extra}])
+
+        missing = self.root / "missing-mask.png"
+        self._assert_cli_error(
+            ["--out", out, "--report", report, "--pairs-json", pair_with(referenceMask=str(missing))],
+            "pairs[0].referenceMask", "not found",
+        )
+        self._assert_cli_error(
+            ["--out", out, "--report", report, "--pairs-json", pair_with(renderMask=str(self.corrupt))],
+            "pairs[0].renderMask", "Cannot read",
+        )
+        self._assert_cli_error(
+            ["--out", out, "--report", report, "--pairs-json", pair_with(referenceMask=str(self.root))],
+            "pairs[0].referenceMask", "directory",
+        )
+        self._assert_cli_error(
+            ["--out", out, "--report", report, "--pairs-json", pair_with(referenceMask=7)],
+            "pairs[0].referenceMask", "non-empty string",
+        )
+        self._assert_cli_error(
+            ["--out", out, "--report", report, "--pairs-json", pair_with(referenceMask="  ")],
+            "pairs[0].referenceMask", "non-empty string",
+        )
+        self._assert_cli_error(
+            ["--out", out, "--report", report, "--pairs-json", pair_with(referenceMask=str(self.mask_empty))],
+            "pairs[0].referenceMask", "no usable foreground",
+        )
+        self._assert_cli_error(
+            ["--out", out, "--report", report, "--pairs-json", pair_with(referenceMask=str(self.mask_full))],
+            "pairs[0].referenceMask", "covers almost the whole image",
+        )
+        self._assert_cli_error(
+            ["--out", out, "--report", report, "--pairs-json", pair_with(referenceMask=str(self.mask_gradient))],
+            "pairs[0].referenceMask", "not a usable silhouette mask", "intermediate",
+        )
+        self.assertFalse(out.exists())
+        self.assertFalse(report.exists())
 
 
 if __name__ == "__main__":

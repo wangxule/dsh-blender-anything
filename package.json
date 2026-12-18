@@ -1,6 +1,6 @@
 {
   "name": "dsh-blender-anything",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Reference-driven Blender modeling for DeepSeek Harness: turn videos, photos, and high-resolution stills into a reviewed scene plan, a Blender model, and comparison renders.",
   "license": "MIT",
   "author": "wangxule (https://github.com/wangxule)",
@@ -71,7 +71,8 @@
     "test:js": "node --test tests/js/*.test.mjs",
     "test:py": "python -m unittest discover -s tests/python -p \"test_*.py\" -v",
     "test:e2e": "node tests/e2e/run-e2e.mjs",
-    "validate": "node scripts/validate-package.mjs"
+    "validate": "node scripts/validate-package.mjs",
+    "optional:gltf": "node scripts/optional-gltf-validator.mjs"
   },
   "repository": {
     "type": "git",

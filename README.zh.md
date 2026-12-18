@@ -13,21 +13,23 @@
 
 [English](README.md) | 简体中文
 
-> **状态：** 0.5.0 — 新增可复制的项目本地 review recipe（可选 build 步骤）与可选参考相机（`plan.camera` → 透视 `refcam` 视角）；沿用 0.4.0 的 review preset、acceptance 检查、build lock 与缺陷台账，以及 0.3.x 的视频/lookdev/Mesh QA/轮廓工作。在 26 站泰山场景中实战验证。已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。已向社区目录提交：[awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（待评审）。
+> **状态：** 0.6.0 — 深度补全：单遍 PTS 感知视频摄取与分页联系表、首尾帧和测量网格；PBR/调色板取样、clay/wire QA 与质量审计；显式轮廓 mask；盲评 critic packet；relative-only 可选 grader；以及外部重建输入出处记录。沿用 0.5.0 recipe 与参考相机。在 26 站泰山场景中实战验证。已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。已向社区目录提交：[awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（待评审）。
 
 ## 你得到什么
 
 | | |
 | --- | --- |
-| **尊重分辨率的参考摄取** | 抽取带时间码的视频帧与联系表（ffmpeg 优先，OpenCV 兜底），索引所有图片；每张高清静态图生成四张重叠细节裁切；检测近似重复图片；写出 manifest 与可读的证据台账。 |
+| **尊重分辨率的参考摄取** | 抽取带时间码的视频帧与联系表（ffmpeg 优先，OpenCV 兜底），索引所有图片；每张高清静态图生成四张重叠细节裁切；检测近似重复图片；写出 manifest 与可读的证据台账。单遍 ffmpeg 抽取并记录真实 source PTS 与 VFR 警告；可选 `include_edges` 加入首尾帧，可选 `measurement_grid` 生成 100px 坐标网格。 |
 | **先于几何的证据化计划** | 记录看到了什么、真实比例从何而来、哪些部件是 `measured` / `estimated` / `guessed`；校验让证据引用与米制向量保持诚实。 |
 | **可复现的 Blender 构建** | DSH agent 写 `build.py`；插件在后台 Blender 中从空场景执行，保存 `scene.blend`，统计场景并自动取景渲染预览。不需要 GUI 桥接或 Blender addon。 |
-| **先过 Mesh QA 再谈美观** | 每次 build 用 bmesh 对求值后的网格做只读体检：non-manifold 边、退化面、孤立顶点、非有限坐标、负缩放、缺失/空材质槽、闭合网格法线内翻。开口曲面的边界边只记录、不判失败。`status` 增加 `meshAudit` 检查项和弱 plan↔bounds 对账。 |
-| **模型就绪后的 Lookdev** | 给 `build`/`render` 传 `lookdev: true`（或设 `renderLookdev`）得到临时影棚预览：按物体尺寸缩放的 3 盏面光源、中性地面与世界、EEVEE + AgX。只在本次渲染中隐藏场景灯光/世界，所有临时对象渲染后移除，`scene.blend` 不被改写。请在 QA 循环后使用——这是观感预览，不是证据。 |
+| **先过 Mesh QA 再谈美观** | 每次 build 用 bmesh 对求值后的网格做只读体检：non-manifold 边、退化面、孤立顶点、非有限坐标、负缩放、缺失/空材质槽、闭合网格法线内翻。开口曲面的边界边只记录、不判失败。`status` 增加 `meshAudit` 检查项和弱 plan↔bounds 对账。另有独立的 `qualityAudit` 提示空场景、无材质、异常面数与非法边界。 |
+| **模型就绪后的 Lookdev** | 给 `build`/`render` 传 `lookdev: true`（或设 `renderLookdev`）得到临时影棚预览：按物体尺寸缩放的 3 盏面光源、中性地面与世界、EEVEE + AgX。只在本次渲染中隐藏场景灯光/世界，所有临时对象渲染后移除，`scene.blend` 不被改写。请在 QA 循环后使用——这是观感预览，不是证据。可选 `lookdev_hdri` 使用本地 HDRI 环境光（不联网）；可选 `qa_style: "clay" | "wire"` 渲染素模/线框 QA，`references/pbr-values.md` 提供 PBR 起始值。 |
 | **可复现的操作轨迹** | 每个会改状态的工具调用会追加到 `project.json.timeline`；每次 build 保留 `runs/<runId>/build.py` 与 SHA-256；`build.py` 在最近一次成功构建后被改动时，`status` 会给出过期警告。项目本地 `.build.lock`（O_EXCL，超过 2× timeout 才回收）让并发 build 返回 `BUILD_BUSY`，不互相踩踏。 |
-| **对比，而不是凭感觉** | 用参考 id、编号配对与像素诊断生成并排的参考/渲染对比图。当图像边框是均匀背景时，还会给出 bbox 归一化轮廓 IoU、边界距离与绿/粉缺多叠图（仅形状诊断，不是准确率）。历史迭代与对比图都会保留。 |
+| **对比，而不是凭感觉** | 用参考 id、编号配对与像素诊断生成并排的参考/渲染对比图。当图像边框是均匀背景时，还会给出 bbox 归一化轮廓 IoU、边界距离与绿/粉缺多叠图（仅形状诊断，不是准确率）。历史迭代与对比图都会保留。每侧可给 `referenceMask` / `renderMask` 显式 mask 覆盖自动轮廓估计。 |
 | **可复制 recipe 与参考相机** | `review-recipe.json` 可复制到另一个项目，以同样的 `dry_run` / `stopOnError` 语义回放；允许的可选步骤含 `build`。`plan.camera`（`position_m`、`look_at_m`、`focal_length_mm`、`sensor_width_mm?`、`confidence`、`source`）启用透视 `refcam` 视角。相机是显式估计、不自动标定，也不声称同机位精度。 |
 | **预设、验收与缺陷台账** | `review-preset.json` 保存本项目确定性的 `compare` / `render_views` / `export` 步骤；`dry_run` 只返回计划与缺失前提、不写文件，`stopOnError` 默认开启。`review action=status` 从时间线派生 6 项验收检查（plan、build 与脚本匹配、Mesh QA、build 后 review、review 后 export、GLB 回读）——只是流程证据，不是质量分。`review action=ledger` 把带证据的 P0–P3 缺陷记入 `reviews/iterations.json`，并在连续两轮 open P0/P1 无进展时给出停止建议。 |
+| **盲评、调色板与 relative-only grader** | `review action=palette` 从参考图采样 sRGB 中位色并给出 sRGB→linear 与 plan 证据建议（不改 plan）。`critic_prepare` 生成只含参考/渲染图、rubric 与哈希的不可变 packet；`critic_record` 校验独立评审的 P0–P3 结论。`grade` 默认算 SSIM，LPIPS/CLIP 仅在已安装时尝试（否则 soft-skip）；只做同一 pair 跨轮相对比较，无及格线。 |
+| **外部输入出处** | `plan.reconstruction` 记录外部 mesh、点云、depth 或相机求解的 kind、source、confidence、license、files。`docs/external-tools.md` 说明边界；可选 Khronos glTF-Validator 包装器缺依赖时 soft-skip。 |
 | **明确写出局限的交付物** | 导出 `<slug>.blend`、`<slug>.glb`、`manifest.json` 与 `REPORT.md`，其中包含计划、场景统计、警告与不确定项。导出后回读 GLB 结构（glTF 版本、scene/node/mesh/primitive、索引三角形、材质与二进制负载）；数量与 build stats 不符时会警告。 |
 
 ```mermaid
@@ -67,7 +69,7 @@ python -m pip install opencv-python-headless
 在 DSH 的 **Plugins → Add plugin** 中安装 GitHub Release 预构建 tarball，或在 CLI/Web profile 运行：
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.5.0/dsh-blender-anything-0.5.0.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.6.0/dsh-blender-anything-0.6.0.tgz
 ```
 
 也可以直接从仓库源码安装（插件是纯 ESM JavaScript，无构建步骤）：
@@ -185,9 +187,10 @@ npm run test:e2e
 - [使用指南](docs/usage.md) — 安装、配置、完整流程、排障。
 - [架构](docs/architecture.md) — 模块、DSH 集成、数据流、安全边界。
 - [后续开发计划（0.3+）](docs/development-plan.md) — FFmpeg/`blender-anything` 对照、`dsh-blender-studio` 采纳/暂缓判断，以及更写实建模的路线图。
+- [外部重建与相机求解输入](docs/external-tools.md) — 外部派生资产进入 plan 的出处规则、工具/许可说明与可选 glTF 验证脚本。
 - [先行研究](docs/prior-art.md) — 从 blender-anything 与 dsh-blender-plugin 学到的机制与教训。
 - [市场投稿说明](docs/market-submission.md) — dsh-market / awesome-dsh-plugin 收录清单与 PR 文案。
-- `skills/blender-anything/` — 随包 skill 与参考（[计划/证据](skills/blender-anything/references/plan-and-evidence.md)、[构建指南](skills/blender-anything/references/build-guide.md)、[复查清单](skills/blender-anything/references/review-checklist.md)、[工具参考](skills/blender-anything/references/tool-reference.md)）。
+- `skills/blender-anything/` — 随包 skill 与参考（[计划/证据](skills/blender-anything/references/plan-and-evidence.md)、[构建指南](skills/blender-anything/references/build-guide.md)、[复查清单](skills/blender-anything/references/review-checklist.md)、[工具参考](skills/blender-anything/references/tool-reference.md)、[PBR 取值 / QA](skills/blender-anything/references/pbr-values.md)）。
 - [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [行为准则](CODE_OF_CONDUCT.md) · [更新日志](CHANGELOG.md) · [许可证](LICENSE) · [NOTICE](NOTICE)。
 
 ## 开发
@@ -197,6 +200,7 @@ npm ci
 npm test           # Node 单元测试 + Python 媒体、对比与 Blender 测试（无 Blender 时跳过 Blender 测试）
 npm run test:e2e   # 台灯示例的完整 ingest → plan → build → compare → export
 npm run validate   # 校验包 manifest、bundle patch、locale、详情图、图标、skill 与必需文件
+npm run optional:gltf -- <file.glb>   # 可选 Khronos glTF-Validator；未安装时 soft-skip
 ```
 
 开发需要 Node 24；运行时只用 DSH 宿主模块与 Node 内置模块。插件源码是纯 ESM，无需编译。Python 测试使用 Pillow 与 NumPy；用 OpenCV 生成视频夹具并覆盖 ffmpeg 与 OpenCV 两种解码（缺少 ffmpeg 时跳过 ffmpeg 专用测试）；Blender 测试需要真实 Blender 5.2 可执行文件（`BLENDER_PATH`）。
