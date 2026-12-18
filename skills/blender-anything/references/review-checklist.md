@@ -26,6 +26,8 @@ A sheet accepts at most six pairs. More than one call is fine. Inspect `sheetPat
 
 The tool's report numbers (mean luminance, contrast, edge density and colour means) only describe pixels. Lighting and background alter them; never quote them as model accuracy.
 
+When `compare` returns `silhouette.available: true`, open its overlay(s) `reviews/compare-NN-silhouette-NN.png`: **grey = overlap, green = reference only (missing), pink = render only (extra)**. Masks are cropped to their bounding box and uniformly scaled to one 256×256 canvas (bbox-normalized), so they are useful for outline/proportion differences, not for camera alignment or a pass/fail score. When a light object sits on a light backdrop, the mask may come from the border-seeded GrabCut fallback (`maskSource: grabcut-border-seeded`); verify its overlay edge before relying on it. Use a near-uniform background reference when you need a trustworthy mask; if `available: false`, don't interpret it. Fix the largest green or pink region first, then rebuild and compare again.
+
 ## 3. Triage the differences
 
 | Priority | What to fix |

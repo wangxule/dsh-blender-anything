@@ -8,7 +8,7 @@
 2. **`dsh-blender-studio` 值得借的是工程账本、build 脚本快照、确定性验收与（以后）项目本地的验收预设；不值得整套搬。** 它的约 4.4 万行里大部分是 Workbench UI、模板/范例生成器、Live Bridge 和资产库，与本工程“host-only、`project_dir` 即边界、无 UI、无网络、模型写 `build.py`”的定位冲突。
 3. **写实度最该先补的是可测性：轮廓对比 → Mesh QA → Lookdev 预设 → 迭代协议/参考相机。** 不需要引入 PyTorch；Pillow + NumPy + Blender 自带 bmesh 就能做出可操作的版本。外部生态仅作为方法论来源（并注意 GPL 只借思路、不拷代码）。
 
-本轮已经落地（0.3.0）的视频与工作流改进见 §2.1 和 §3.3；其余按 §5 的路线图推进。
+本轮已经落地（0.3.0）的视频与工作流改进见 §2.1 和 §3.3；0.3.1 又落地了 §4 的第一项 P0（轮廓对比 v1）；其余按 §5 的路线图推进。
 
 ## 1. 许可与引用边界
 
@@ -98,6 +98,8 @@ studio 是含 Workbench UI、项目全局库、8 模板 + 5 个 Pro Exemplar 大
 
 ### 4.1 推荐顺序
 
+> **0.3.1 已落地 P0 第一项 v1：** 自动 border-background mask（border 需近均匀，容差 36，支持浅色棚拍渐变），碎片化时回退 border-seeded GrabCut（`grabcut-border-seeded`）、256×256 bbox 归一化、IoU / boundaryMeanPx / areaRatio / aspectDelta 与三色 overlay；mask 不可用时明确 `available:false`。仍待做：显式 mask 输入、同机位相机比较、更多真实案例阈值校准。
+
 | 优先级 | 建议 | 我们缺什么 | 最小可实现版本 | 外部依据（许可） |
 | --- | --- | --- | --- | --- |
 | P0 | **轮廓对比（silhouette）** | compare 只有 5 个整图统计，看不到“哪里缺/哪里多” | 用 alpha/mask 或纯色背景估计前景；输出 bbox 归一化 IoU、轮廓距离、面积/长宽比，以及灰/绿/粉的 missing/extra overlay；明确标 `bbox-normalized`，不称 accuracy；先 warning，不设硬阈值。 | [image-to-sculpt checking.md](https://github.com/gokayfem/image-to-sculpt/blob/main/skills/image-to-sculpt/references/checking.md)（MIT，方法论）；EL4CTEO review_shots（MIT）。 |
@@ -129,8 +131,8 @@ studio 是含 Workbench UI、项目全局库、8 模板 + 5 个 Pro Exemplar 大
 
 | 版本 | 内容 | 状态 / 验收 |
 | --- | --- | --- |
-| **0.3.0（本轮）** | `videoSampleFps` / `video_sample_fps`；时序 ramp 测试；stream duration 优先、尾帧容错；运行期 auto 回退；时间/色彩/rotation 元数据与 HDR warning；project timeline；build.py 快照 + SHA-256；stale build.py warning；本计划。 | 已实施：Node 29 / Python 51，validate 128，E2E 通过；详见 `docs/verification.md`。 |
-| 0.3.1 | 轮廓对比 v1：mask 来源约定、bbox-normalized IoU/边界距离、overlay；review checklist 更新。 | 新增 compare 测试与 fixture；无新依赖；既有 compare 输出保持兼容。 |
+| **0.3.0（已完成）** | `videoSampleFps` / `video_sample_fps`；时序 ramp 测试；stream duration 优先、尾帧容错；运行期 auto 回退；时间/色彩/rotation 元数据与 HDR warning；project timeline；build.py 快照 + SHA-256；stale build.py warning；本计划。 | 已实施：Node 29 / Python 51，validate 128，E2E 通过；详见 `docs/verification.md`。 |
+| **0.3.1（已完成）** | 轮廓对比 v1：自动 border-background 前景 mask、bbox-normalized IoU / 边界距离 / areaRatio / aspectDelta、`compare-NN-silhouette-NN.png`（灰重叠 / 绿 reference-only / 粉 render-only）、`silhouetteOverlays`/`silhouetteAvailablePairs`/`silhouetteNote`；review checklist 与 skill 更新。 | 已实施：新增 compare 测试与 fixture（可用/不可用 mask、颜色通道、命名）；无新依赖；既有 compare 字段与布局保持兼容；E2E 验证 per-pair `silhouette.available` 与 overlay 存在。 |
 | 0.3.2 | Mesh QA v1（bmesh 非破坏检查）+ plan↔bbox 弱对账；status audit checklist；GLB 回读可选。 | desk-lamp 无误报；注入坏 mesh fixture 能命中。 |
 | 0.4.0 | Lookdev 预设 + `lookdev` 文档：三点 area light、AgX、中性背景、PBR 表；clay/wire QA 与 beauty 分轨。 | 不改变默认 Workbench；EEVEE/beauty 可复现；测试只做结构断言。 |
 | 0.4.x | 迭代协议（rubric / defect ledger / 独立 critic）与 `review-preset.json` + dryRun；`build.lock`。 | 预设 round-trip；dryRun 零写入；并发 build 第二次明确失败。 |

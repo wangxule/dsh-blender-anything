@@ -23,10 +23,10 @@ Run `doctor` after changing any of these settings.
 
 ### From a GitHub release tarball
 
-Download the `dsh-blender-anything-0.3.0.tgz` asset from the [latest release](https://github.com/wangxule/dsh-blender-anything/releases) and install it through DSH's Plugins page, or in a terminal:
+Download the `dsh-blender-anything-0.3.1.tgz` asset from the [latest release](https://github.com/wangxule/dsh-blender-anything/releases) and install it through DSH's Plugins page, or in a terminal:
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.3.0/dsh-blender-anything-0.3.0.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.3.1/dsh-blender-anything-0.3.1.tgz
 ```
 
 The tarball is prebuilt (the plugin is plain ESM JavaScript) and has no install scripts.
@@ -139,6 +139,12 @@ The validation rules are in the skill's `references/plan-and-evidence.md`; the s
 
 `pairs` accepts at most six entries. Reference tokens: `image-01`, a frame id, a detail-crop id, or paths. Render tokens: latest view names (`front`, `iso`, ...) or paths. The result is `reviews/compare-NN.jpg` plus a JSON report. The report's mean_luma / contrast / mean_saturation / edge_density / mean_rgb are pixel diagnostics only. Without `pairs`, the tool makes `reviews/render-sheet-NN.jpg`, explicitly not a reference comparison.
 
+**Silhouette diagnostics (optional, conservative).** When both images have a near-uniform border (for example a neutral render background or a plain studio shot), `ba_compare.py` estimates the foreground via border-connected background components. If that mask is fragmented (a light object on a light backdrop), it retries once with border-seeded GrabCut (`maskSource: "grabcut-border-seeded"`); if the border is not uniform or recovery is unreliable, it reports `available: false` rather than guessing. Each mask is cropped to its foreground bounding box, scaled uniformly and centred on a 256×256 canvas, then compared as **bbox-normalized shape diagnostics** — not same-camera alignment and not an accuracy score.
+
+- Per-pair report field `silhouette`: `available`, `alignment: "bbox-normalized"`, `maskSource` (`border-background` or `grabcut-border-seeded`), `iou`, `boundaryMeanPx`, `areaRatio`, `aspectDelta`, `referenceAspect`, `renderAspect`, `canvas` and nested reference/render mask info (`borderFraction`, `foregroundFraction`, `largestComponentShare`). When the border is not uniform or mask recovery is unreliable, `available: false` with a `reason`; the rest of compare is unchanged.
+- With a pairs comparison, an overlay is written beside the report as `reviews/compare-NN-silhouette-NN.png`: **grey = overlap, green = reference only (missing in render), pink = render only (extra in render)**. The compare result returns `silhouetteOverlays`, `silhouetteAvailablePairs` and a `silhouetteNote`. Read overlay files with `read_image`.
+- Interpret overlays as a prompt for what to inspect (large green = missing volume; large pink = extra volume), not as a pass/fail threshold. Use plain-background references for reliable masks; complex photographic borders are reported as unavailable rather than guessed.
+
 ### Export
 
 Export always produces `<slug>.blend`, `<slug>.glb`, `manifest.json`, and `REPORT.md` under `deliverables/`. `slug` defaults to a slug of the project title (or the folder name); pass `basename` to choose one. The manifest records stats, reference metadata, plan summary and warnings. Export does not fake evidence: a missing plan or review is recorded as a warning. It does not stop you from exporting a quick draft.
@@ -155,6 +161,7 @@ Export always produces `<slug>.blend`, `<slug>.glb`, `manifest.json`, and `REPOR
 | Preview render failed after a successful build | Calls with `auto_render` on return warnings; fix the warning then call `action: "render"`. If a mesh is too tiny/huge or the scene has no mesh, check bounds in the build report. |
 | EEVEE preview is dark or looks different from Workbench | EEVEE uses the scene's own world and lights. Scenes without lights get temporary key/fill/rim suns and scenes without a world get a temporary dark blue-grey world; check `lighting` in `report.json`. Add your own light objects or world in `build.py` for full control. |
 | Comparison says unknown reference id | Use ids from `references/reference.json`: source ids, frame ids, detail crop ids, or a derived sheet path. |
+| Silhouette comparison is unavailable | The image border is not a uniform background (or foreground separation is ambiguous). Compare still succeeds. Use a plain-background reference, or judge shape from the side-by-side sheet; silhouette is a shape diagnostic, not a requirement. |
 | Build output has wrong scale | Check `plan.scale` and the dimensions in `build.py`; remember the preview is in metres. Update the plan if the scale assumption changed. |
 | `export` warns that the plan or review is missing | Save the plan / make a comparison sheet first if the deliverable needs traceability; or accept a draft export. |
 | Two agents or two terminals on one project | Don't. There is no lock; wait for the current build to finish before starting another. |

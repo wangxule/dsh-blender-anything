@@ -126,7 +126,7 @@ export async function compareAction(options) {
   const runtime = await requireRuntime(config, projectDir, signal)
   const reportPath = path.join(paths.reviewsDir, pairs === undefined || pairs === null ? `render-sheet-${String(await nextGalleryNumber(paths.reviewsDir)).padStart(2, '0')}.json` : `compare-${String(await nextSheetNumber(paths.reviewsDir)).padStart(2, '0')}.json`)
   const sheetPath = reportPath.replace(/\.json$/i, '.jpg')
-  const argsBase = [scriptPath('ba_compare.py'), '--out', sheetPath, '--report', reportPath]
+  const argsBase = [scriptPath('ba_compare.py'), '--out', sheetPath, '--report', reportPath, '--overlay-dir', paths.reviewsDir]
   let report
   let expectedPairs = []
   let mode = 'gallery'
@@ -172,12 +172,26 @@ export async function compareAction(options) {
     await saveProjectSafe(projectDir, project)
   }
   if (mode === 'pairs') {
+    const pairDetails = (Array.isArray(report.pairs) ? report.pairs : []).map((item) => ({
+      label: item.label, reference: item.reference?.path, render: item.render?.path,
+      ...(isRecord(item.silhouette) ? { silhouette: item.silhouette } : {}),
+    }))
+    const silhouetteOverlays = pairDetails.map((item) => item.silhouette?.overlayPath).filter((value) => typeof value === 'string')
+    const silhouetteCount = pairDetails.filter((item) => item.silhouette?.available === true).length
+    const overlayStep = silhouetteOverlays.length > 0
+      ? `Inspect the bbox-normalized silhouette overlay(s) with read_image (green = reference-only / missing, pink = render-only / extra): ${silhouetteOverlays.join(', ')}. Treat them as shape diagnostics, not same-camera accuracy.`
+      : null
     return {
       ok: true, action: 'compare', mode, projectDir, iteration: latest.iteration,
-      sheetPath, reportPath, pairs: (Array.isArray(report.pairs) ? report.pairs : []).map((item) => ({ label: item.label, reference: item.reference?.path, render: item.render?.path })),
-      summary: `Built comparison sheet ${sheetPath} with ${expectedPairs.length} reference/render pair(s). Pixel metrics are heuristic diagnostics, not an accuracy score.`,
+      sheetPath, reportPath, pairs: pairDetails, silhouetteOverlays, silhouetteAvailablePairs: silhouetteCount,
+      silhouetteNote: 'Silhouette metrics are bbox-normalized shape diagnostics (grey = overlap, green = reference-only/missing, pink = render-only/extra), not same-camera alignment or an accuracy score. They are unavailable when the image border is not a uniform background.',
+      summary: `Built comparison sheet ${sheetPath} with ${expectedPairs.length} reference/render pair(s). Pixel metrics are heuristic diagnostics, not an accuracy score.` + (silhouetteCount > 0 ? ` Silhouette comparison available for ${silhouetteCount} pair(s), bbox-normalized.` : ''),
       warnings: [],
-      nextSteps: [`Inspect the comparison sheet with read_image: ${sheetPath}`, 'List concrete differences, fix the highest-impact ones in build.py, then rerun action=build and compare again.'],
+      nextSteps: [
+        `Inspect the comparison sheet with read_image: ${sheetPath}`,
+        ...(overlayStep ? [overlayStep] : []),
+        'List concrete differences, fix the highest-impact ones in build.py, then rerun action=build and compare again.',
+      ],
     }
   }
   return {

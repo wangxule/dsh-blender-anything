@@ -47,6 +47,15 @@ def _half_split(path: Path, size: tuple[int, int]) -> Path:
     return path
 
 
+def _silhouette_shape(path: Path, size: tuple[int, int], box: tuple[int, int, int, int]) -> Path:
+    """Flat background + one dark rectangle: a mask the border-background heuristic can recover."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image = Image.new("RGB", size, (245, 245, 245))
+    ImageDraw.Draw(image).rectangle(box, fill=(28, 28, 28))
+    image.save(path)
+    return path
+
+
 def _color_bbox(image: Image.Image, predicate) -> tuple[int, int, int, int] | None:
     """Return the inclusive bounding box of pixels matching predicate."""
     rgb = image.convert("RGB")
@@ -99,6 +108,10 @@ class CompareCliTests(unittest.TestCase):
 
         cls.corrupt = fixtures / "corrupt.png"
         cls.corrupt.write_bytes(b"this is not an image")
+
+        cls.sil_reference = _silhouette_shape(fixtures / "silhouette_reference.png", (240, 140), (60, 20, 180, 120))
+        cls.sil_same_scaled = _silhouette_shape(fixtures / "silhouette_same_scaled.png", (360, 210), (90, 30, 270, 180))
+        cls.sil_narrow = _silhouette_shape(fixtures / "silhouette_narrow.png", (240, 140), (100, 20, 180, 120))
 
     # -- helpers ---------------------------------------------------------
 
@@ -542,6 +555,92 @@ class CompareCliTests(unittest.TestCase):
         self._assert_cli_error(["--out", out, "--report", out, "--pairs-json", pair], "different")
         self.assertFalse(out.exists())
         self.assertFalse(report.exists())
+
+
+    # -- silhouette diagnostics ------------------------------------------
+
+    def test_silhouette_bbox_normalized_metrics_and_overlays(self) -> None:
+        out = self.root / "silhouette" / "compare-01.jpg"
+        report_path = self.root / "silhouette" / "compare-01.json"
+        overlay_dir = self.root / "silhouette" / "overlays"
+        pairs = [
+            {"label": "same shape, scaled", "reference": str(self.sil_reference), "render": str(self.sil_same_scaled)},
+            {"label": "narrower render", "reference": str(self.sil_reference), "render": str(self.sil_narrow)},
+        ]
+        proc = self._run(
+            "--out", out, "--report", report_path, "--pairs-json", json.dumps(pairs),
+            "--overlay-dir", overlay_dir, "--panel-width", "320", "--panel-height", "240",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        report = self._json_stdout(proc)
+        self.assertIn("bbox-normalized", report["note"].lower())
+
+        same = report["pairs"][0]["silhouette"]
+        self.assertIs(same["available"], True)
+        self.assertEqual(same["alignment"], "bbox-normalized")
+        self.assertEqual(same["maskSource"], "border-background")
+        self.assertEqual(same["canvas"], 256)
+        self.assertAlmostEqual(same["iou"], 1.0, places=3)
+        self.assertAlmostEqual(same["boundaryMeanPx"], 0.0, places=3)
+        self.assertAlmostEqual(same["areaRatio"], 1.0, places=3)
+        self.assertLess(same["aspectDelta"], 0.01)
+        self.assertEqual(Path(same["overlayPath"]).name, "compare-01-silhouette-01.png")
+        self.assertTrue(Path(same["overlayPath"]).is_file())
+
+        diff = report["pairs"][1]["silhouette"]
+        self.assertIs(diff["available"], True)
+        self.assertGreater(diff["iou"], 0.0)
+        self.assertLess(diff["iou"], 1.0)
+        self.assertGreater(diff["boundaryMeanPx"], 0.0)
+        self.assertGreater(diff["aspectDelta"], 0.05)
+        self.assertEqual(Path(diff["overlayPath"]).name, "compare-01-silhouette-02.png")
+        self.assertEqual(sum(1 for pair in report["pairs"] if pair["silhouette"].get("overlayPath")), 2)
+
+        with Image.open(diff["overlayPath"]) as overlay:
+            self.assertEqual(overlay.format, "PNG")
+            self.assertEqual(overlay.size, (256, 286))
+            colors = {color: count for count, color in (overlay.getcolors(maxcolors=1_000_000) or [])}
+        self.assertGreater(colors.get((70, 210, 110), 0), 0, "reference-only green pixels expected")
+        self.assertGreater(colors.get((235, 80, 170), 0), 0, "render-only pink pixels expected")
+        self.assertGreater(colors.get((128, 132, 140), 0), 0, "overlap grey pixels expected")
+
+    def test_silhouette_unavailable_for_flat_solid_and_nonuniform_border(self) -> None:
+        out = self.root / "silhouette-none" / "compare-01.jpg"
+        report_path = self.root / "silhouette-none" / "compare-01.json"
+        overlay_dir = self.root / "silhouette-none" / "overlays"
+        pairs = [{"reference": str(self.red), "render": str(self.blue)}]
+        proc = self._run(
+            "--out", out, "--report", report_path, "--pairs-json", json.dumps(pairs),
+            "--overlay-dir", overlay_dir, "--panel-width", "160", "--panel-height", "120",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        report = self._json_stdout(proc)
+        silhouette = report["pairs"][0]["silhouette"]
+        self.assertIs(silhouette["available"], False)
+        self.assertEqual(silhouette["alignment"], "bbox-normalized")
+        self.assertIn("reason", silhouette)
+        self.assertNotIn("overlayPath", silhouette)
+        self.assertFalse(overlay_dir.exists(), "no overlay should be written for unavailable masks")
+
+
+    def test_silhouette_grabcut_fallback_recovers_light_object_on_studio_gradient(self) -> None:
+        reference = REPO_ROOT / "examples" / "desk-lamp" / "reference" / "nook01_01_hero_three_quarter.png"
+        out = self.root / "silhouette-grabcut" / "compare-01.jpg"
+        report_path = self.root / "silhouette-grabcut" / "compare-01.json"
+        overlay_dir = self.root / "silhouette-grabcut" / "overlays"
+        pairs = [{"label": "light lamp on studio gradient", "reference": str(reference), "render": str(self.sil_reference)}]
+        proc = self._run(
+            "--out", out, "--report", report_path, "--pairs-json", json.dumps(pairs),
+            "--overlay-dir", overlay_dir, "--panel-width", "320", "--panel-height", "240",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        report = self._json_stdout(proc)
+        silhouette = report["pairs"][0]["silhouette"]
+        self.assertIs(silhouette["available"], True)
+        self.assertEqual(silhouette["reference"]["maskSource"], "grabcut-border-seeded")
+        self.assertGreater(silhouette["reference"]["largestComponentShare"], 0.8)
+        self.assertEqual(silhouette["render"]["maskSource"], "border-background")
+        self.assertTrue(Path(silhouette["overlayPath"]).is_file())
 
 
 if __name__ == "__main__":

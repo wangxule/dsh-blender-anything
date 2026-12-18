@@ -13,7 +13,7 @@
 
 [English](README.md) | 简体中文
 
-> **状态：** 0.3.0 — 视频采样率控制与运行期 ffmpeg 回退、可验证的帧时间、工程时间线（timeline）和可复现 build 脚本快照；在 0.2.1 的 ffmpeg 优先摄取与 0.2.0 的 EEVEE 纹理预览基础上继续改进。在 26 站泰山场景中实战验证。已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。已向社区目录提交：[awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（待评审）。
+> **状态：** 0.3.1 — 新增 bbox 归一化的轮廓对比诊断与叠加图，并沿用 0.3.0 的采样控制、运行期 ffmpeg 回退、工程时间线和 build 脚本快照；在 0.2.1 的 ffmpeg 优先摄取与 0.2.0 的 EEVEE 纹理预览基础上继续改进。在 26 站泰山场景中实战验证。已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。已向社区目录提交：[awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（待评审）。
 
 ## 你得到什么
 
@@ -23,7 +23,7 @@
 | **先于几何的证据化计划** | 记录看到了什么、真实比例从何而来、哪些部件是 `measured` / `estimated` / `guessed`；校验让证据引用与米制向量保持诚实。 |
 | **可复现的 Blender 构建** | DSH agent 写 `build.py`；插件在后台 Blender 中从空场景执行，保存 `scene.blend`，统计场景并自动取景渲染预览。不需要 GUI 桥接或 Blender addon。 |
 | **可复现的操作轨迹** | 每个会改状态的工具调用会追加到 `project.json.timeline`；每次 build 保留 `runs/<runId>/build.py` 与 SHA-256；`build.py` 在最近一次成功构建后被改动时，`status` 会给出过期警告。 |
-| **对比，而不是凭感觉** | 用参考 id、编号配对与像素诊断生成并排的参考/渲染对比图；历史迭代与对比图都会保留。 |
+| **对比，而不是凭感觉** | 用参考 id、编号配对与像素诊断生成并排的参考/渲染对比图。当图像边框是均匀背景时，还会给出 bbox 归一化轮廓 IoU、边界距离与绿/粉缺多叠图（仅形状诊断，不是准确率）。历史迭代与对比图都会保留。 |
 | **明确写出局限的交付物** | 导出 `<slug>.blend`、`<slug>.glb`、`manifest.json` 与 `REPORT.md`，其中包含计划、场景统计、警告与不确定项。 |
 
 ```mermaid
@@ -63,7 +63,7 @@ python -m pip install opencv-python-headless
 在 DSH 的 **Plugins → Add plugin** 中安装 GitHub Release 预构建 tarball，或在 CLI/Web profile 运行：
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.3.0/dsh-blender-anything-0.3.0.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.3.1/dsh-blender-anything-0.3.1.tgz
 ```
 
 也可以直接从仓库源码安装（插件是纯 ESM JavaScript，无构建步骤）：

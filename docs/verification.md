@@ -1,4 +1,4 @@
-# Verification record — 0.1.0 / 0.2.0 / 0.2.1 / 0.3.0
+# Verification record — 0.1.0 / 0.2.0 / 0.2.1 / 0.3.0 / 0.3.1
 
 Date: 2026-12-18 (Asia/Shanghai). This is the record of what was actually run and observed on the development machine before the first public release. It is not a promise that every environment behaves the same; reproduce with the commands in [testing.md](testing.md).
 
@@ -41,6 +41,26 @@ New Python tests cover EEVEE with scene lights + missing world (`test_04b`), no 
 The 0.2.0 features came directly from building [Shuyou Taishan](https://github.com/wangxule/shuyou-taishan) — a 512×512 SRTM terrain draped with satellite imagery and a 26-stop Hongmen route diorama — through the plugin workflow. The terrain scene's first build exposed negative zero in the report, and its Workbench previews could not show the satellite texture or PBR materials; the long reference video also wanted more than 12 keyframes. The case study in `docs/case-study-shuyou-taishan.md` records the exact project paths, measurements and limits.
 
 **Not re-verified for 0.2.0:** a fresh live DSH Desktop session after the schema change; the new parameters were exercised through the e2e harness against the real tool definitions. The linked plugin in the running Desktop session picks up the source files, but the session's tool schema was established at session start. Reload/re-enable the bundle before using `engine` or `max_video_frames` live.
+
+## 0.3.1 addendum — bbox-normalized silhouette diagnostics (2026-12-18)
+
+### New in 0.3.1
+
+- `compare` (pairs) now attempts conservative foreground masks when an image's border is a uniform background (tolerance 36, so light studio gradients work). A first border-connected background mask is preferred; if its foreground is fragmented (largest component < 65%), a border-seeded GrabCut pass is tried (`maskSource: "grabcut-border-seeded"`). Unreliable cases stay `available: false` with a reason.
+- Masks are cropped to their foreground bounding box, uniformly scaled and centred on a 256×256 canvas (`alignment: "bbox-normalized"`). Per-pair report fields: `iou`, `boundaryMeanPx`, `areaRatio`, `aspectDelta`, `referenceAspect`, `renderAspect`, `canvas`, plus nested mask info (borderFraction, foregroundFraction, largestComponentShare).
+- Available pairs get `reviews/compare-NN-silhouette-NN.png` overlays: grey = overlap, green = reference only (missing), pink = render only (extra). The compare result adds `silhouetteOverlays`, `silhouetteAvailablePairs` and `silhouetteNote`. Pair fields and empty-gallery paths are unchanged; gallery mode does not compute silhouettes.
+- Tests cover a scaled identical shape (IoU 1.0), a narrower render (partial IoU, boundary distance, aspect delta), overlay colors/names, unavailable masks for flat/non-uniform borders, and the GrabCut fallback on a desk-lamp studio-gradient reference (`grabcut-border-seeded`). E2E asserts per-pair silhouette status, overlay existence and the bbox-normalized note. 3 comparison tests added (2 base + 1 fallback; total 12 in test_compare).
+- Usage, architecture, testing, tool reference, review checklist, bundled skill, README and the development plan now describe the diagnostics and the “shape diagnostics only, not accuracy” caveat.
+
+### Commands observed
+
+| Command | Result |
+| --- | --- |
+| `npm test` | Node **29 tests** across 9 files, 29 pass; Python **54 tests** in 50.758 s, OK — 28 media-ingest, 12 compare, 14 real-Blender. |
+| `npm run validate` | 128 passed, 0 failed. |
+| `npm run test:e2e` | **PASS**; compare reported “Silhouette comparison available for 3 pair(s), bbox-normalized”; overlays were checked for existence; timeline, build snapshot and EEVEE assertions still pass. |
+
+Manual overlay inspection on the kept E2E project showed the light desk-lamp reference is recovered by the border-seeded GrabCut fallback (maskSource grabcut-border-seeded; largestComponentShare 0.99–1.0), while the synthetic flat-background tests use the border-background path. IoU is low by design for the auto-framed orthographic render vs the perspective reference, so it is reported only as bbox-normalized shape evidence — no pass/fail threshold.
 
 ## 0.3.0 addendum — sampling control, runtime fallback, timeline and snapshots (2026-12-18)
 

@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] — 2026-12-18
+
+### Added
+
+- **Bbox-normalized silhouette diagnostics in `compare`.** When both images have a near-uniform border (or light studio gradient), `ba_compare.py` detects foreground masks and writes per-pair `silhouette`: `available`, `alignment: "bbox-normalized"`, `maskSource`, `iou`, `boundaryMeanPx`, `areaRatio`, `aspectDelta`, reference/render aspect and mask info.
+- **Silhouette overlays.** `review action=compare` passes an overlay directory and returns `silhouetteOverlays`, `silhouetteAvailablePairs` and `silhouetteNote`; available pairs write `reviews/compare-NN-silhouette-NN.png` (grey = overlap, green = reference only/missing, pink = render only/extra).
+- A border-seeded GrabCut fallback recovers masks for light objects on light studio gradients when the plain border-background mask is fragmented (`maskSource: grabcut-border-seeded`); a reference on the desk-lamp studio gradient is covered by a test.
+- Tests cover a scaled identical shape (IoU 1.0), a narrower render (partial IoU + boundary distance/aspect delta), overlay colors and naming, unavailable masks for flat/non-uniform backgrounds, the GrabCut fallback, and E2E silhouette fields/overlay existence on the desk-lamp comparisons.
+- Docs explain mask estimation limits: border uniformity is required, comparisons are bbox-normalized shape diagnostics only (not same-camera alignment or accuracy), and unavailable masks leave compare working.
+
+### Changed
+
+- Review checklist and bundled skill now tell the agent to read silhouette overlays when available, prioritize large green/pink regions, and not treat them as a pass/fail threshold.
+- README/usage/architecture/testing/tool-reference document silhouette fields and overlay colors.
+
 ## [0.3.0] — 2026-12-18
 
 ### Added
@@ -67,6 +82,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - An original desk-lamp reference bundle (video, high-resolution stills, source `.blend`), an example plan and build, and a repeatable end-to-end test.
 - Bilingual README, architecture and usage guides, security policy, contribution guide, code of conduct, issue and PR templates, and CI.
 
+[0.3.1]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.1
 [0.3.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.0
 [0.2.1]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.2.1
 [0.2.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.2.0

@@ -45,6 +45,24 @@ MAX_PANEL = 8192
 MAX_PANEL_AREA = 12_000_000
 JPEG_QUALITY = 90
 
+# Silhouette diagnostics: mask estimation is conservative and only runs when the
+# image border reads as a uniform background. All shape comparison happens after each
+# foreground bounding box is scaled uniformly into the same square canvas.
+SILHOUETTE_CANVAS = 256
+SILHOUETTE_MAX_MASK_SIDE = 384
+# Generous enough for light studio gradients (the desk-lamp references need ~36), but still
+# requires a border-connected background and a plausible foreground fraction.
+SILHOUETTE_BG_TOLERANCE = 36.0
+SILHOUETTE_MIN_BORDER_MATCH = 0.80
+SILHOUETTE_MIN_FOREGROUND = 0.004
+SILHOUETTE_MAX_FOREGROUND = 0.97
+SILHOUETTE_MIN_LARGEST_COMPONENT = 0.65
+SILHOUETTE_GRABCUT_MIN_SHARE = 0.80
+SILHOUETTE_GRABCUT_ITERATIONS = 5
+SILHOUETTE_OVERLAP_COLOR = (128, 132, 140)
+SILHOUETTE_REFERENCE_ONLY_COLOR = (70, 210, 110)
+SILHOUETTE_RENDER_ONLY_COLOR = (235, 80, 170)
+
 OUTER_MARGIN = 20
 COLUMN_GAP = 24
 ROW_GAP = 24
@@ -63,13 +81,20 @@ METRICS_NOTE = (
     "mean_luma, contrast (population standard deviation of BT.601 luma) and mean_rgb use "
     "0-255 sRGB values; mean_saturation is the mean HSV saturation (max-min)/max on 0-1; "
     "edge_density is the mean Sobel gradient magnitude divided by 255 (it can exceed 1 on "
-    "hard, high-contrast edges)."
+    "hard, high-contrast edges). "
+    "Silhouette metrics (when available) compare foreground masks after each mask's "
+    "bounding box is scaled uniformly onto a 256x256 canvas (bbox-normalized). They "
+    "are shape diagnostics only: not same-camera alignment and not an accuracy score."
 )
 
 try:
     RESAMPLE_LANCZOS = Image.Resampling.LANCZOS
 except AttributeError:  # Pillow < 9.1
     RESAMPLE_LANCZOS = Image.LANCZOS
+try:
+    RESAMPLE_NEAREST = Image.Resampling.NEAREST
+except AttributeError:  # Pillow < 9.1
+    RESAMPLE_NEAREST = Image.NEAREST
 
 _CJK_RE = re.compile(r"[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]")
 
@@ -244,6 +269,239 @@ def _compute_metrics(rgb: Image.Image, width: int, height: int) -> dict[str, Any
         "edge_density": _round_metric(edge_density),
         "mean_rgb": [_round_metric(value) for value in mean_rgb],
     }
+
+
+# ---------------------------------------------------------------------------
+# Silhouette diagnostics (bbox-normalized, conservative)
+# ---------------------------------------------------------------------------
+
+def _foreground_mask(image: Image.Image) -> tuple[np.ndarray | None, dict[str, Any]]:
+    """Estimate a foreground mask only when the image border is a uniform background.
+
+    This is deliberately conservative: a complex photographic background returns
+    maskSource="unavailable" instead of producing a misleading silhouette.
+    """
+    width, height = image.size
+    scale = min(1.0, SILHOUETTE_MAX_MASK_SIDE / max(width, height, 1))
+    if scale < 1.0:
+        sample = image.resize(
+            (max(1, int(round(width * scale))), max(1, int(round(height * scale)))),
+            RESAMPLE_LANCZOS,
+        )
+    else:
+        sample = image
+    pixels = np.asarray(sample.convert("RGB"), dtype=np.float32)
+    height, width = pixels.shape[0], pixels.shape[1]
+    border = np.concatenate(
+        [pixels[0, :, :], pixels[height - 1, :, :], pixels[:, 0, :], pixels[:, width - 1, :]],
+        axis=0,
+    )
+    background = np.median(border, axis=0)
+    diff = np.max(np.abs(pixels - background), axis=2)
+    close = diff <= SILHOUETTE_BG_TOLERANCE
+    border_mask = np.zeros((height, width), dtype=bool)
+    border_mask[0, :] = True
+    border_mask[height - 1, :] = True
+    border_mask[:, 0] = True
+    border_mask[:, width - 1] = True
+    border_match = float(close[border_mask].mean()) if border_mask.any() else 0.0
+    info: dict[str, Any] = {
+        "maskSource": "unavailable",
+        "maskWidth": int(width),
+        "maskHeight": int(height),
+        "borderFraction": _round_metric(border_match),
+    }
+    if border_match < SILHOUETTE_MIN_BORDER_MATCH:
+        info["reason"] = "the image border is not a uniform background"
+        return None, info
+    labels_count, labels, _stats, _centroids = cv2.connectedComponentsWithStats(
+        close.astype(np.uint8), connectivity=8
+    )
+    border_labels = np.unique(
+        np.concatenate([labels[0, :], labels[height - 1, :], labels[:, 0], labels[:, width - 1]])
+    )
+    border_labels = border_labels[border_labels != 0]
+    if border_labels.size == 0:
+        info["reason"] = "no background region touches the image border"
+        return None, info
+    background_mask = np.isin(labels, border_labels)
+    foreground = ~background_mask
+    foreground_fraction = float(foreground.mean())
+    info["foregroundFraction"] = _round_metric(foreground_fraction)
+    if foreground_fraction < SILHOUETTE_MIN_FOREGROUND or foreground_fraction > SILHOUETTE_MAX_FOREGROUND:
+        info["reason"] = "could not separate a foreground object from the border background"
+        return None, info
+    fg_count, _fg_labels, fg_stats, _fg_centroids = cv2.connectedComponentsWithStats(
+        foreground.astype(np.uint8), connectivity=8
+    )
+    fg_areas = fg_stats[1:, cv2.CC_STAT_AREA] if fg_count > 1 else np.array([], dtype=np.int32)
+    largest_share = float(fg_areas.max() / max(int(fg_areas.sum()), 1)) if fg_areas.size else 0.0
+    info["largestComponentShare"] = _round_metric(largest_share)
+    if largest_share < SILHOUETTE_MIN_LARGEST_COMPONENT:
+        recovered, recover_info = _grabcut_foreground_mask(pixels)
+        if recovered is None:
+            info["reason"] = str(recover_info.get("reason", "foreground mask is fragmented"))
+            return None, info
+        info.update(recover_info)
+        info["maskWidth"] = int(width)
+        info["maskHeight"] = int(height)
+        info["borderFraction"] = _round_metric(border_match)
+        info["foregroundFraction"] = _round_metric(float(recovered.mean()))
+        return recovered, info
+    info["maskSource"] = "border-background"
+    return foreground, info
+
+
+def _grabcut_foreground_mask(sample: np.ndarray) -> tuple[np.ndarray | None, dict[str, Any]]:
+    """Recover a light, low-contrast object when the plain border mask is fragmented."""
+    height, width = sample.shape[0], sample.shape[1]
+    frame = np.ascontiguousarray(sample.astype(np.uint8))
+    mask = np.full((height, width), cv2.GC_PR_FGD, dtype=np.uint8)
+    border = max(2, min(6, min(height, width) // 40))
+    mask[:border, :] = cv2.GC_BGD
+    mask[-border:, :] = cv2.GC_BGD
+    mask[:, :border] = cv2.GC_BGD
+    mask[:, -border:] = cv2.GC_BGD
+    try:
+        background_model = np.zeros((1, 65), dtype=np.float64)
+        foreground_model = np.zeros((1, 65), dtype=np.float64)
+        cv2.grabCut(
+            frame, mask, None, background_model, foreground_model,
+            SILHOUETTE_GRABCUT_ITERATIONS, cv2.GC_INIT_WITH_MASK,
+        )
+    except cv2.error as exc:
+        return None, {"reason": "foreground mask is fragmented and GrabCut is unavailable: %s" % exc}
+    except Exception as exc:  # pragma: no cover - defensive around an optional heuristic
+        return None, {"reason": "foreground mask is fragmented and GrabCut failed: %s" % exc}
+    recovered = (mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD)
+    count, _labels, stats, _centroids = cv2.connectedComponentsWithStats(recovered.astype(np.uint8), connectivity=8)
+    areas = stats[1:, cv2.CC_STAT_AREA] if count > 1 else np.array([], dtype=np.int32)
+    total = int(areas.sum()) if areas.size else 0
+    share = float(areas.max() / max(total, 1)) if areas.size else 0.0
+    fraction = float(recovered.mean())
+    if share < SILHOUETTE_GRABCUT_MIN_SHARE or fraction < SILHOUETTE_MIN_FOREGROUND or fraction > SILHOUETTE_MAX_FOREGROUND:
+        return None, {"reason": "foreground mask is fragmented and could not be recovered reliably", "largestComponentShare": _round_metric(share)}
+    return recovered, {
+        "maskSource": "grabcut-border-seeded",
+        "largestComponentShare": _round_metric(share),
+    }
+
+
+def _normalized_silhouette_mask(mask: np.ndarray) -> np.ndarray | None:
+    """Crop to the mask bbox, scale uniformly to fit the canvas, then centre it."""
+    ys, xs = np.nonzero(mask)
+    if ys.size == 0:
+        return None
+    crop = mask[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1]
+    height, width = crop.shape
+    factor = min(SILHOUETTE_CANVAS / width, SILHOUETTE_CANVAS / height)
+    target_w = max(1, min(SILHOUETTE_CANVAS, int(round(width * factor))))
+    target_h = max(1, min(SILHOUETTE_CANVAS, int(round(height * factor))))
+    resized = Image.fromarray(crop.astype(np.uint8) * 255).resize((target_w, target_h), RESAMPLE_NEAREST)
+    canvas = np.zeros((SILHOUETTE_CANVAS, SILHOUETTE_CANVAS), dtype=bool)
+    offset_x = (SILHOUETTE_CANVAS - target_w) // 2
+    offset_y = (SILHOUETTE_CANVAS - target_h) // 2
+    canvas[offset_y : offset_y + target_h, offset_x : offset_x + target_w] = np.asarray(resized) > 127
+    return canvas
+
+
+def _mask_boundary(mask: np.ndarray) -> np.ndarray:
+    binary = mask.astype(np.uint8)
+    eroded = cv2.erode(binary, np.ones((3, 3), dtype=np.uint8), iterations=1)
+    boundary = (binary > 0) & (eroded == 0)
+    if not boundary.any():
+        return binary > 0
+    return boundary
+
+
+def _compare_silhouettes(
+    reference: Image.Image, render: Image.Image
+) -> tuple[dict[str, Any], np.ndarray | None, np.ndarray | None]:
+    """Compare bbox-normalized foreground silhouettes; return (report, normalized masks)."""
+    reference_mask, reference_info = _foreground_mask(reference)
+    render_mask, render_info = _foreground_mask(render)
+    result: dict[str, Any] = {
+        "available": False,
+        "alignment": "bbox-normalized",
+        "reference": reference_info,
+        "render": render_info,
+    }
+    if reference_mask is None or render_mask is None:
+        reasons = []
+        if reference_mask is None:
+            reasons.append("reference: " + str(reference_info.get("reason", "mask unavailable")))
+        if render_mask is None:
+            reasons.append("render: " + str(render_info.get("reason", "mask unavailable")))
+        result["reason"] = "; ".join(reasons)
+        return result, None, None
+
+    reference_norm = _normalized_silhouette_mask(reference_mask)
+    render_norm = _normalized_silhouette_mask(render_mask)
+    if reference_norm is None or render_norm is None:
+        result["reason"] = "a foreground bounding box was empty"
+        return result, None, None
+
+    ref_ys, ref_xs = np.nonzero(reference_mask)
+    render_ys, render_xs = np.nonzero(render_mask)
+    ref_aspect = float((ref_xs.max() - ref_xs.min() + 1) / (ref_ys.max() - ref_ys.min() + 1))
+    render_aspect = float((render_xs.max() - render_xs.min() + 1) / (render_ys.max() - render_ys.min() + 1))
+    intersection = int(np.logical_and(reference_norm, render_norm).sum())
+    union = int(np.logical_or(reference_norm, render_norm).sum())
+    iou = float(intersection / union) if union > 0 else 0.0
+    reference_area = int(reference_norm.sum())
+    render_area = int(render_norm.sum())
+    area_ratio = float(reference_area / render_area) if render_area > 0 else 0.0
+    aspect_delta = abs(ref_aspect - render_aspect) / max(ref_aspect, render_aspect, 1e-9)
+
+    reference_boundary = _mask_boundary(reference_norm)
+    render_boundary = _mask_boundary(render_norm)
+    distance_to_reference = cv2.distanceTransform(
+        (~reference_boundary).astype(np.uint8), cv2.DIST_L2, 5
+    )
+    distance_to_render = cv2.distanceTransform(
+        (~render_boundary).astype(np.uint8), cv2.DIST_L2, 5
+    )
+    boundary_mean = float(
+        (distance_to_reference[render_boundary].mean() + distance_to_render[reference_boundary].mean()) / 2.0
+    )
+
+    result.update(
+        {
+            "available": True,
+            "maskSource": "border-background",
+            "iou": _round_metric(iou),
+            "boundaryMeanPx": _round_metric(boundary_mean, 3),
+            "areaRatio": _round_metric(area_ratio),
+            "aspectDelta": _round_metric(aspect_delta),
+            "referenceAspect": _round_metric(ref_aspect),
+            "renderAspect": _round_metric(render_aspect),
+            "canvas": SILHOUETTE_CANVAS,
+        }
+    )
+    return result, reference_norm, render_norm
+
+
+def _silhouette_overlay(reference_mask: np.ndarray, render_mask: np.ndarray) -> Image.Image:
+    """Grey = overlap, green = reference only (missing), pink = render only (extra)."""
+    legend_h = 30
+    pixels = np.empty((SILHOUETTE_CANVAS, SILHOUETTE_CANVAS, 3), dtype=np.uint8)
+    pixels[:] = SHEET_BG
+    pixels[reference_mask & render_mask] = SILHOUETTE_OVERLAP_COLOR
+    pixels[reference_mask & ~render_mask] = SILHOUETTE_REFERENCE_ONLY_COLOR
+    pixels[~reference_mask & render_mask] = SILHOUETTE_RENDER_ONLY_COLOR
+    overlay = Image.new("RGB", (SILHOUETTE_CANVAS, SILHOUETTE_CANVAS + legend_h), SHEET_BG)
+    overlay.paste(Image.fromarray(pixels), (0, 0))
+    draw = ImageDraw.Draw(overlay)
+    text, font = _fit_text(
+        draw,
+        "grey overlap · green reference only · pink render only",
+        SILHOUETTE_CANVAS - 12,
+        size=11,
+        bold=False,
+    )
+    if text and font:
+        _draw_text(draw, 6, SILHOUETTE_CANVAS + 7, text, font, TEXT_MUTED)
+    return overlay
 
 
 def _load_image_entry(path: str, role: str) -> dict[str, Any]:
@@ -608,6 +866,8 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     report_path = _abspath(args.report)
     if os.path.normcase(out_path) == os.path.normcase(report_path):
         raise CompareError("--out and --report must point to different files")
+    overlay_dir = _abspath(args.overlay_dir) if getattr(args, "overlay_dir", None) else None
+    sheet_stem = os.path.splitext(os.path.basename(out_path))[0]
 
     if args.pairs_json is not None:
         pairs = _parse_pairs(args.pairs_json)
@@ -615,7 +875,14 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         for index, pair in enumerate(pairs):
             reference = _load_image_entry(pair["reference"], f"pairs[{index}].reference")
             render = _load_image_entry(pair["render"], f"pairs[{index}].render")
-            loaded_pairs.append({"label": pair["label"], "reference": reference, "render": render})
+            silhouette, reference_mask, render_mask = _compare_silhouettes(reference["image"], render["image"])
+            if overlay_dir is not None and silhouette.get("available") and reference_mask is not None and render_mask is not None:
+                overlay_path = os.path.join(overlay_dir, f"{sheet_stem}-silhouette-{index + 1:02d}.png")
+                buffer = io.BytesIO()
+                _silhouette_overlay(reference_mask, render_mask).save(buffer, format="PNG")
+                _write_atomic(overlay_path, buffer.getvalue(), "silhouette overlay")
+                silhouette["overlayPath"] = overlay_path
+            loaded_pairs.append({"label": pair["label"], "reference": reference, "render": render, "silhouette": silhouette})
         sheet = _compose_pairs(loaded_pairs, args.panel_width, args.panel_height)
         report: dict[str, Any] = {
             "ok": True,
@@ -630,6 +897,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
                     "label": item["label"],
                     "reference": _image_report(item["reference"]),
                     "render": _image_report(item["render"]),
+                    "silhouette": item["silhouette"],
                 }
                 for index, item in enumerate(loaded_pairs, start=1)
             ],
@@ -684,6 +952,7 @@ def _build_parser() -> argparse.ArgumentParser:
     group.add_argument("--gallery-json", metavar="JSON", help="JSON array of 1..12 {label?, path} images")
     parser.add_argument("--panel-width", type=int, default=DEFAULT_PANEL_WIDTH, metavar="PX", help="panel width (default 640)")
     parser.add_argument("--panel-height", type=int, default=DEFAULT_PANEL_HEIGHT, metavar="PX", help="panel height (default 480)")
+    parser.add_argument("--overlay-dir", metavar="DIR", help="optional directory for silhouette PNG overlays (green=reference only, pink=render only)")
     return parser
 
 

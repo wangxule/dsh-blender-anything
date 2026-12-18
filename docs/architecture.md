@@ -41,7 +41,7 @@ Every loop goes back through the model: tools prepare evidence and run determini
 | `src/skill.js` | Reads the bundled `SKILL.md` and registers a DSH 0.3 skill provider. |
 | `scripts/ba_media.py` | Pillow/NumPy media ingest with ffmpeg-first video decoding (ffprobe metadata when available; OpenCV fallback): probe, videoSampleFps sampling, metadata, contact sheets, 2×2 high-resolution crops, dHash duplicate groups, `reference.json` + `EVIDENCE.md`. |
 | `scripts/ba_blender.py` | Runs inside Blender: clean `build`, scene inspection, auto-framed Workbench or EEVEE previews, GLB export. |
-| `scripts/ba_compare.py` | Pillow/NumPy/OpenCV comparison sheets and render galleries with heuristic pixel diagnostics. |
+| `scripts/ba_compare.py` | Pillow/NumPy/OpenCV comparison sheets and render galleries with heuristic pixel diagnostics and conservative bbox-normalized silhouette metrics/overlays. |
 
 ## DSH integration
 
@@ -85,6 +85,12 @@ Every loop goes back through the model: tools prepare evidence and run determini
 - `project.json.timeline` is a compact append-only journal (last 200 events). Mutating tool actions record `id`, `seq`, `at`, `kind`, `ok`, `summary`, optional `runId` / `iteration` / `durationMs` and a small `data` payload. Kinds are `ingest`, `plan`, `build`, `render`, `compare`, `export`. Failed actions record `ok: false`; read-only `status`, `plan get` and `doctor` calls do not append. Legacy projects without a timeline are read as empty. `recordTimelineEvent` is best-effort: a journal write failure never changes the action result.
 - Every build copies the script that ran to `runs/<runId>/<script name>` (normally `build.py`) before Blender starts and stores `scriptSha256` and `scriptSnapshot` in `latestBuild` and the build result (the result's `scriptSnapshot` is absolute; the persisted one is project-relative).
 - `review action=status` includes the last 10 events (`timeline`), `state.timelineTotal` and `state.buildScript` (`exists`, `sha256`, `latestBuildSha256`, `changed`). If `build.py` changed since the latest successful build, it adds a stale-script warning; it does not block export.
+
+## Silhouette diagnostics (0.3.1)
+
+A pairs comparison also attempts a conservative foreground mask when each image's border reads as a uniform background. The first pass is the complement of border-connected near-background pixels; if its foreground is fragmented (largest component < 65% of the foreground), a border-seeded GrabCut pass is tried and reported as `maskSource: "grabcut-border-seeded"`. If neither pass is reliable, `available` is false. A valid mask is cropped to its bounding box, scaled uniformly into a 256×256 canvas and centred. The report adds `pairs[].silhouette` (`available`, `alignment: "bbox-normalized"`, `maskSource`, `iou`, `boundaryMeanPx`, `areaRatio`, `aspectDelta`, `referenceAspect`, `renderAspect`, `canvas`, and nested reference/render mask info). If the border is not uniform, `available` is false with a reason and no overlay is written.
+
+With `--overlay-dir` (supplied by `review action=compare`), an overlay PNG is written for each available pair as `<sheet-stem>-silhouette-NN.png`: **grey = overlap, green = reference only, pink = render only**. The compare result exposes `silhouetteOverlays`, `silhouetteAvailablePairs` and a `silhouetteNote`. These are bbox-normalized shape diagnostics only — not same-camera alignment, not an accuracy score, and no threshold is applied. Gallery mode does not compute silhouettes.
 
 ## Build, render and export mechanics
 
