@@ -60,7 +60,7 @@ The 0.2.0 features came directly from building [Shuyou Taishan](https://github.c
 | Real `action=sculta` flange smoke (temporary project, local Sculta 0.4.8-dev) | ok true; 160 triangles; 1 mesh; 1 material; outputs model.glb/preview.png/blueprint.svg; 271 ms; `project.latestSculta` + `sculta` timeline event populated. |
 | Real strict failure smoke | shifted-Boolean script → exit 3, `ok:false`, `code:"SCULTA_STRICT_FAILED"`, `SCULTA_BOOLEAN_APPROXIMATE` in error, no model.glb/preview.png/blueprint.svg, log/summary present, prior latestSculta unchanged. |
 | `npm run test:e2e` | PASS after W5: doctor exposes optional `sculta` and a `required:false` sculta check; all previous 0.4.x/0.5.x/0.6.x checks remain green (no real Sculta needed). |
-| GitHub Actions CI | recorded after the unified v0.7.0 push. |
+| GitHub Actions CI | run [50274963539](https://github.com/wangxule/dsh-blender-anything/actions/runs/50274963539) passed on Ubuntu and Windows for commit `48635c6`. Release [v0.7.0](https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.7.0) carries `dsh-blender-anything-0.7.0.tgz` (9,681,391 B; SHA-256 `7a02bbbbaf359e6d4a65075a96159c1e6f50549a195c406619d8a89b62c25251`). |
 
 ### Known limits
 

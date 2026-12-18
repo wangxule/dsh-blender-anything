@@ -415,3 +415,12 @@ gh pr create --repo awesome-dsh-plugin/awesome-dsh-plugin \
 - PR fork 分支已更新到 `bdc5f2ab31dd73318e705f3de70127cfe41cf562`（entry tarball → v0.6.0）；PR 正文更新为 79 Node / 105 Python 并新增评论 <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208#issuecomment-7835826005>。PR 仍为 open / mergeable；年龄 gate 未过，**未合并 / 未上架 dsh-market**。
 - 0.6.0 深度补全：单遍 ffmpeg + PTS/VFR + 18 格分页 + 首尾帧 + 测量网格；PBR 表、调色板取样、clay/wire QA、qualityAudit、可选本地 HDRI；显式 silhouette mask；blind critic packet/record；relative-only 可选 grader（SSIM + LPIPS/CLIP soft-skip）；`plan.reconstruction` 出处与可选 glTF 验证脚本。
 - 验证：Node 79 / Python 105（29 real-Blender）/ validate 128 / E2E PASS（含 clay/wire、palette、critic、grader、qualityAudit 深度步骤）；GitHub Actions run [50262846197](https://github.com/wangxule/dsh-blender-anything/actions/runs/50262846197) 在 Ubuntu 与 Windows 均通过。前两次 Ubuntu run（50261980997、50262473224）因 ffmpeg 版本差异暴露 VFR 测试的时间假设，已改为使用 reported frame-rate band 与 reported duration 派生 target；最终绿色。
+
+---
+
+## 0.7.0 更新（2026-12-18）
+
+- `main` 已统一提交 **48635c6**（可选外部 Sculta 后端 W5，含 spike、实现、测试与文档；单一 feature commit）。Release：<https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.7.0>；tarball `dsh-blender-anything-0.7.0.tgz`，**9,681,391 B**，SHA-256 `7a02bbbbaf359e6d4a65075a96159c1e6f50549a195c406619d8a89b62c25251`。
+- PR fork 分支已更新到 `a97c0cf67227ccecfba2846784792fa9133fb3de`（entry tarball → v0.7.0）；PR 正文更新为 89 Node / 105 Python 并新增评论 <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208#issuecomment-7837563713>。PR 仍为 open / mergeable；年龄 gate 未过，**未合并 / 未上架 dsh-market**。
+- 0.7.0：接受 Sculta 为可选、外部、非默认后端（GPL-3.0-or-later，用户自行安装；不 bundle/不依赖/不复制代码）；新增 `action=sculta`、`scultaPath`/`scultaTimeoutSeconds`、doctor optional `sculta` check、`sculta` timeline kind、`project.latestSculta`/`status.state.sculta`、严格失败无输出、真实 GLB 回读门、`skills/blender-anything/references/sculta-optional.md` 与文档；acceptance/deliverables 不变。
+- 验证：Node 89 tests / 25 files（87 pass，2 个 live Sculta tests 无 SCULTA_PATH 时 skip；本地显式 SCULTA_PATH 时 2/2 pass）、Python 105、validate 128、E2E PASS；真实 Sculta 0.4.8-dev flange 160 triangles + strict exit-3 smoke。GitHub Actions run [50274963539](https://github.com/wangxule/dsh-blender-anything/actions/runs/50274963539) 在 Ubuntu 与 Windows 均通过。
