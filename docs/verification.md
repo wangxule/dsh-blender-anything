@@ -69,6 +69,14 @@ The bundle manifest, `cordis.patch.yml`, `locale/en.json`, `locale/zh.json`, `do
 
 **Not separately verified:** the rendered Plugin Manager detail page in a browser (light/dark, narrow widths) and the storefront card after listing. The local DSH Web URL requires a session login that was not available to the headless validation; this is an honest gap in visual UI verification, not a claim of having seen it rendered. The files are installed from the linked directory and pass the resource checks.
 
+### Public repository and release
+
+- Repository: <https://github.com/wangxule/dsh-blender-anything>, public, created 2026-12-18 04:34:27 UTC; default branch `main`; license MIT.
+- Initial release `v0.1.0`: <https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.1.0>. Tarball asset: `dsh-blender-anything-0.1.0.tgz`, 9,282,626 bytes, SHA-256 `d746ca824fd464488b21bb9d7a4a798313e8085228a277b14afae54e3c07dea7`.
+- Topics set: `dsh-plugin`, `blender`, `deepseek-harness`, `ai-agent`, `3d-modeling`, `image-to-3d`, `video-to-3d`. The raw icon URL (`https://raw.githubusercontent.com/wangxule/dsh-blender-anything/main/assets/icon-180.png`) returned HTTP 200 (16,617 bytes).
+- GitHub Actions CI on `main` passed for **both** `ubuntu-latest` and `windows-latest` (Python 3.12) at commit `52a385d` (run <https://github.com/wangxule/dsh-blender-anything/actions/runs/50227343040>). The first Windows run exposed a short-vs-long temp path comparison in one test; the assertion was fixed and the rerun passed. Blender tests skip in CI because Blender is not installed on the GitHub runners; they ran locally on Windows and are recorded above.
+- `main` also contains the market submission draft with the release tarball URL (`market/awesome-dsh-plugin-entry.yml`) and the refreshed [market submission notes](market-submission.md).
+
 ## Artifacts retained
 
 Working-tree screenshots from the E2E run are committed under `assets/screenshots/` (`01-reference-overview.jpg`, `02-compare-sheet.jpg`, `03-renders.jpg`). The temporary projects under `.test-tmp/` and `D:\Temp\blender-anything-e2e-*` are test evidence only and are not part of the release. The example's reference pack, truth scene and solution live under [`examples/desk-lamp`](../examples/desk-lamp/README.md).

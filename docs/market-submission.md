@@ -3,6 +3,8 @@
 > 调研快照：2026-12-18（Asia/Shanghai）。规则依据 awesome-dsh-plugin 的 `main` 分支：`contributing.md`、`scripts/lib/entries.mjs`、`scripts/check-submission.mjs`、`.github/workflows/pr-check.yml`、`.github/pull_request_template.md`；展示层依据本机 dshmarket 1.88.2 与本机 DSH 0.3.0-rc.3 自带 `dsh-doc` 参考（`references/host-plugin.md`、`references/plugin-details.md`、`references/dsh-version.md`）。规则会更新，动手前请以链接原文为准。
 >
 > 范围：只说明怎样让 dsh-blender-anything 被收录、怎样在 dsh-market 与 DSH 插件页上正确展示；不修改任何外部仓库。
+>
+> **发布状态（最近更新：2026-12-18 12:49 +08:00）**：GitHub 仓库已 public 并推送 `main`（HEAD `52a385d`），topics、Release v0.1.0、tarball、README/locale/screenshots/验证记录均已发布；**唯一等待项是仓库满 1 天，2026-12-19 04:34:27 UTC（12:34:27 +08:00）后可提 PR**。PR 尚未创建。详见 §6–§8。
 
 **一句话**：向 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 提一个只新增 `data/plugins/wangxule__dsh-blender-anything.yml` 的 PR（内容＝本仓库 [`market/awesome-dsh-plugin-entry.yml`](../market/awesome-dsh-plugin-entry.yml)）。合并后 dsh-market 自动读取同一份目录，**不要**向 dsh-market 提插件条目。
 
@@ -14,11 +16,12 @@
 | 新增文件 | `data/plugins/wangxule__dsh-blender-anything.yml` |
 | 分类建议 | `tools`；备选 `skill`、`workflow`（理由见 §4） |
 | 必须满足 | `dsh.bundle`；仓库创建满 1 天；`dsh-plugin` topic；描述与代码一致；只动自己这一条 |
-| 当前最硬阻塞 | GitHub 仓库尚未创建（2026-12-18 查 `wangxule/dsh-blender-anything` 为 404，`git remote` 为空）→ 先建仓；`created_at` 起 24 小时后才能过年龄门槛 |
-| 建议但可选 | npm 发布、`icon:`（已有 180 px 位图）、`screenshots.json`、GitHub Release `tarball:` |
-| 本地草稿 | `market/awesome-dsh-plugin-entry.yml`：`url` / `name` / `category` / `icon` / `description.en` / `description.zh`，无注释 |
+| 发布状态 | ✅ 已发布：public repo `wangxule/dsh-blender-anything`（`created_at` = 2026-12-18 04:34:27 UTC，`main` HEAD `52a385d`）；README/locale/screenshots/验证记录已推；topics 已设 7 个（含 `dsh-plugin`）；Release `v0.1.0` 与 tarball 已发；icon raw URL 200（16,617 B） |
+| 唯一等待项 | ⏳ 仓库满 1 天：**2026-12-19 04:34:27 UTC（12:34:27 +08:00）之后**才能提 PR；PR 尚未创建（见 §7） |
+| 草稿 | `market/awesome-dsh-plugin-entry.yml`：`url` / `name` / `category` / `icon` / `description.en` / `description.zh` / `tarball`，无注释；含 tarball，**已随 `main`（`52a385d`）推送** |
+| 可选未做 | npm 发布（2026-12-18 12:49 +08:00 registry 404）；不影响收录与 `tarball` 安装 |
 
-推荐顺序：**补齐展示元数据 → 建 GitHub 仓库并推送 → 加 `dsh-plugin` topic → 等满 1 天 → 向 awesome-dsh-plugin 提一个文件的 PR → 过 CI 与人工评审 → 合并后 dsh-market 自动可见**。
+已完成第 1–3 步；现在只剩：**到点提 PR → 过 CI 与人工评审 → 合并后 dsh-market 自动可见**（剩余步骤见 §8）。
 
 ## 1. 先分清三个地方
 
@@ -51,7 +54,7 @@ dsh-market README 的 `Submit your plugin` 明确写着：*This repo is the mark
 | 11 | 仓库年龄 | GitHub `created_at` 起 **≥ 1 天**（`MIN_AGE_DAYS = 1`）；没有 commit 数门槛；不满足时 CI 会自动重跑，等它过去即可，不要重开 PR | 建仓 → 满 24h 后再提 |
 | 12 | 仓库状态 | 仓库存在、未 archived、不是 DSH 本体的 repo | 新 public repo |
 | 13 | `icon`（可选） | 必须 https + GitHub 托管（`raw.githubusercontent.com` / `user-images.githubusercontent.com` / `camo.githubusercontent.com` / `github.com`）+ `png` / `jpg` / `jpeg` / `webp` 位图；**不收 SVG** | 草稿填 `assets/icon-180.png` 的 raw URL |
-| 14 | `tarball`（可选） | 必须 https、GitHub Release 资产、`.tgz` / `.tar.gz` | 暂不填（尚无 Release；见 §5.4） |
+| 14 | `tarball`（可选） | 必须 https、GitHub Release 资产、`.tgz` / `.tar.gz` | 已填：Release v0.1.0 的 pinned-tag `.tgz`（见 §5.4） |
 | 15 | 其它 CI | README 由 `data/plugins` 生成（不要手改）、`awesome-lint`、站点构建、stale-fork guard、entry 路径检查 | 只加一个 yml，不碰 README |
 | 16 | `dsh-plugin` topic | contributing 的 Requirements 明确要求仓库带该 topic | 建仓后 `gh repo edit --add-topic dsh-plugin` |
 
@@ -159,7 +162,7 @@ DSH 在**不启用 bundle** 的情况下就会读这些（来源：DSH 0.3.0-rc.
 | DSH 插件行/卡片图标 | `assets/icon.svg`（`./icon` 导出） | SVG 可以，≤ 256 KiB | 随 npm 包 |
 | awesome-dsh-plugin / dsh-market 商店卡片（entry 的 `icon:`） | `assets/icon-180.png` | **只收 GitHub 托管的位图**（png/jpg/jpeg/webp），约 96 px 显示，方形最好；SVG 与第三方图床会被拒 | entry 字段写绝对 raw URL |
 
-草稿里的 icon URL：`https://raw.githubusercontent.com/wangxule/dsh-blender-anything/main/assets/icon-180.png`（本地文件 180×180 PNG，16,617 字节，已在 `assets/`）。**它只有在仓库已 push 到 `main` 后才有效**；如果先提 PR 时该地址还不可访问，先删掉 `icon:` 再提，之后再补。
+草稿里的 icon URL：`https://raw.githubusercontent.com/wangxule/dsh-blender-anything/main/assets/icon-180.png`。本地文件 180×180 PNG、16,617 字节；已 push 到 `main`，2026-12-18 实测该 raw URL 返回 **HTTP 200**（Content-Length 16,617）。
 
 ### 5.3 截图：`screenshots.json` 放自己仓库
 
@@ -169,120 +172,130 @@ DSH 在**不启用 bundle** 的情况下就会读这些（来源：DSH 0.3.0-rc.
 - dsh-market 当前客户端限制：最多显示 **6** 张（`MAX_SCREENSHOTS = 6`），拒绝 `.svg`；按 contributing，绝对 URL 也必须是 GitHub 托管的 https 图。排序按数组顺序，把最强的放最前。
 - curated 的 `screenshots.json` 优先于 README 图片抽取；没有声明时市场会从 README 自动抽图。
 - **注意 .gitignore**：`examples/**/work/`、`examples/**/renders/`、`examples/**/deliverables/` 都被忽略（当前 `.gitignore`）；截图要放到会被 git 跟踪的位置（例如 `assets/screenshots/`），否则 CI/市场拿不到。
-- 当前 `screenshots.json` 还没创建，`package.json` 的 `files` 已经列了它。建议 3–6 张：参考素材→计划、对比图、渲染结果、导出报告/交付物。
+- **现状（2026-12-18 已发布）**：`screenshots.json` 已创建并 push，目前 3 张（< 6 上限），均提交在 `assets/screenshots/`。
 
-示例（文件名按实际替换）：
+当前文件内容：
 
 ```json
 [
-  "assets/screenshots/01-reference-and-plan.png",
-  "assets/screenshots/02-build-renders.png",
-  "assets/screenshots/03-compare-sheet.png",
-  "assets/screenshots/04-export-report.png"
+  "assets/screenshots/01-reference-overview.jpg",
+  "assets/screenshots/02-compare-sheet.jpg",
+  "assets/screenshots/03-renders.jpg"
 ]
 ```
 
 ### 5.4 npm 与 tarball（都可选）
 
-**npm**：能让市场显示下载量、安装走预构建；不影响是否收录。
+**npm**：能让市场显示下载量、安装走预构建；不影响是否收录。**状态：截至 2026-12-18 12:49 +08:00 未发布（`registry.npmjs.org/dsh-blender-anything` 404），可选、不阻塞投稿。**
 
 - 发布包的 `repository` 必须指回被收录的仓库（`git+https://github.com/wangxule/dsh-blender-anything.git`），映射从 registry 自动发现；**entry 里没有、也不能写 `npm:` 字段**（会被 entries 校验拒绝）。
 - 现在 `package.json` 的 `repository` 已写对；`publishConfig.access: public` 已有。发布后核对 `registry.npmjs.org/dsh-blender-anything` 的 `dist-tags.latest` 等于发布版本，且 `dist.tarball` 真的能下载——新包名在 `npm publish` 返回后不一定立刻可装（常见 `0.0.0-stage` 占位或 tarball 短暂 404）。
 - 已知坑：`dsh plugin add` 会静默跳过发布未满 24 小时的最新版（pnpm 行为）；要马上试就写 `dsh-blender-anything@0.1.0`。国内镜像可能滞后（`registry.npmmirror.com` 的 latest 可能是占位），以干净 profile 实际安装为准确认，必要时触发镜像 sync。
 - 若依赖要跑构建脚本：`allowBuilds` 会影响整个 profile。本包是纯 ESM、无 install/postinstall 脚本，理论上不需要 build 授权；仍建议在全新 profile 实测。
 
-**tarball**（可选，给「无法从 GitHub 源码安装」或作为更好的安装体验）：把 `.tgz` 挂到 GitHub Release，entry 加 `tarball:`。
+**tarball**（可选，给「无法从 GitHub 源码安装」或作为更好的安装体验）：把 `.tgz` 挂到 GitHub Release，entry 加 `tarball:`。**状态：已发 Release v0.1.0，草稿已写 `tarball:`。**
 
 ```yaml
-tarball: https://github.com/wangxule/dsh-blender-anything/releases/latest/download/dsh-blender-anything.tgz
+tarball: https://github.com/wangxule/dsh-blender-anything/releases/download/v0.1.0/dsh-blender-anything-0.1.0.tgz
 ```
 
 - 必须是 GitHub Release 资产、https、`.tgz`/`.tar.gz`；不支持别家图床/文件托管。
-- 用 `latest/download/` 时**文件名不能带版本号**；要带版本号就必须钉住 tag，例如 `.../releases/download/v0.1.0/dsh-blender-anything-0.1.0.tgz`（`docs/usage.md` 已写这个路径）。
-- 尚无 Release，所以草稿没写 `tarball:`；先发 GitHub Release 并把 .tgz 真正传上去，再往 entry 加这一行。
+- 用 `latest/download/` 时**文件名不能带版本号**；要带版本号就必须钉住 tag，所以这里用 pinned tag 的 URL（`.../releases/download/v0.1.0/dsh-blender-anything-0.1.0.tgz`，`docs/usage.md` 同一路径）。
+- 已发布事实：GitHub Release **v0.1.0**（`v0.1.0 — Blender Anything`，published 2026-12-18 04:44:34 UTC）；资产 `dsh-blender-anything-0.1.0.tgz`，**9,282,626 bytes**，sha256 `d746ca824fd464488b21bb9d7a4a798313e8085228a277b14afae54e3c07dea7`。本地也有一份同名 9,282,626 字节的 tarball。
+- 这行 `tarball:` 已随 `main` 推送（commit `52a385d` 写入；`market/awesome-dsh-plugin-entry.yml` 在 `main` 上为 1,223 字节）。
 
 ### 5.5 其它仓库卫生
 
-- `dsh-plugin` topic（必需）；GitHub repo 的 About 里写一句和 `description` 一致的话；License 可见（本仓库 MIT）。
-- README.md 是评审第一入口：写清安装命令、依赖要求（Blender 5.2 / Python 3.10+ / Pillow / NumPy / OpenCV for video）、四个工具、`blender-anything` skill、限制（不做相机求解、非摄影测量、无 GUI 桥接）。**当前 README.md 还没出现**（见 §6）。
-- `package.json` 的 `files` 列了 `README.md`、`README.zh.md`、`CHANGELOG.md`、`SECURITY.md`、`CONTRIBUTING.md`、`CODE_OF_CONDUCT.md`、`screenshots.json` 等；发布前确保它们存在，或删掉列表里不存在的项。
+- `dsh-plugin` topic（必需）已加；topics 共 7 个：`dsh-plugin`、`blender`、`deepseek-harness`、`ai-agent`、`3d-modeling`、`image-to-3d`、`video-to-3d`。License 可见（本仓库 MIT）。
+- README.md 是评审第一入口：写清安装命令、依赖要求（Blender 5.2 / Python 3.10+ / Pillow / NumPy / OpenCV for video）、四个工具、`blender-anything` skill、限制（不做相机求解、非摄影测量、无 GUI 桥接）。**README.md / README.zh.md 已存在并已 push**（13,529 / 12,668 字节）。
+- `package.json` 的 `files` 列了 `README.md`、`README.zh.md`、`CHANGELOG.md`、`SECURITY.md`、`CONTRIBUTING.md`、`CODE_OF_CONDUCT.md`、`screenshots.json` 等；这些现在都已存在。
+- 验证记录：`docs/verification.md`（`0.1.0`）：`npm test` 18 个 Node + 32 个 Python 测试 PASS；`npm run validate` 127 passed / 0 failed；`npm run test:e2e` PASS；已安装 DSH 会话内四工具、skill 与 `doctor` 实测 PASS。
 - `engines.dsh` 现在是 `>=0.3.0-rc.3 <0.4.0-0`，能匹配本机 DSH 0.3.0-rc.3（`engines.dsh` 存在时它单独决定兼容性）。官方 `@deepseek-ai/*` 用 `peerDependencies`，符合 contributing 的推荐；peer range 必须带可匹配 running 的 prerelease 分支（contributing 的警告），不要随便改成 `>=0.0.1-rc.1 <0.2.0` 这种宽范围。
 - 不要提交 `node_modules/`、`.test-tmp/`、`examples/**/work/` 等；`.gitignore` 已覆盖，但注意 `examples/**/truth/` 不被忽略（示例真值可以保留）。
 
-## 6. 当前差距（本地快照：2026-12-18 12:23 +08:00）
+## 6. 当前状态（2026-12-18 12:49 +08:00 更新：已发布，只等满 1 天）
 
-| 项 | 状态 | 要做 |
+上一版（12:23 快照）列出的缺口已全部关闭。以下状态以 GitHub API、`git ls-remote` 与本地文件复核为准：
+
+| 项 | 状态 | 证据 / 备注 |
 |---|---|---|
-| `dsh.bundle` + `cordis.patch.yml` | ✅ 已在根 `package.json` 与 `./cordis.patch.yml` | — |
-| `engines.dsh` / peerDependencies | ✅ 可匹配 DSH 0.3.0-rc.3 | 发布前在真实 host 验一遍 |
-| `repository` / `homepage` / `bugs` | ✅ 已加 | — |
-| `locale/en.json`、`locale/zh.json`、`meta.detail` 与 `docs/DETAIL*.md`、`docs/preview.svg` | ✅ 已有 | 装后在中英文详情页核对 |
-| DSH icon：`assets/icon.svg`；商店位图 `assets/icon-180.png` | ✅ 已有（180×180 PNG） | push 后确认 raw URL 可达 |
-| README.md / README.zh.md | ❌ 还没出现（`docs/usage.md` 链接了 `../README.md`） | 发布前补；至少 README.md |
-| `screenshots.json` | ❌ 还没创建 | 按 §5.3 建并放 3–6 张已跟踪的图 |
-| GitHub 仓库 / remote | ❌ `git remote` 为空；API `wangxule/dsh-blender-anything` 404 | 建 public repo 并 push（建仓即开始 1 天计时） |
-| `dsh-plugin` topic | ❌ 仓库未建 | 建仓后加 |
-| 仓库年龄 | — 未开始 | `created_at` 满 24h 才过 gate |
-| 提交 | ⚠️ 工作树只有 bootstrap 提交；`git status` 显示 16 项未提交（`package.json` 已改，其余多为 untracked） | push 前 `git add -A && git commit` |
-| npm 发布 | — 未发布（registry 404） | 可选；发布后核对 dist-tag/tarball |
-| GitHub Release / tarball | — 无 | 可选；`docs/usage.md` 已有 v0.1.0 tarball 安装命令 |
+| `dsh.bundle` + `cordis.patch.yml` | ✅ | 根 `package.json` 的 `dsh.bundle.patch` → `./cordis.patch.yml`，随 `main` 发布 |
+| `engines.dsh` / peerDependencies | ✅ | `>=0.3.0-rc.3 <0.4.0-0` 可匹配 DSH 0.3.0-rc.3 |
+| `repository` / `homepage` / `bugs` | ✅ | 指向 `wangxule/dsh-blender-anything` |
+| `locale/en.json`、`locale/zh.json`、`meta.detail`、`docs/DETAIL*.md`、`docs/preview.svg` | ✅ | 已 push；中英文详情 |
+| DSH icon `assets/icon.svg`；商店位图 `assets/icon-180.png` | ✅ | 180×180 PNG，16,617 字节；raw URL 实测 HTTP 200 |
+| `README.md` / `README.zh.md` | ✅ | 13,529 / 12,668 字节，已 push；`docs/verification.md` 验证记录也在 |
+| `screenshots.json` + 截图 | ✅ | 3 张：`assets/screenshots/01-reference-overview.jpg`、`02-compare-sheet.jpg`、`03-renders.jpg`（已 push） |
+| GitHub 仓库 / remote | ✅ | public；`created_at` = **2026-12-18 04:34:27 UTC**；default `main`；`origin` 已设；HEAD `52a385d` |
+| `dsh-plugin` topic 等 | ✅ | 7 个 topic：`dsh-plugin`、`blender`、`deepseek-harness`、`ai-agent`、`3d-modeling`、`image-to-3d`、`video-to-3d` |
+| 提交 | ✅ | `main` 已推：`d3a746e` → `fea3fc8` → `2b1555e` → `52a385d`（后两笔：清 Python 缓存、修 Windows 测试路径并写入 tarball）；本地工作树只剩本文件被修改 |
+| GitHub Release / tarball | ✅ | Release **v0.1.0**（2026-12-18 04:44:34 UTC），asset `dsh-blender-anything-0.1.0.tgz`，9,282,626 bytes，sha256 `d746ca82…c07dea7`；草稿已含 pinned-tag tarball URL |
+| 仓库年龄 | ⏳ | `created_at` + 24h = **2026-12-19 04:34:27 UTC（12:34:27 +08:00）**；截至 12:49 +08:00 还差约 23h45m |
+| npm 发布 | — | 可选，未做（2026-12-18 12:49 +08:00 registry 404）；不影响本次收录 |
+| awesome-dsh-plugin PR | ⏳ | **尚未创建**；到点后按 §8 提一个文件 |
 
-> 上表是写作时本地树的快照；写作过程中队友仍在补 README 等文件，若已补上以实际为准（`git status` / `ls`）。
+> 规则调研相关的内容（§1–§5）仍是 2026-12-18 的规则快照；发布事实与状态以本节及 §7 为准。
 
-## 7. 发布动作（按顺序执行）
+## 7. 发布记录（2026-12-18）
 
-### 提交前逐项打勾
+以下均为已发生、可复核的事实（UTC 时间；2026-12-18 12:49 +08:00 用 GitHub API / `git ls-remote` 复核）：
 
-- [ ] 工作树干净、测试通过，提交并推送到 public 的 `wangxule/dsh-blender-anything`（默认分支 `main`）。
-- [ ] 仓库 `created_at` 已满 24 小时；`dsh-plugin` topic 已加。
-- [ ] README.md 存在，写清安装、依赖、四个工具、`blender-anything` skill 与限制。
-- [ ] `dsh.bundle.patch` 指向的 `cordis.patch.yml` 在 `files` 里；`locale`、`docs`、`assets` 也都在 `files` 里。
-- [ ] `locale/en.json`、`locale/zh.json` 的 `meta` 与 `meta.detail` 正确；`docs/DETAIL*.md` 与 `docs/preview.svg` 存在。
-- [ ] `assets/icon.svg`（DSH 图标）与 `assets/icon-180.png`（商店位图）在 push 后的 raw URL 上可访问。
-- [ ] `screenshots.json` 已创建且图片已提交（1–8 张，推荐 ≤6 张；不能来自被 `.gitignore` 忽略的目录）。
-- [ ] 草稿的 `url`、`name`、`icon` 与真实仓库一致；提 PR 时文件名是 `data/plugins/wangxule__dsh-blender-anything.yml`。
-- [ ] 全新 profile 安装实测通过：`doctor`、四个工具、skill、插件详情中英文 meta 与 icon。
+| 时间（UTC） | 事件 | 证据 |
+|---|---|---|
+| 2026-12-18 04:34:27 | 创建 public 仓库 `wangxule/dsh-blender-anything`；`archived=false`，`default_branch=main` | GitHub API `repos/wangxule/dsh-blender-anything` 的 `created_at` |
+| — | `main` 已推送，HEAD **`52a385d`**（`fix: make media test path comparison portable on Windows CI`，2026-12-18 12:47:53 +08:00；同时把 `tarball:` 写入 `market/awesome-dsh-plugin-entry.yml`）。此前：`2b1555e` 清 Python 缓存、`fea3fc8` feat、`d3a746e` bootstrap | `git ls-remote origin refs/heads/main`；GitHub API commits |
+| — | topics 已设 7 个：`dsh-plugin`、`blender`、`deepseek-harness`、`ai-agent`、`3d-modeling`、`image-to-3d`、`video-to-3d` | GitHub API `topics` |
+| — | README.md / README.zh.md、locale、docs（DETAIL、preview、verification）、`screenshots.json` 与 3 张截图、icon 随 `main` 发布（`main` 树共 93 个文件） | `git ls-tree -r --name-only origin/main` |
+| 2026-12-18 04:44:34 | Release **v0.1.0**（`v0.1.0 — Blender Anything`）发布 | GitHub API `releases/tags/v0.1.0` |
+| — | 资产 `dsh-blender-anything-0.1.0.tgz`：**9,282,626 bytes**，sha256 `d746ca824fd464488b21bb9d7a4a798313e8085228a277b14afae54e3c07dea7`；本地同名文件大小一致 | GitHub API asset `size` / `digest`；`Get-Item` |
+| — | `https://raw.githubusercontent.com/wangxule/dsh-blender-anything/main/assets/icon-180.png` 返回 HTTP 200（16,617 B） | HEAD 请求 |
+| — | `main` 上的 `market/awesome-dsh-plugin-entry.yml` 已含 `tarball:`（`52a385d` 写入）；当前本地工作树只有 `docs/market-submission.md` 被修改 | `git show --stat 52a385d`；`git status --short` |
+| — | awesome-dsh-plugin PR：**未创建** | — |
+
+**预计可投时间**：`created_at` 满 24 小时 = **2026-12-19 04:34:27 UTC / 12:34:27 +08:00**。到点后即可按 §8 提 PR；早于这个时间提会被 Submission gate 以「repository is X days old (needs 1)」挡住（CI 之后会自动重跑，不必重开 PR）。从提交 PR 到合并还需人工评审，没有固定时限。
+
+**剩余 PR 步骤（尚未执行）**：
+
+1. 到期后 fork `awesome-dsh-plugin/awesome-dsh-plugin`，新建 `data/plugins/wangxule__dsh-blender-anything.yml`，内容＝ `market/awesome-dsh-plugin-entry.yml`（含 `tarball`、`icon`；`main` 上已是此版本）。
+2. PR 形状：只新增这 1 个文件（≤3 条），不碰 README / 别人的条目；套用 `.github/pull_request_template.md` 勾选，并附 §4.3 差异说明与 `docs/verification.md` 的实测摘要。
+3. 看 **PR check** 与 **Submission gate**；若 `held: author`，推同一分支并留一条评论。
+4. 合并后：站点与 README 自动重建 → `awesome-dsh-plugin.com/plugins.json` 出现该条 → dsh-market 下次打开即可见。
+5. 可选：npm 发布。
+
+## 8. 剩余发布动作（含已完成记录）
+
+### 提交前逐项打勾（2026-12-18 12:49 +08:00）
+
+- [x] 已提交并推送到 public 的 `wangxule/dsh-blender-anything`（`main` HEAD `52a385d`；`origin` 已设）。`market/awesome-dsh-plugin-entry.yml` 的 tarball 行已随 `52a385d` 推送；本地工作树当前仅本文件被修改。
+
+- [ ] 仓库 `created_at` 已满 24 小时（**待 2026-12-19 04:34:27 UTC / 12:34:27 +08:00**）；`dsh-plugin` topic 已加 ✅。
+- [x] README.md / README.zh.md 存在，写清安装、依赖、四个工具、`blender-anything` skill 与限制。
+- [x] `dsh.bundle.patch` 指向的 `cordis.patch.yml` 在 `files` 里；`locale`、`docs`、`assets` 也在。
+- [x] `locale/en.json`、`locale/zh.json` 的 `meta` 与 `meta.detail` 正确；`docs/DETAIL*.md` 与 `docs/preview.svg` 存在。
+- [x] `assets/icon.svg`（DSH 图标）与 `assets/icon-180.png`（商店位图）在 `main` 上，raw URL 返回 200。
+- [x] `screenshots.json` 已创建且 3 张截图已提交（< 6 张；来自 `assets/screenshots/`）。
+- [x] 草稿的 `url`、`name`、`icon`、`tarball` 与真实仓库一致；提 PR 时文件名是 `data/plugins/wangxule__dsh-blender-anything.yml`。
+- [x] 安装实测通过（`docs/verification.md`）：`plugin_manager` 安装、`doctor`、四工具、skill、e2e 与 live DSH 会话均 PASS。
 - [ ] PR diff 只有 `data/plugins/wangxule__dsh-blender-anything.yml` 一个新增文件，没有碰 README 或别人的条目。
 - [ ] PR 模板逐项勾选，并附差异说明与实测记录。
 
-### 第 1 步：补齐并提交本地内容
+### 第 1–3 步：已完成（发布与实测）
 
-- 把 §6 的 README、`screenshots.json` 等补齐；跑一次 `npm run validate` 与测试（按仓库自身的证据）。
-- `git add -A`，提交（当前实现还没提交；`git log` 只有 bootstrap 的 `d3a746e`）。
+1. **补齐并提交本地内容**：`d3a746e` → `fea3fc8` → `2b1555e` → `52a385d`；`main` 已推（README、locale、screenshots、验证记录等 93 个文件）。`npm run validate`、`npm test`、`npm run test:e2e` 与已安装 DSH 会话的实测记录见 `docs/verification.md`。
+2. **建 GitHub public 仓库并推送**：2026-12-18 04:34:27 UTC 创建；topics 已设；默认分支 `main`；`origin` = `https://github.com/wangxule/dsh-blender-anything.git`。
+3. **Release v0.1.0**：2026-12-18 04:44:34 UTC 发布；asset `dsh-blender-anything-0.1.0.tgz`（9,282,626 B，sha256 `d746…dea7`）；草稿的 `tarball:` 指向它。
 
-### 第 2 步：建 GitHub public 仓库并推送（开始 1 天计时）
+### 第 4 步：等 repo 满 1 天（⏳ 现在唯一等待项）
 
-```sh
-gh repo create wangxule/dsh-blender-anything --public --source . --remote origin --push
-gh repo edit wangxule/dsh-blender-anything --add-topic dsh-plugin
-gh api repos/wangxule/dsh-blender-anything --jq '{created_at, archived, default_branch, topics}'
-```
+`created_at` + 24h = **2026-12-19 04:34:27 UTC（12:34:27 +08:00）**。到点之前 Submission gate 会写「repository is X days old (needs 1) — ... re-runs by itself」；若已提前开 PR，等它自动重跑即可（不要推空提交、不要重开 PR）。到点后可以直接进入第 5 步。
 
-也可以用 GitHub UI 建仓后 `git remote add origin https://github.com/wangxule/dsh-blender-anything.git && git push -u origin main`。默认分支用 `main`（草稿里的 icon URL 是按 `main` 写的）。确认 `created_at`（年龄门槛按它算，不是按第一次 commit）。
-
-### 第 3 步：装一遍（真实证据，不是声称）
-
-按 `docs/usage.md` 在**全新 profile** 实测（GitHub source 或本地目录；可选再测 npm / Release tarball）：
-
-```sh
-dsh plugin --profile <fresh> add ./dsh-blender-anything
-# 或（npm 发布后）
-dsh plugin --profile <fresh> add dsh-blender-anything@0.1.0
-```
-
-在 DSH 里：调用 `blender_anything_run` `{action: "doctor"}`；确认四个 `blender_anything_*` 工具与 `blender-anything` skill 可见；打开插件详情看中英文 `meta` 与 icon；跑一个 desk-lamp 示例；确认 `screenshots.json` 里的图都能打开。记录结果，PR 正文可以引用。
-
-### 第 4 步：等 repo 满 1 天
-
-`created_at` 起 24 小时后，Submission gate 的年龄检查才会绿；不足时它会在 CI 里写明「repository is X days old (needs 1) — ... re-runs by itself」，不需要改任何东西。若提前开了 PR，等它自动重跑即可（不要推空提交、不要重开 PR）。
-
-### 第 5 步：向 awesome-dsh-plugin 提一个文件的 PR
+### 第 5 步：向 awesome-dsh-plugin 提一个文件的 PR（尚未创建）
 
 ```sh
 gh repo fork awesome-dsh-plugin/awesome-dsh-plugin --clone
 cd awesome-dsh-plugin
 git switch -c add-wangxule-dsh-blender-anything
-# 复制草稿，不改一个字：
+# 复制本地草稿（含 tarball、icon），不改一个字：
 #   ../dsh-blender-anything/market/awesome-dsh-plugin-entry.yml
 #   -> data/plugins/wangxule__dsh-blender-anything.yml
 git add data/plugins/wangxule__dsh-blender-anything.yml
@@ -294,7 +307,8 @@ gh pr create --repo awesome-dsh-plugin/awesome-dsh-plugin \
 ```
 
 - diff 只能有 `data/plugins/wangxule__dsh-blender-anything.yml` 一个新增文件（**不要**碰 README.md / README.zh.md / data 下别的文件）。
-- PR 模板逐条勾选：one file、`dsh.bundle`、repo ≥1 day、category、描述无营销词、`dsh-plugin` topic。再补一段 §4.3 的差异说明与实测结果。
+- PR 模板逐条勾选：one file、`dsh.bundle`、repo ≥1 day、category、描述无营销词、`dsh-plugin` topic。再补一段 §4.3 的差异说明、`docs/verification.md` 的实测摘要，以及 Release/tarball 链接。
+- 已确认：`main` 的 `market/awesome-dsh-plugin-entry.yml` 已含 `tarball` 与 `icon`（`52a385d`）；直接复制即可。
 - 可选本地预检（见 §2.1）：`npm ci && node scripts/generate-readme.mjs`；验证后丢弃 README 改动。
 
 ### 第 6 步：看 CI 与评审
@@ -309,7 +323,7 @@ gh pr create --repo awesome-dsh-plugin/awesome-dsh-plugin \
 - 核对：`plugins.json` 里出现 `wangxule/dsh-blender-anything` → 重新打开 dsh-market 搜索 → 能看到卡片、icon、`screenshots`、中英描述 → 一键安装。
 - 后续维护：仓库保持活跃；截图/README 改自己仓库即可（无需 PR）；description 更新仍走一条只改自己 yml 的 PR；周期扫描会标记消失/归档/停更的条目，所以别让仓库荒掉。
 
-## 8. 来源
+## 9. 来源
 
 - [awesome-dsh-plugin/awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) — [contributing.md](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/contributing.md)；[scripts/lib/entries.mjs](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/scripts/lib/entries.mjs)（entry schema、slug、category、icon/tarball 校验）；[scripts/check-submission.mjs](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/scripts/check-submission.mjs)（`MIN_AGE_DAYS = 1`、`MAX_ENTRIES_PER_PR = 3`、dsh.bundle / archived）；[pr-check.yml](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/.github/workflows/pr-check.yml)；[pull_request_template.md](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/.github/pull_request_template.md)。
 - [awesome-dsh-plugin.com/plugins.json](https://awesome-dsh-plugin.com/plugins.json) 与 [data/plugins](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/tree/main/data/plugins)（2026-12-18 快照：README 5,925,388 字节、16,186 条；`/blender/i` 17 条；该目录共 16,186 个 yml）。
@@ -317,4 +331,5 @@ gh pr create --repo awesome-dsh-plugin/awesome-dsh-plugin \
 - [dsh-market/dsh-market](https://github.com/dsh-market/dsh-market) README（`Submit your plugin`、`Where the catalog comes from`；本机安装版本 1.88.2）；[dshmarket](https://www.npmjs.com/package/dshmarket)。
 - dsh-market 客户端 1.88.2 的截图限制（`MAX_SCREENSHOTS = 6`、GitHub 图床白名单、拒 `.svg`）来自本机 `D:/tool/dsh-home/profiles/desktop/node_modules/dshmarket/client/client.js`。
 - 本机 DSH 0.3.0-rc.3 自带 `dsh-doc` skill：`references/host-plugin.md`（locale/meta/icon/`meta.detail` 与 `files` 要求）、`references/plugin-details.md`（detail 文档规格与上限）、`references/dsh-version.md`（`engines.dsh`）；运行版本取自 `D:/tool/dsh-home/dsh-runtimes/dsh-primary-runtime/runtime.json` 的 `desktopVersion`。
-- 本项目内的 [`docs/usage.md`](usage.md)（安装命令、依赖、限制）与 [`docs/prior-art.md`](prior-art.md)（差异定位）；[`market/awesome-dsh-plugin-entry.yml`](../market/awesome-dsh-plugin-entry.yml)（投稿草稿）。
+- 本项目内的 [`docs/usage.md`](usage.md)（安装命令、依赖、限制）、[`docs/verification.md`](verification.md)（0.1.0 实测记录）与 [`docs/prior-art.md`](prior-art.md)（差异定位）；[`market/awesome-dsh-plugin-entry.yml`](../market/awesome-dsh-plugin-entry.yml)（投稿草稿）。
+- 发布后复核（2026-12-18 12:49 +08:00）：[仓库 API](https://api.github.com/repos/wangxule/dsh-blender-anything)、[main commit 52a385d](https://github.com/wangxule/dsh-blender-anything/commit/52a385d466c3a26759093da19d2df42e6953ce6f)、[Release v0.1.0](https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.1.0)、[screenshots.json](../screenshots.json)、[README.md](../README.md)、[docs/verification.md](verification.md)。
