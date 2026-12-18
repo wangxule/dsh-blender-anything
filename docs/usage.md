@@ -1,0 +1,143 @@
+# Usage guide
+
+This guide walks through a complete project and explains the knobs. For a compact overview, start with the [README](../README.md).
+
+## 1. Before you start
+
+1. Install **Blender 5.2.x**. (`5.2.1 LTS` is the tested build. Other versions may work but are not validated.)
+2. Install **Python 3.10+** and the packages used by the local helper scripts:
+
+   ```sh
+   python -m pip install pillow numpy opencv-python-headless
+   ```
+
+   Pillow and NumPy are required for images and comparison sheets. OpenCV is only needed to read video. A project can ingest images without it.
+3. Install and enable the `dsh-blender-anything` bundle in DSH, then start a new conversation.
+4. Ask for `blender_anything_run` `{action: "doctor"}` if anything is unclear. The result includes the detected Blender/Python paths and versions, package availability and scripts. A failed required check must be fixed before claiming success.
+
+Run `doctor` after changing any of these settings.
+
+## 2. Install the bundle
+
+### From a GitHub release tarball
+
+Download the `dsh-blender-anything-0.1.0.tgz` asset from the [latest release](https://github.com/wangxule/dsh-blender-anything/releases) and install it through DSH's Plugins page, or in a terminal:
+
+```sh
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.1.0/dsh-blender-anything-0.1.0.tgz
+```
+
+The tarball is prebuilt (the plugin is plain ESM JavaScript) and has no install scripts.
+
+### From GitHub source or a local checkout
+
+```sh
+git clone https://github.com/wangxule/dsh-blender-anything.git
+dsh plugin --profile <profile> add ./dsh-blender-anything
+```
+
+For DSH Desktop, use **Plugins → Add plugin** and point it at the local directory or repository URL. After changing plugin code, toggle or re-enable the bundle row so the host recomposes it. In this project's development setup, a local absolute directory can also be installed with the host's `plugin_manager` tool.
+
+Once enabled, the skill `blender-anything` appears in the skill catalog and the four tools are available. A new conversation is the simplest way to confirm this. No restart is normally needed after HMR; the DSH Plugins page shows the row state if something is wrong.
+
+## 3. Your first project (desk lamp example)
+
+The repository includes an original reference pack at [`examples/desk-lamp/reference`](../examples/desk-lamp/reference): four high-resolution stills and a short orbit MP4. Copy the reference folder somewhere writable (or point at it directly) and create a new project directory for the output:
+
+```text
+blender_anything_ingest {
+  project_dir: "D:/work/nook-lamp",
+  inputs: [
+    "D:/work/nook-ref/01_hero.png",
+    "D:/work/nook-ref/02_front.png",
+    "D:/work/nook-ref/03_side.png",
+    "D:/work/nook-ref/04_detail.png",
+    "D:/work/nook-ref/orbit.mp4"
+  ],
+  title: "NOOK 01 desk lamp"
+}
+```
+
+Then read the returned image contact sheet and video contact sheet with `read_image`, and open the detail crops that matter for the shade, stem, base and cable. Ask `blender_anything_plan` `{action: "save", plan}` with a plan like the worked example in the skill reference. Start `build.py` from the template, adjust the dimensions, and call `blender_anything_run` `{action: "build", project_dir}`. Compare with `blender_anything_review` `{action: "compare", project_dir, pairs}`. Finally call `blender_anything_run` `{action: "export", project_dir}`.
+
+The exact sequence is in the bundled skill and in [`examples/desk-lamp`](../examples/desk-lamp/README.md).
+
+## 4. What to say to the agent
+
+Good prompts name the media, the project directory, any known measurement, and the output you want:
+
+- *"Model this desk lamp in Blender from D:/work/nook-ref (four stills and orbit.mp4). The base diameter is 176 mm. Use D:/work/nook-lamp as the project directory, compare against the references, and export a GLB."*
+- *"Rebuild the chair in this video and the two close-up photos. The seat is 480 mm wide. Show me the comparison sheet and say which parts are guessed."*
+- *"I have three high-resolution photos of a ceramic vase plus a short clip. Use the stills for the profile and the clip for the back. Build a Blender model, don't invent writing, and save the deliverables."*
+
+If you only have a video: *"Extract the useful frames and build from them."* If you only have images: *"Use these four photos; one is high-resolution for the detail."* Mixed input is the strength of this workflow. Tell the agent whether the sizes are measured or unknown; it should never silently invent a scale.
+
+## 5. Config
+
+The plugin row accepts these fields in the profile's cordis patch row or through whatever config UI the host exposes for plugin rows:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `blenderPath` | empty | Explicit path to `blender` / `blender.exe`. Empty means auto-discover. |
+| `pythonPath` | empty | Explicit Python 3.10+ interpreter. Empty means auto-discover. |
+| `maxVideoFrames` | `12` | Maximum keyframes extracted from each video (1–60). |
+| `highResolutionMinEdge` | `1600` | Longest-side pixel threshold for marking a still high-resolution and producing detail crops (256–8192). |
+| `blenderTimeoutSeconds` | `480` | Per-build/render timeout (10–3600). |
+| `renderSize` | `800` | Square preview size in pixels (256–2048). |
+| `renderViews` | `[front, right, back, iso]` | Default preview views; valid names: `front`, `right`, `back`, `left`, `top`, `iso`, `iso_back`. |
+
+Example profile config row:
+
+```yaml
+- id: dsh-blender-anything
+  name: dsh-blender-anything
+  config:
+    blenderPath: 'D:\tool\Blender 5.2\blender.exe'
+    renderSize: 800
+```
+
+Environment overrides used when config is empty: `BLENDER_ANYTHING_BLENDER` or `BLENDER_PATH` for Blender; `BLENDER_ANYTHING_PYTHON` or `PYTHON` for the interpreter. Auto-discovery also checks PATH, a project's `.venv`, common Windows install folders, and standard macOS/Linux locations. A configured path that does not exist fails loudly in `doctor`.
+
+## 6. How the workflow behaves
+
+### Ingest
+
+- Video: metadata (fps, duration, size), evenly spaced frames up to `maxVideoFrames`, saved as JPEG; a contact sheet with frame id and time. Frame ids look like `video-01-frame-03`.
+- Images: dimension probe; overview contact sheet; images at/above `highResolutionMinEdge` get four 2×2 overlapping detail crops with ids like `image-01-detail-01`; near-duplicate images are grouped by dHash (Hamming distance ≤ 6) and warned about.
+- `inputs` omitted reuses the inputs recorded in `references/reference.json`. `force: true` rebuilds IDs and derived files from scratch; without it existing rows keep IDs.
+- Only the `references/` tree is written by this step (plus project state update).
+
+### Plan
+
+The validation rules are in the skill's `references/plan-and-evidence.md`; the short version is: every evidence item has an id, a source, an observation and a confidence; every part names its evidence and confidence; `scale.basis` is mandatory. Optional `dimensions_m` must be three positive numbers in metres. Validation errors throw; warnings come back in the result. You can fetch a saved plan with `action: "get"`.
+
+### Build and render
+
+`build.py` is normal `bpy` Python. It starts from an empty factory scene. Build from parameters at the top of the file, not from hand edits in Blender. The runner executes it, saves `<project>/scene.blend`, then automatically renders preview views into `renders/iter-NN/`. Each successful build uses the next integer iteration; earlier renders remain on disk. `auto_render: false` skips the preview for that call; `action: "render"` can later re-render the current scene. `views` and `size` override the config for one call.
+
+The preview is Workbench with material viewport colours (synced from Principled BSDF Base Color where possible), auto-framed orthographic cameras, and a neutral background. It is a QA preview; add lights/cameras in `build.py` only if you also want your own final renders. The exporter excludes cameras and lights.
+
+### Compare
+
+`pairs` accepts at most six entries. Reference tokens: `image-01`, a frame id, a detail-crop id, or paths. Render tokens: latest view names (`front`, `iso`, ...) or paths. The result is `reviews/compare-NN.jpg` plus a JSON report. The report's mean_luma / contrast / mean_saturation / edge_density / mean_rgb are pixel diagnostics only. Without `pairs`, the tool makes `reviews/render-sheet-NN.jpg`, explicitly not a reference comparison.
+
+### Export
+
+Export always produces `<slug>.blend`, `<slug>.glb`, `manifest.json`, and `REPORT.md` under `deliverables/`. `slug` defaults to a slug of the project title (or the folder name); pass `basename` to choose one. The manifest records stats, reference metadata, plan summary and warnings. Export does not fake evidence: a missing plan or review is recorded as a warning. It does not stop you from exporting a quick draft.
+
+## 7. Recovering from common problems
+
+| Symptom | What to do |
+| --- | --- |
+| `doctor` reports Blender or Python not found | Set `blenderPath` / `pythonPath` in config, or `BLENDER_ANYTHING_BLENDER` / `BLENDER_ANYTHING_PYTHON`; run `doctor` again. |
+| Video ingestion fails about OpenCV | Install `opencv-python-headless` for the selected Python; images-only projects still work without it. |
+| `build` returns `ok:false` | Read `logPath` / `logTail`, fix `build.py`, call `build` again. Common causes: wrong property name, operator used in an invalid context, missing object references. |
+| Preview render failed after a successful build | Calls with `auto_render` on return warnings; fix the warning then call `action: "render"`. If a mesh is too tiny/huge or the scene has no mesh, check bounds in the build report. |
+| Comparison says unknown reference id | Use ids from `references/reference.json`: source ids, frame ids, detail crop ids, or a derived sheet path. |
+| Build output has wrong scale | Check `plan.scale` and the dimensions in `build.py`; remember the preview is in metres. Update the plan if the scale assumption changed. |
+| `export` warns that the plan or review is missing | Save the plan / make a comparison sheet first if the deliverable needs traceability; or accept a draft export. |
+| Two agents or two terminals on one project | Don't. There is no lock; wait for the current build to finish before starting another. |
+
+## 8. What this is not
+
+This workflow does not solve camera poses, reconstruct geometry from pixels, segment objects or project textures. It uses the DSH model's multimodal reading plus a disciplined, reproducible Blender scripting loop. It is a poor fit for water, smoke, foliage, fine cloth, transparent/reflective objects and crowds. For those, use photogrammetry, Gaussian splatting or a scan and import that result instead.

@@ -1,0 +1,193 @@
+<p align="center"><img src="assets/icon.svg" width="112" alt="Blender Anything icon: an orange isometric block inside viewfinder corners with a play badge"></p>
+
+<h1 align="center">Blender Anything</h1>
+
+<p align="center"><b>Reference-driven Blender modeling for DeepSeek Harness.</b><br>Give DSH a video, photos, or a mix of both with some high-resolution stills.<br>It reads the evidence, makes a plan, builds the model in Blender, compares the renders, and exports the result.</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3fb950" alt="MIT license"></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DSH-0.3.0--rc.3-4d6bfe" alt="DeepSeek Harness 0.3"></a>
+  <a href="https://www.blender.org/download/"><img src="https://img.shields.io/badge/Blender-5.2-f0a33a?logo=blender&logoColor=white" alt="Blender 5.2"></a>
+  <a href="https://github.com/wangxule/dsh-blender-anything/actions/workflows/ci.yml"><img src="https://github.com/wangxule/dsh-blender-anything/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+</p>
+
+English | [简体中文](README.zh.md)
+
+> **Status:** 0.1.0 — early release, tested on Windows with DSH 0.3.0-rc.3, Blender 5.2.1 LTS and Python 3.12. The plugin is a DSH host bundle (four tools + one bundled skill) with no GUI panel and no network client.
+
+## What you get
+
+| | |
+| --- | --- |
+| **Reference ingest that respects resolution** | Extracts timecoded video frames and a contact sheet, indexes every image, makes four overlapping detail crops for each high-resolution still, detects near-duplicate images, and writes a manifest and human-readable evidence ledger. |
+| **An evidence-backed plan before geometry** | Records what was observed, how the real-world scale is known, and which parts are `measured`, `estimated` or `guessed`. Validation keeps part references and metric vectors honest. |
+| **A reproducible Blender build** | Your DSH agent writes `build.py`; the plugin runs it in background Blender from an empty scene, saves `scene.blend`, computes stats, and renders auto-framed preview views. No GUI bridge or Blender addon is needed. |
+| **Comparison, not vibes** | Builds side-by-side reference/render sheets with reference ids, numbered pairs and pixel diagnostics. Earlier iterations and sheets are kept. |
+| **Deliverables with limits stated** | Exports `<slug>.blend`, `<slug>.glb`, `manifest.json` and `REPORT.md` with the plan, scene statistics, warnings and what is uncertain. |
+
+```mermaid
+flowchart LR
+  V[Video / images / high-res stills] --> I[blender_anything_ingest]
+  I --> R[labelled sheets, frames, detail crops]
+  R --> M[DSH reads them with read_image]
+  M --> P[blender_anything_plan]
+  P --> B[build.py in headless Blender]
+  B --> Q[blender_anything_review compare]
+  Q --> M
+  B --> E[blender_anything_run export]
+```
+
+Read the [usage guide](docs/usage.md) for the full walkthrough and [architecture](docs/architecture.md) for how the pieces fit. The bundled `blender-anything` skill carries the step-by-step method the agent follows.
+
+## Quick start
+
+### Requirements
+
+- **DSH 0.3.0-rc.3 or newer in 0.3.x** (`engines.dsh: >=0.3.0-rc.3 <0.4.0-0`).
+- **Blender 5.2.x** — tested with 5.2.1 LTS. Blender 4.x is not validated.
+- **Python 3.10+** with `Pillow` and `NumPy`; `opencv-python-headless` is required only for video ingestion.
+- **Optional:** [dsh-blender-plugin](https://github.com/sixtysevenlf/dsh-blender-plugin) for an interactive GUI Blender workflow. Blender Anything is standalone and does not depend on it; you can use both in the same profile.
+
+You do **not** need ffmpeg: video frames are decoded with OpenCV.
+
+```sh
+python -m pip install pillow numpy opencv-python-headless
+```
+
+### Install the plugin
+
+Install the prebuilt GitHub release tarball through **Plugins → Add plugin** in DSH, or on the command line for a CLI/Web profile:
+
+```sh
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.1.0/dsh-blender-anything-0.1.0.tgz
+```
+
+Or install the repository source (the plugin is plain ESM JavaScript and has no build step):
+
+```sh
+git clone https://github.com/wangxule/dsh-blender-anything.git
+dsh plugin --profile <profile> add ./dsh-blender-anything
+```
+
+On DSH Desktop use **Plugins → Add plugin** and give it the release tarball or repository URL. After enabling, a new conversation gets the `blender-anything` skill and the four `blender_anything_*` tools. If you are updating a local checkout, re-enable the bundle row so the host recomposes it. In this repository's development setup the host's `plugin_manager` can install the same absolute directory.
+
+Check the environment first:
+
+```text
+blender_anything_run { action: "doctor" }
+```
+
+`doctor` reports Blender, Python, Pillow, NumPy, OpenCV and the bundled scripts. It returns `ok: true` only when the required checks pass; video is reported separately if OpenCV is missing.
+
+### Give it something to model
+
+Attach or point to files in the prompt, tell the agent where to put the project, and include any real-world dimension you know:
+
+> Model this desk lamp in Blender from `D:/refs/nook01` (four high-resolution stills and `orbit.mp4`). The base diameter is 176 mm. Use `D:/work/nook-lamp` as the project directory, compare against the references, and export a GLB.
+
+Or, for a mixed video/photo set:
+
+> Rebuild this chair from `chair.mp4` and the two high-resolution close-ups. The seat is 480 mm wide. Use `D:/work/chair`. Tell me which parts are measured, estimated or guessed, and show me the comparison sheet.
+
+The agent will call `blender_anything_ingest`, read the generated sheets with `read_image`, write an evidence plan, write `build.py`, iterate against comparison sheets, then export. You can follow the checklist at any time with `blender_anything_review {action: "status", project_dir}`.
+
+## The four tools
+
+| Tool | What it does |
+| --- | --- |
+| `blender_anything_ingest` | Create or extend a project from images and/or videos: extract keyframes, contact sheets and high-resolution detail crops; detect duplicate images; write `references/reference.json` and `EVIDENCE.md`. |
+| `blender_anything_plan` | `action: "save"` validates the evidence plan and writes `plan.json` + `plan.md`; `action: "get"` reads and revalidates it. |
+| `blender_anything_run` | `action: "doctor"` checks the environment; `"build"` runs `build.py` in background Blender and renders previews; `"render"` re-renders a saved scene; `"export"` writes `.blend`, `.glb`, `manifest.json` and `REPORT.md`. |
+| `blender_anything_review` | `action: "compare"` builds a reference-vs-render sheet from `pairs` (or a render-only gallery without them); `action: "status"` returns the project checklist and next missing step. |
+
+Every tool returns a structured result with `ok`, `summary`, optional `warnings` and `nextSteps`. A Blender build or export failure is returned as `ok: false` with a log path and tail rather than a thrown error. Details and plan fields are in the [tool reference](skills/blender-anything/references/tool-reference.md) and [plan guide](skills/blender-anything/references/plan-and-evidence.md).
+
+## Desk-lamp example
+
+The repository includes an original, fully procedural reference pack in [`examples/desk-lamp`](examples/desk-lamp): four 1600 px stills (hero three-quarter, front, left profile, rear three-quarter) and a four-second 360° orbit video of the **NOOK 01** dome desk lamp. The pack, truth scene and renders are MIT-licensed and made only from code — no third-party textures, models or HDRIs.
+
+![Reference-to-render comparison sheet from the desk-lamp example](assets/screenshots/02-compare-sheet.jpg)
+
+*A comparison sheet produced by the workflow: the reference (or detail crop) on the left, the Blender preview on the right. The report also carries pixel statistics as rough diagnostics, not an accuracy score.*
+
+- [`examples/desk-lamp/BRIEF.md`](examples/desk-lamp/BRIEF.md) — reference details, sizes, cameras and acceptance points.
+- [`examples/desk-lamp/reference`](examples/desk-lamp/reference) and [`examples/desk-lamp/video`](examples/desk-lamp/video) — the inputs to give the agent.
+- [`examples/desk-lamp/solution`](examples/desk-lamp/solution) — an example plan and build script.
+- [`examples/desk-lamp/truth`](examples/desk-lamp/truth) — the source Blender scene and render scripts used to create the reference pack (for comparison only; don't hand it to the modeling agent as reference).
+
+Run the complete pipeline on a temporary project with:
+
+```sh
+npm run test:e2e
+```
+
+## Configuration
+
+All fields are optional. They belong in the bundle's config row in your profile's cordis patch (or whatever config UI the host exposes for plugin rows).
+
+| Field | Default | Purpose |
+| --- | --- | --- |
+| `blenderPath` | empty → auto | Explicit Blender executable path. Env: `BLENDER_ANYTHING_BLENDER` or `BLENDER_PATH`. |
+| `pythonPath` | empty → auto | Explicit Python 3.10+ interpreter. Env: `BLENDER_ANYTHING_PYTHON` or `PYTHON`. |
+| `maxVideoFrames` | `12` | Maximum video keyframes per video (1–60). |
+| `highResolutionMinEdge` | `1600` | Longest-side threshold for high-resolution treatment and detail crops. |
+| `blenderTimeoutSeconds` | `480` | One build or render timeout. |
+| `renderSize` | `800` | Square preview size in pixels (256–2048). |
+| `renderViews` | `front, right, back, iso` | Default views. Also supported: `left`, `top`, `iso_back`. |
+
+```yaml
+- id: dsh-blender-anything
+  name: dsh-blender-anything
+  config:
+    blenderPath: 'D:\tool\Blender 5.2\blender.exe'
+    renderSize: 800
+```
+
+Invalid config values fail loudly when the bundle loads. Empty paths auto-discover from environment, PATH, a project `.venv`, and common Windows/macOS/Linux install locations.
+
+## What it is not
+
+- **Not photogrammetry, not a camera solver.** DSH's model reads the images and writes the build script. The workflow does not solve camera poses or reconstruct surfaces from pixels.
+- **Not one-click or guaranteed accurate.** It is a disciplined workflow: ingest, read, plan, build, compare, fix. Unseen backs, interiors and joints are guesses; they should be labelled that way. It fits furniture, lamps, hard-surface objects, rooms and facades better than foliage, water, smoke, crowds or fine cloth.
+- **Not a GUI bridge.** No addon, no viewport streaming. Preview renders are auto-framed orthographic Workbench images, not reference-camera matches. `dsh-blender-plugin` remains the optional interactive companion.
+- **No telemetry and no network client.** Reference media stays in the project; the active DSH model reads generated sheets through DSH's `read_image`. Build scripts are arbitrary local Python and run with your user permissions; review them as you would any generated code.
+
+## Project outputs
+
+```text
+<project_dir>/
+  references/         reference.json, EVIDENCE.md, contact-sheets/, frames/, closeups/
+  plan.json, plan.md  evidence-backed plan
+  build.py            reproducible bpy build script
+  scene.blend         latest successful build
+  renders/iter-NN/    preview PNGs + report.json
+  reviews/            compare-NN.jpg/.json, render-sheet-NN.jpg/.json
+  runs/<runId>/       build/render/export logs + summary.json
+  deliverables/       <slug>.blend, <slug>.glb, manifest.json, REPORT.md
+```
+
+## Documentation
+
+- [Usage guide](docs/usage.md) — install, config, full workflow, troubleshooting.
+- [Architecture](docs/architecture.md) — modules, DSH integration, data flow, safety boundaries.
+- [Prior art](docs/prior-art.md) — what Blender Anything learned from blender-anything and dsh-blender-plugin.
+- [Market submission notes](docs/market-submission.md) — dsh-market / awesome-dsh-plugin listing checklist and PR text.
+- `skills/blender-anything/` — the bundled skill and references ([plan/evidence](skills/blender-anything/references/plan-and-evidence.md), [build guide](skills/blender-anything/references/build-guide.md), [review checklist](skills/blender-anything/references/review-checklist.md), [tool reference](skills/blender-anything/references/tool-reference.md)).
+- [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Changelog](CHANGELOG.md) · [License](LICENSE) · [Notice](NOTICE).
+
+## Development
+
+```sh
+npm ci
+npm test           # Node unit tests + Python media, comparison and Blender tests (Blender tests skip when absent)
+npm run test:e2e   # full ingest → plan → build → compare → export on the desk-lamp example
+npm run validate   # package manifest, bundle patch, locale, detail image, icon, skill and required files
+```
+
+Node 24 is needed for development; runtime uses only DSH's host modules and Node built-ins. The plugin source is plain ESM with no compile step. Python tests use Pillow, NumPy, and OpenCV for video; the Blender tests need a real Blender 5.2 executable (`BLENDER_PATH`).
+
+## Credits and license
+
+Blender Anything is MIT-licensed and is not a fork. Its workflow was informed by [blender-anything](https://github.com/TiElixir/blender-anything) (MIT) and by the DSH integration conventions of [dsh-blender-plugin](https://github.com/sixtysevenlf/dsh-blender-plugin) (BSD-3-Clause); no source code from either project is included. See [NOTICE](NOTICE) and [docs/prior-art.md](docs/prior-art.md).
+
+Blender is a trademark of the Blender Foundation. This project is not affiliated with or endorsed by the Blender Foundation.

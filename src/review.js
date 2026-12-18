@@ -1,0 +1,281 @@
+/** Review workflows: reference-vs-render comparison sheets and project status. */
+import { existsSync } from 'node:fs'
+import { mkdir, readdir, stat } from 'node:fs/promises'
+import path from 'node:path'
+import { runProcess } from './process.js'
+import { parseLastJsonObject, nowIso, isRecord } from './util.js'
+import { ensureProjectDir, loadProject, readPlan, readReference, projectPaths, iterationLabel } from './project.js'
+import { requireRuntime, scriptPath } from './runtime.js'
+import { validatePlan, planStats } from './plan.js'
+
+function toRel(projectDir, filePath) {
+  return path.relative(projectDir, filePath).split(path.sep).join('/')
+}
+
+function isImageFile(file) {
+  return /\.(png|jpe?g|webp|bmp|tiff?)$/i.test(file)
+}
+
+async function nextSheetNumber(reviewsDir) {
+  if (!existsSync(reviewsDir)) return 1
+  let entries = []
+  try { entries = await readdir(reviewsDir) } catch { return 1 }
+  let max = 0
+  for (const entry of entries) {
+    const match = /^compare-(\d+)\.jpg$/i.exec(entry)
+    if (match) max = Math.max(max, Number(match[1]))
+  }
+  return max + 1
+}
+
+async function nextGalleryNumber(reviewsDir) {
+  if (!existsSync(reviewsDir)) return 1
+  let entries = []
+  try { entries = await readdir(reviewsDir) } catch { return 1 }
+  let max = 0
+  for (const entry of entries) {
+    const match = /^render-sheet-(\d+)\.jpg$/i.exec(entry)
+    if (match) max = Math.max(max, Number(match[1]))
+  }
+  return max + 1
+}
+
+export async function collectLatestRenders(projectDir, project, config) {
+  const rendered = Array.isArray(project?.latestBuild?.renders) ? project.latestBuild.renders : []
+  let files = rendered.map((rel) => path.isAbsolute(rel) ? rel : path.resolve(projectDir, rel)).filter((file) => existsSync(file))
+  let iteration = Number.isInteger(project?.iteration) && project.iteration > 0 ? project.iteration : null
+  if (files.length === 0) {
+    const rendersDir = projectPaths(projectDir).rendersDir
+    if (existsSync(rendersDir)) {
+      let dirs = []
+      try { dirs = await readdir(rendersDir, { withFileTypes: true }) } catch { dirs = [] }
+      const iterations = dirs.filter((entry) => entry.isDirectory()).map((entry) => /^iter-(\d+)$/.exec(entry.name)).filter(Boolean).map((match) => Number(match[1])).sort((a, b) => a - b)
+      if (iterations.length > 0) {
+        iteration = iterations[iterations.length - 1]
+        const dir = path.join(rendersDir, iterationLabel(iteration))
+        let entries = []
+        try { entries = await readdir(dir) } catch { entries = [] }
+        const order = new Map((config?.renderViews || []).map((name, index) => [name, index]))
+        files = entries.filter(isImageFile).map((name) => ({ name, path: path.join(dir, name) }))
+          .sort((a, b) => (order.get(path.parse(a.name).name) ?? 99) - (order.get(path.parse(b.name).name) ?? 99) || a.name.localeCompare(b.name))
+          .map((item) => item.path)
+      }
+    }
+  }
+  return { iteration, files }
+}
+
+function buildReferenceLookup(projectDir, reference) {
+  const map = new Map()
+  if (!isRecord(reference)) return map
+  const derived = isRecord(reference.derived) ? reference.derived : {}
+  for (const source of Array.isArray(reference.sources) ? reference.sources : []) {
+    if (!source?.id) continue
+    if (source.type === 'video') {
+      const sheet = (Array.isArray(derived.videoSheets) ? derived.videoSheets : []).find((item) => item?.videoId === source.id && item?.path)
+      if (sheet) map.set(source.id, path.resolve(projectDir, sheet.path))
+      else if (source.path) map.set(source.id, source.path)
+    } else if (source.path) map.set(source.id, source.path)
+  }
+  for (const frame of Array.isArray(derived.frames) ? derived.frames : []) {
+    if (frame?.id && frame?.path) map.set(frame.id, path.resolve(projectDir, frame.path))
+  }
+  for (const closeup of Array.isArray(derived.closeups) ? derived.closeups : []) {
+    if (closeup?.id && closeup?.path) map.set(closeup.id, path.resolve(projectDir, closeup.path))
+  }
+  for (const sheet of Array.isArray(derived.videoSheets) ? derived.videoSheets : []) {
+    if (sheet?.videoId && sheet?.path) {
+      const p = path.resolve(projectDir, sheet.path)
+      map.set(sheet.videoId, p)
+      map.set(sheet.path, p)
+    }
+  }
+  if (derived.imageOverview) map.set('imageOverview', path.resolve(projectDir, derived.imageOverview))
+  return map
+}
+
+function resolveReferenceToken(token, projectDir, lookup) {
+  if (typeof token !== 'string' || token.trim().length === 0) throw new Error('Each pair.reference must be a non-empty reference id or image path')
+  const value = token.trim()
+  if (lookup.has(value)) return lookup.get(value)
+  const candidate = path.isAbsolute(value) ? value : path.resolve(projectDir, value)
+  if (existsSync(candidate)) return candidate
+  const known = [...lookup.keys()].slice(0, 20).join(', ')
+  throw new Error(`Unknown reference '${value}'. Use an image path, a reference id (image-01), a detail crop id, a frame id, or a derived sheet path. Known ids: ${known}`)
+}
+
+function resolveRenderToken(token, projectDir, latest) {
+  if (typeof token !== 'string' || token.trim().length === 0) throw new Error('Each pair.render must be a view name or image path')
+  const value = token.trim()
+  const byName = latest.files.find((file) => path.parse(file).name === value || path.basename(file) === value)
+  if (byName) return byName
+  const candidate = path.isAbsolute(value) ? value : path.resolve(projectDir, value)
+  if (existsSync(candidate)) return candidate
+  const available = latest.files.map((file) => path.parse(file).name).join(', ') || 'none'
+  throw new Error(`Unknown render '${value}'. Use a latest view name (${available}) or an image path.`)
+}
+
+export async function compareAction(options) {
+  const { rawProjectDir, pairs, config, signal } = options
+  const projectDir = await ensureProjectDir(rawProjectDir)
+  const paths = projectPaths(projectDir)
+  await mkdir(paths.reviewsDir, { recursive: true })
+  const project = await loadProject(projectDir)
+  const latest = await collectLatestRenders(projectDir, project, config)
+  const runtime = await requireRuntime(config, projectDir, signal)
+  const reportPath = path.join(paths.reviewsDir, pairs === undefined || pairs === null ? `render-sheet-${String(await nextGalleryNumber(paths.reviewsDir)).padStart(2, '0')}.json` : `compare-${String(await nextSheetNumber(paths.reviewsDir)).padStart(2, '0')}.json`)
+  const sheetPath = reportPath.replace(/\.json$/i, '.jpg')
+  const argsBase = [scriptPath('ba_compare.py'), '--out', sheetPath, '--report', reportPath]
+  let report
+  let expectedPairs = []
+  let mode = 'gallery'
+  if (pairs === undefined || pairs === null) {
+    if (latest.files.length === 0) throw new Error('No rendered previews exist yet. Call blender_anything_run action=build or action=render first, or pass pairs to compare references with renders.')
+    const gallery = latest.files.map((file) => ({ path: file, label: path.parse(file).name }))
+    const proc = await runProcess({ command: runtime.python, args: [...argsBase, '--gallery-json', JSON.stringify(gallery)], cwd: projectDir, timeoutMs: 180000, signal })
+    if (proc.aborted) throw signal?.reason ?? new Error('Aborted')
+    const parsed = parseLastJsonObject(proc.stdout)
+    if (proc.exitCode !== 0 || !parsed || parsed.ok !== true) throw new Error(`Comparison sheet failed: ${parsed?.error || proc.stderr.trim().slice(-800) || `exit code ${proc.exitCode}`}`)
+    report = parsed
+  } else {
+    if (!Array.isArray(pairs) || pairs.length === 0) throw new Error('pairs must be a non-empty array of {reference, render, label?} objects')
+    if (pairs.length > 6) throw new Error('A comparison sheet accepts at most 6 pairs. Split the review into multiple calls.')
+    const reference = await readReference(projectDir)
+    const lookup = buildReferenceLookup(projectDir, reference)
+    const resolved = []
+    for (let index = 0; index < pairs.length; index += 1) {
+      const pair = pairs[index]
+      if (!isRecord(pair)) throw new Error(`pairs[${index}] must be an object with reference and render`)
+      const ref = resolveReferenceToken(pair.reference, projectDir, lookup)
+      let renderToken = pair.render
+      if ((renderToken === undefined || renderToken === null || renderToken === '') && typeof pair.label === 'string') {
+        if (latest.files.some((file) => path.parse(file).name === pair.label)) renderToken = pair.label
+      }
+      const render = resolveRenderToken(renderToken, projectDir, latest)
+      resolved.push({ label: typeof pair.label === 'string' && pair.label.trim() ? pair.label.trim() : `Pair ${index + 1}`, reference: ref, render })
+    }
+    expectedPairs = resolved
+    mode = 'pairs'
+    const proc = await runProcess({ command: runtime.python, args: [...argsBase, '--pairs-json', JSON.stringify(resolved)], cwd: projectDir, timeoutMs: 180000, signal })
+    if (proc.aborted) throw signal?.reason ?? new Error('Aborted')
+    const parsed = parseLastJsonObject(proc.stdout)
+    if (proc.exitCode !== 0 || !parsed || parsed.ok !== true) throw new Error(`Comparison sheet failed: ${parsed?.error || proc.stderr.trim().slice(-800) || `exit code ${proc.exitCode}`}`)
+    report = parsed
+  }
+  const now = nowIso()
+  if (mode === 'pairs' && project) {
+    project.latestReview = { sheet: toRel(projectDir, sheetPath), report: toRel(projectDir, reportPath), at: now, pairs: expectedPairs.length, iteration: latest.iteration }
+    await saveProjectSafe(projectDir, project)
+  } else if (mode === 'gallery' && project) {
+    project.latestRenderSheet = { sheet: toRel(projectDir, sheetPath), report: toRel(projectDir, reportPath), at: now, images: latest.files.length, iteration: latest.iteration }
+    await saveProjectSafe(projectDir, project)
+  }
+  if (mode === 'pairs') {
+    return {
+      ok: true, action: 'compare', mode, projectDir, iteration: latest.iteration,
+      sheetPath, reportPath, pairs: (Array.isArray(report.pairs) ? report.pairs : []).map((item) => ({ label: item.label, reference: item.reference?.path, render: item.render?.path })),
+      summary: `Built comparison sheet ${sheetPath} with ${expectedPairs.length} reference/render pair(s). Pixel metrics are heuristic diagnostics, not an accuracy score.`,
+      warnings: [],
+      nextSteps: [`Inspect the comparison sheet with read_image: ${sheetPath}`, 'List concrete differences, fix the highest-impact ones in build.py, then rerun action=build and compare again.'],
+    }
+  }
+  return {
+    ok: true, action: 'compare', mode, projectDir, iteration: latest.iteration,
+    sheetPath, reportPath, images: latest.files,
+    summary: `Built a render contact sheet at ${sheetPath} from ${latest.files.length} latest view(s). It shows renders only; pass pairs for a reference-vs-render comparison.`,
+    warnings: ['No reference/render pairs were supplied, so this sheet does not compare against reference media.'],
+    nextSteps: [`Inspect the render sheet with read_image: ${sheetPath}`, 'Call blender_anything_review action=compare with pairs [{reference: "image-01", render: "iso", label: "three-quarter"}] to compare against references.'],
+  }
+}
+
+async function saveProjectSafe(projectDir, project) {
+  const { saveProject } = await import('./project.js')
+  await saveProject(projectDir, project)
+}
+
+function artifact(pathValue, projectDir) {
+  if (!existsSync(pathValue)) return null
+  return { path: pathValue, relative: toRel(projectDir, pathValue) }
+}
+
+export async function statusAction(options) {
+  const { rawProjectDir, config } = options
+  const projectDir = path.resolve(String(rawProjectDir || ''))
+  if (!existsSync(projectDir)) throw new Error(`Project directory not found: ${projectDir}`)
+  const project = await loadProject(projectDir)
+  const paths = projectPaths(projectDir)
+  const reference = await readReference(projectDir)
+  const plan = await readPlan(projectDir)
+  const planValidation = plan ? validatePlan(plan, reference) : null
+  const latest = await collectLatestRenders(projectDir, project, config)
+  const warnings = []
+  const checklist = []
+  const sources = Array.isArray(reference?.sources) ? reference.sources : []
+  const derived = reference?.derived || {}
+  checklist.push({ id: 'references', ok: Boolean(reference && sources.length > 0), detail: reference ? `${sources.length} source(s), ${Array.isArray(derived.frames) ? derived.frames.length : 0} video frame(s), ${Array.isArray(derived.closeups) ? derived.closeups.length : 0} detail crop(s)` : 'No references/reference.json; call blender_anything_ingest first' })
+  checklist.push({ id: 'plan', ok: Boolean(plan && planValidation?.ok), detail: plan ? (planValidation?.ok ? `${planValidation ? planStats(plan).parts : 0} parts, ${planStats(plan).evidence} evidence items` : `plan.json has ${planValidation.errors.length} validation error(s)`) : 'No plan.json; call blender_anything_plan action=save' })
+  if (planValidation && !planValidation.ok) warnings.push(...planValidation.errors)
+  if (planValidation?.warnings?.length) warnings.push(...planValidation.warnings)
+  const sceneExists = existsSync(paths.sceneBlend)
+  const buildOk = Boolean(project?.latestBuild?.ok && sceneExists)
+  checklist.push({ id: 'build', ok: buildOk, detail: buildOk ? `iteration ${project.latestBuild.iteration}, ${project.latestBuild.stats?.objectCount ?? '?'} objects, ${project.latestBuild.stats?.triangleCount ?? '?'} triangles` : (project?.latestBuild?.ok === false ? 'Latest build failed; read its log' : (sceneExists ? 'scene.blend exists but no successful build is recorded' : 'No scene.blend; call blender_anything_run action=build')) })
+  checklist.push({ id: 'renders', ok: latest.files.length > 0, detail: latest.files.length > 0 ? `${latest.files.length} view(s) in ${latest.iteration ? iterationLabel(latest.iteration) : 'a render directory'}` : 'No preview renders; run action=build or action=render' })
+  const review = project?.latestReview
+  const reviewOk = Boolean(review && existsSync(path.resolve(projectDir, review.sheet)))
+  checklist.push({ id: 'review', ok: reviewOk, detail: reviewOk ? `${review.pairs} pair(s) in ${review.sheet}` : 'No comparison sheet yet; call blender_anything_review action=compare with pairs' })
+  const deliverables = project?.deliverables
+  const deliveryOk = Boolean(deliverables && existsSync(path.resolve(projectDir, deliverables.glb)) && existsSync(path.resolve(projectDir, deliverables.blend)))
+  checklist.push({ id: 'deliverables', ok: deliveryOk, detail: deliveryOk ? `${deliverables.relative || deliverables.glb}` : 'Not exported yet; call blender_anything_run action=export' })
+  if (reference && sources.length > 0 && plan && planValidation?.ok) {
+    const planEvidence = plan.evidence?.length || 0
+    if (planEvidence === 0) warnings.push('Plan has no evidence entries.')
+  }
+  const missing = checklist.filter((item) => !item.ok && item.id !== 'deliverables').map((item) => item.id)
+  const nextSteps = []
+  for (const item of checklist) {
+    if (item.ok) continue
+    if (item.id === 'references') nextSteps.push('Call blender_anything_ingest with video and/or image paths.')
+    else if (item.id === 'plan') nextSteps.push('Call blender_anything_plan action=save with an evidence-backed plan.')
+    else if (item.id === 'build') nextSteps.push('Write build.py and call blender_anything_run action=build.')
+    else if (item.id === 'renders') nextSteps.push('Call blender_anything_run action=render.')
+    else if (item.id === 'review') nextSteps.push('Call blender_anything_review action=compare with reference/render pairs.')
+    else if (item.id === 'deliverables') nextSteps.push('Call blender_anything_run action=export when the model and review are acceptable.')
+  }
+  const summaryParts = []
+  summaryParts.push(project?.title || path.basename(projectDir))
+  if (project?.latestBuild?.ok) summaryParts.push(`latest build iteration ${project.latestBuild.iteration} (${latest.files.length} render(s))`)
+  else summaryParts.push('no successful build yet')
+  summaryParts.push(plan ? `${planStats(plan).parts} planned part(s), ${planStats(plan).evidence} evidence item(s)` : 'no plan saved')
+  if (deliveryOk) summaryParts.push(`exported ${deliverables.glb}`)
+  const result = {
+    ok: true, action: 'status', projectDir, title: project?.title || path.basename(projectDir),
+    summary: summaryParts.join('; ') + '.',
+    state: {
+      iteration: latest.iteration,
+      sources: sources.length,
+      highResolutionImages: sources.filter((s) => s.highResolution).length,
+      plan: plan ? planStats(plan) : null,
+      build: project?.latestBuild || null,
+      review: review || null,
+      deliverables: deliverables || null,
+      missing,
+      readyForExport: buildOk && latest.files.length > 0,
+    },
+    checklist,
+    artifacts: {
+      projectJson: artifact(paths.projectJson, projectDir),
+      referenceJson: artifact(paths.referenceJson, projectDir),
+      evidenceMd: artifact(paths.evidenceMd, projectDir),
+      planJson: artifact(paths.planJson, projectDir),
+      planMd: artifact(paths.planMd, projectDir),
+      buildScript: artifact(paths.buildScript, projectDir),
+      scene: artifact(paths.sceneBlend, projectDir),
+      renders: latest.files.map((file) => artifact(file, projectDir)).filter(Boolean),
+      reviewSheet: reviewOk ? artifact(path.resolve(projectDir, review.sheet), projectDir) : null,
+      deliverables: deliverables ? { blend: artifact(path.resolve(projectDir, deliverables.blend), projectDir), glb: artifact(path.resolve(projectDir, deliverables.glb), projectDir), manifest: artifact(path.resolve(projectDir, deliverables.manifest), projectDir), report: artifact(path.resolve(projectDir, deliverables.report), projectDir) } : null,
+    },
+    warnings: [...new Set(warnings)],
+    nextSteps,
+  }
+  return result
+}

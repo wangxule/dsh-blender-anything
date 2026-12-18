@@ -1,0 +1,99 @@
+# Architecture
+
+`dsh-blender-anything` is a host-only DSH bundle. It registers one bundled skill (`blender-anything`) and four tools that orchestrate local Python and Blender processes. There is no browser UI, no server, no telemetry and no network client.
+
+## Data flow
+
+```mermaid
+flowchart LR
+    A[Video / images] --> B[blender_anything_ingest]
+    B --> C[references/: manifest, sheets, frames, closeups]
+    C --> D[DSH model reads images via read_image]
+    D --> E[blender_anything_plan]
+    E --> F[plan.json + plan.md]
+    F --> G[build.py written by the agent]
+    G --> H[blender_anything_run action=build]
+    H --> I[scene.blend + renders/iter-NN]
+    I --> J[blender_anything_review action=compare]
+    J --> K[reviews/compare-NN.jpg]
+    K --> D
+    I --> L[blender_anything_run action=export]
+    L --> M[deliverables/: .blend, .glb, manifest, REPORT.md]
+```
+
+Every loop goes back through the model: tools prepare evidence and run deterministic local work, but the judgement about shape, scale and similarity is made by the reading model. The tools never pretend that a pixel statistic is an accuracy measurement.
+
+## Components
+
+| Module | Responsibility |
+| --- | --- |
+| `src/index.js` | DSH entry: exports `name`, `inject`, `Config`, `apply`. Validates config, registers the skill and four tools as effects. |
+| `src/config.js` | Defaults and validation for the plugin config row. Used with or without Schemastery. |
+| `src/tools.js` | `defineTool` definitions, parameter schemas, canonical results and text renderers. |
+| `src/media.js` | Calls `scripts/ba_media.py`, normalizes paths/counts, updates `project.json`. |
+| `src/plan.js` | Validates the evidence plan and renders `plan.md`. |
+| `src/project.js` | Project directory layout and durable `project.json` state. |
+| `src/blender.js` | Discovers Blender/Python; runs doctor, build, inspect/render and export; writes run logs and delivery files. |
+| `src/review.js` | Resolves reference/render pairs, calls `ba_compare.py`, updates review state, implements status. |
+| `src/runtime.js` | Cross-platform executable discovery and environment probing. |
+| `src/process.js` | Spawn helper with timeout, abort signal propagation, output capture and log writing. |
+| `src/skill.js` | Reads the bundled `SKILL.md` and registers a DSH 0.3 skill provider. |
+| `scripts/ba_media.py` | Pillow/NumPy/OpenCV media ingest: probe, sample frames, contact sheets, 2×2 high-resolution crops, dHash duplicate groups, `reference.json` + `EVIDENCE.md`. |
+| `scripts/ba_blender.py` | Runs inside Blender: clean `build`, scene inspection, auto-framed Workbench previews, GLB export. |
+| `scripts/ba_compare.py` | Pillow/NumPy/OpenCV comparison sheets and render galleries with heuristic pixel diagnostics. |
+
+## DSH integration
+
+- **Bundle manifest:** `package.json` declares `dsh.bundle.patch: ./cordis.patch.yml`. The patch inserts `id: dsh-blender-anything`, `name: dsh-blender-anything`, `config: {}`. `engines.dsh` allows `>=0.3.0-rc.3 <0.4.0-0`.
+- **Host plugin shape:** `src/index.js` exports `name`, `inject: ['tools']`, `Config`, `apply`; it uses no default export. `apply` registers each tool with `ctx.effect(() => ctx.tools.register(tool), ...)` so unload/HMR removes it.
+- **Config:** `Config` is a Schemastery schema when the host supplies `@deepseek-ai/schemastery`; `normalizeConfig` always validates again, so behavior is the same in hosts without the optional package. Invalid values fail at load with a message naming the field.
+- **Bundled skill:** `registerBundledSkill` uses `ctx.inject(['skills'], ...)` and registers a provider (`name: dsh-blender-anything`, rank 601) whose only skill is `blender-anything`. The skill has a directory `resourceBase` so its reference files resolve. If the skill registry is absent, tools still register.
+- **Tool definitions:** all four tools have typed parameters and a shared result schema (`ok`, `summary`, optional `nextSteps`/`warnings`, plus `additionalProperties: true` for tool-specific data). They use `exec.signal` for cancellation. Expected workflow failures return an `ok: false` canonical result; malformed inputs throw, so DSH shows an error result.
+- **PTC and native:** DSH's PTC root exposes the same tools as `await tools.blender_anything_*(...)`; in native mode the output renderers produce readable text with the same paths. No specialized client card is provided, so DSH's generic tool row is used.
+- **No extra dependencies:** runtime uses Node built-ins and the host-provided `@deepseek-ai/dsh-tools`; no npm packages are installed at runtime.
+
+## Project directory
+
+`project_dir` is created by ingestion and is the only place project artifacts are written.
+
+```text
+<project_dir>/
+  project.json                 # title, iteration, latest build/review/deliverables (durable state)
+  references/
+    reference.json             # source ids, frame ids, detail crops, counts, warnings
+    EVIDENCE.md                # human-readable evidence ledger
+    contact-sheets/images.jpg  # labelled overview of all images (when images exist)
+    contact-sheets/video-01.jpg
+    frames/video-01/frame-01.jpg ...
+    closeups/image-01-detail-01.jpg ...   # only for high-resolution images
+    originals?                 # not copied: source paths remain in reference.json
+  plan.json / plan.md          # evidence-backed plan
+  build.py                     # agent-authored reproducible build script
+  scene.blend                  # result of the latest successful build
+  renders/iter-01/{front,right,back,iso}.png + report.json
+  reviews/compare-01.jpg + .json | render-sheet-01.jpg + .json
+  runs/<runId>/*.log + summary.json
+  deliverables/<slug>.blend, <slug>.glb, manifest.json, REPORT.md
+```
+
+`references/reference.json` keeps absolute source paths so a project can be resumed. Reference PNG/JPG/video files are not copied; derived frames and sheets live in the project and survive independently. The plugin never writes outside the project directory except reading the inputs and running the configured executables.
+
+## Build, render and export mechanics
+
+1. `buildAction` spawns `blender -b --factory-startup --python-exit-code 1 -P scripts/ba_blender.py -- build --script <project>/build.py --scene <project>/scene.blend --project-dir <project>`.
+2. `ba_blender.py` empties the scene, injects `BA_PROJECT_DIR`, `BA_SCENE_PATH`, `BA_ITERATION`, runs `build.py` through `runpy`, saves `scene.blend`, computes stats and returns one `BA_RESULT` line.
+3. On success the Node side runs `ba_blender.py render`, which adds only a temporary orthographic camera, frames visible mesh bounds, sets Workbench material colour and writes PNGs plus a report. The `.blend` is not modified by rendering.
+4. `exportAction` copies `scene.blend` to `deliverables/` and runs the glTF exporter with `export_apply=True`, then writes the manifest and report from the plan, stats and warnings.
+5. A non-zero Blender exit or missing scene returns `ok: false` with log path and tail; it does not throw. The failed build does not increment `iteration`.
+
+## Evidence and truthfulness
+
+The plan is the only place where confidence is assigned. Validation enforces unique IDs, a scale basis, at least one evidence item, at least one part, valid confidence labels, valid metric vector lengths and that each part references an existing evidence ID. Unknown reference source ids produce warnings rather than errors because a user may cite a written brief that is not an image. `export` records warnings when the plan or review is missing; it never invents a plan. `reviews/*.json` calls its image numbers *heuristic diagnostics*, not accuracy.
+
+## Known boundaries
+
+- No camera solve, SfM, photogrammetry, segmentation or texture reprojection. The model reads the images and authors `build.py`.
+- Auto previews are orthographic and auto-framed, not aligned to reference cameras.
+- The plugin is host-only and works for every DSH client through the generic tool UI; no custom UI card is included.
+- Concurrency is per project: there is no lock; do not run two builds or reviews in the same project at the same time.
+- The plugin relies on local Blender and Python; a DSH installation without those passes `doctor` only if video/image support packages exist. `doctor` is the preflight.

@@ -1,0 +1,108 @@
+---
+name: blender-anything
+description: Reference-driven Blender modeling for DeepSeek Harness. Use when someone supplies a video, photos, or mixed high-resolution stills of an object, room, product, or scene and wants a Blender model, a 3D reconstruction, a reference-matched rebuild, or a review of a model against references. Turns the media into an evidence-backed scene plan, a reproducible bpy build, and compared preview renders.
+---
+
+# Blender Anything: references to a reviewed Blender model
+
+Measure first, model second, compare before delivering. This skill runs a short loop: **ingest → read → plan → build → render → compare → export**. It uses DSH's own multimodal reading and Blender in background mode, so it works in DSH Web, Desktop and headless sessions without a GUI bridge.
+
+**This is not photogrammetry and not automatic camera solving.** You read the reference images, make the measurements you can defend, write the build script and judge the renders. The tools prepare evidence, run Blender, make contact sheets and check the evidence ledger. Never describe an inferred number as measured.
+
+## Start here
+
+1. Check the environment once with `blender_anything_run` `{action: "doctor"}`. If a required check fails, follow its remedy (install Blender/Python packages, or set `blenderPath` / `pythonPath` in the plugin config) before continuing. Do not claim a build or export succeeded without running it.
+2. Pick a **new, empty project directory** under the user's workspace, for example `<workspace>/<slug>-blender-anything/`. Use its absolute path as `project_dir` everywhere. Do not use an existing folder of user files as the project directory, and do not overwrite an existing `.blend` the user chose; make a new project and report its location.
+3. Call `blender_anything_ingest` with the user's image and/or video paths. Include every supplied view: video frames carry motion and coverage, high-resolution stills carry detail. If the user named a known measurement (a 600 mm tile, 2.05 m door, exact product width), write it down for the plan and say where it came from.
+4. **Look at the evidence with `read_image`.** Start with the returned image contact sheet and each video contact sheet. Then open a handful of single frames or the high-resolution detail crops (`data.closeups`) that show the parts you need. Do not try to read a video directly; use the extracted frames. Do not view every crop blindly; spend your image budget on what decides geometry.
+5. Save a plan with `blender_anything_plan` `{action: "save", plan: {...}}` before geometry. See `references/plan-and-evidence.md` and the example below.
+6. Write `<project_dir>/build.py` (use `references/build-template.py` as a starting point and `references/build-guide.md` for Blender details). Then call `blender_anything_run` `{action: "build", project_dir}`. It runs the script in background Blender, saves `scene.blend`, computes scene stats, and renders the default views into `renders/iter-NN/`.
+7. View the new renders with `read_image`. Call `blender_anything_review` `{action: "compare", project_dir, pairs: [...]}` with up to six reference/render pairs to get a numbered side-by-side sheet. Read that sheet too. Treat the numeric metrics as rough pixel diagnostics, not an accuracy score; your eyes and the images decide.
+8. Fix the largest visible error first, rerun `build` (each success becomes a new iteration), and compare again. Two or three rounds are normal for a simple object; more for a detailed scene. Then call `blender_anything_run` `{action: "export", project_dir}` and report the deliverables and the limits.
+
+If a step fails, read the returned `logPath` before guessing. A failed build is returned as `ok: false` together with a log tail; tool calls that throw mean the request or environment was invalid.
+
+## The plan is the evidence ledger
+
+The plan is not executable code. It records what you saw, how you know the scale, and which parts you intend to build with what confidence. `action: "save"` validates it and writes `plan.json` + `plan.md`.
+
+```json
+{
+  "title": "Desk lamp",
+  "summary": "Rebuild the green-shaded desk lamp from four photos and a short orbit clip; the shade interior is guessed.",
+  "scale": { "status": "estimated", "basis": "The 120 mm clamp width was stated by the user; other sizes are proportions from image-02." },
+  "evidence": [
+    { "id": "E1", "source": "image-01", "observation": "Overall silhouette; shade is wider than the base; total height about 3.4 base widths.", "confidence": "estimated" },
+    { "id": "E2", "source": "image-02-detail-01", "observation": "Clamp width given as 120 mm; the shade rim is about 1.45 times the clamp width.", "confidence": "measured" }
+  ],
+  "parts": [
+    { "id": "clamp", "name": "C-clamp base", "confidence": "measured", "evidence": ["E2"], "dimensions_m": [0.12, 0.055, 0.035], "position_m": [0, 0, 0.0175] },
+    { "id": "shade", "name": "Enamel shade", "confidence": "estimated", "evidence": ["E1", "E2"], "dimensions_m": [0.26, 0.26, 0.11], "position_m": [0, 0, 0.42] }
+  ],
+  "assumptions": ["The back of the shade follows the same cone section as the visible front."]
+}
+```
+
+Rules that matter:
+
+- **measured** = directly observed, read from a supplied known dimension, or triangulated from two views. **estimated** = inferred from proportions or perspective. **guessed** = never visible (backs, interiors, hidden joints).
+- `scale.status` is `known` only when a real-world size is given or reliably readable (tile, ruler, known product spec); `estimated` when you assume a standard object size; `unknown` when dimensions are relative. Always fill `basis`.
+- Every `parts[].evidence` entry must be an evidence `id`; every evidence item needs a `source` (a reference id such as `image-01`, `video-01-frame-03`, `image-01-detail-02`, or a relative path). Unknown ids produce warnings — prefer real ids from `references/reference.json`.
+- Use `dimensions_m` and `position_m` in metres (`[x, y, z]`), and put +Z up, floor at z = 0, front toward −Y (the auto `front` camera looks from −Y). These fields are optional but they make the plan auditable and are used in the delivered report.
+- Update the plan when you learn something material from a render or a closeup. It is a living record, not paperwork from before the work.
+
+## Building a model that can be checked
+
+- `build.py` runs inside Blender (`bpy` available), cwd is the project directory, and these environment variables are set: `BA_PROJECT_DIR`, `BA_SCENE_PATH`, `BA_ITERATION`. It starts from a **clean empty scene** (no default cube, camera or light). Build everything from code so the same script reproduces the same `.blend`.
+- The runner saves `scene.blend` after `build.py` returns. Do not rely on a manually saved file; do not edit generated renders by hand. If you need seeded randomness, fix the seed.
+- Model in metres, with the front toward −Y and the base on z = 0. Use real dimensions from the plan wherever possible. Name major objects and put them in collections; reuse materials.
+- Prefer ordinary mesh objects and modifiers (Bevel, Solidify, Array, Boolean, Subdivision) because they remain editable. Use `bmesh` or `bpy.data` for repetitive work. Apply enough segments that silhouettes read smoothly at preview size, but do not build millions of hidden polygons.
+- For faithful detail: add bevels on hard edges, smooth shading with enough segments on round parts, and separate materials for distinct surfaces. Procedural noise is fine for micro-texture; do not invent readable text or logos.
+- Preview renders use Blender Workbench with material colours. `scripts/ba_blender.py` copies a Principled Base Color into each material's viewport `diffuse_color` when it can, so simple `Principled BSDF` materials show their colour. Set a sane base colour. Lights and a camera are optional for QA; add a world/lights only if you need your own final render. The exporter writes geometry/materials, not lights or cameras.
+- Default views are `front`, `right`, `back`, `iso`; `left`, `top`, `iso_back` are also available. Pass `views` to `action: "build"` or `"render"` to choose. The cameras are orthographic and auto-framed from the visible mesh bounds; they are **not** matched to the photo's camera. Compare proportions and detail, not exact pixel positions.
+- Keep temporary probes out of the deliverable. Delete objects that hide or overlap badly; make the scene `scene.blend` the thing you want delivered.
+
+## Compare, correct, and stop
+
+After a build, inspect the images before judging:
+
+```text
+blender_anything_review { action: "compare", project_dir: "...", pairs: [
+  { reference: "image-01", render: "iso", label: "three-quarter overview" },
+  { reference: "image-02-detail-01", render: "front", label: "clamp detail" }
+] }
+```
+
+- `reference` accepts a reference id (`image-01`), a video frame id (`video-01-frame-03`), a detail crop id (`image-01-detail-01`), a derived sheet path, or an image path. `render` accepts a latest view name (`front`, `iso`, …) or a path. A sheet takes at most six pairs; make more calls for more views.
+- Call `read_image` on the returned `sheetPath`. Look for: wrong overall proportions, missing or floating parts, wrong part count, wrong placement/rotation, silhouette differences, colour/material differences, and details that the reference makes important.
+- The report JSON also contains simple image statistics (luminance, contrast, edge density). They are not an accuracy score and lighting/background changes move them. Never report them as fidelity.
+- For the next round, change the one or two things with the biggest effect. Re-run `action: "build"`; an iteration is not overwritten. Compare the new iteration against the same reference. Do not chase noise or add unseen detail just to look busy.
+- A reasonable stopping point: large shapes and counts are right; no obvious missing or floating parts; the important details and colours are represented or explicitly listed as unknown; the final comparison sheet exists; and the deliverable has been exported. Say plainly what is estimated or guessed.
+- To check the status of everything at any time, call `blender_anything_review` `{action: "status", project_dir}`. It returns a checklist and next missing step. `action: "compare"` without `pairs` creates a render-only contact sheet and marks that no reference comparison was done.
+
+## Export and handoff
+
+Call `blender_anything_run` `{action: "export", project_dir}`. It writes to `deliverables/`: `<slug>.blend`, `<slug>.glb`, `manifest.json` and `REPORT.md` (plan, scene statistics, reference summary, warnings and limits). Export does not fabricate evidence: if the plan or a comparison is missing it records a warning in the manifest and report.
+
+Your final reply to the user should include:
+
+- where the `.blend`, `.glb`, comparison sheet and `REPORT.md` are;
+- the scale basis (known / estimated / unknown) and the main dimensions with their confidence;
+- what was compared and how many iterations were done;
+- what is estimated or guessed and what the method cannot do (see below).
+
+## Limits and safety
+
+- This workflow fits hard-surface objects, furniture, rooms, vehicles, buildings and other things with readable shape and materials. It is weak on foliage, water, clouds, crowds, fine cloth and transparent/reflective surfaces; say so early and suggest photogrammetry or a scan instead rather than pretending.
+- References never show everything: unseen backs, interiors and occluded joints are guesses. Occlusion, motion blur, extreme perspective and low-resolution frames limit what you can measure. Prefer a high-resolution still for detail and a video for coverage; say when you had only one of them.
+- Only use media the user is allowed to use. Reference imagery stays local in the project directory; do not upload it to third parties unless the user asks. Do not add real faces, readable documents, screens or number plates to the model; replace them with neutral stand-ins. Do not publish the user's references or derived frames.
+- Do not claim a Blender GUI was shown or that an interactive addon was connected. This workflow is headless. If `dsh-blender-plugin` tools (`blender_rt_*`) are also installed, you may use them for optional live inspection, but the reproducible source of truth is `build.py` + `scene.blend` and the checks here.
+- If the user already has a `.blend`, preserve it: work in a new project directory and only mention how to copy/merge if asked. There is no automatic merge of existing scenes.
+
+## Reference files
+
+- `references/plan-and-evidence.md` — plan fields, confidence grading, scale and measurement tips.
+- `references/build-guide.md` — Blender 5.2 build patterns, units, materials and common pitfalls.
+- `references/build-template.py` — a small working build script to copy and adapt.
+- `references/review-checklist.md` — what to compare, what to fix first, and how to finish.
+- `references/tool-reference.md` — exact tool arguments and return fields.

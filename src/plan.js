@@ -1,0 +1,182 @@
+/** Evidence-backed modeling plan validation and Markdown rendering. */
+import { CONFIDENCE_LEVELS } from './constants.js'
+import { isRecord } from './util.js'
+
+const ID_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/
+
+function nonEmptyString(value) {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+function isVec3(value, { positive = false } = {}) {
+  return Array.isArray(value) && value.length === 3 && value.every((n) => typeof n === 'number' && Number.isFinite(n) && (!positive || n > 0))
+}
+
+export function planStats(plan) {
+  const counts = { measured: 0, estimated: 0, guessed: 0 }
+  const parts = Array.isArray(plan?.parts) ? plan.parts : []
+  for (const part of parts) {
+    if (part && CONFIDENCE_LEVELS.includes(part.confidence)) counts[part.confidence] += 1
+  }
+  return {
+    parts: parts.length,
+    evidence: Array.isArray(plan?.evidence) ? plan.evidence.length : 0,
+    assumptions: Array.isArray(plan?.assumptions) ? plan.assumptions.length : 0,
+    byConfidence: counts,
+  }
+}
+
+function knownReferenceIds(reference) {
+  const ids = new Set()
+  if (!isRecord(reference)) return ids
+  for (const source of Array.isArray(reference.sources) ? reference.sources : []) if (source?.id) ids.add(source.id)
+  const derived = isRecord(reference.derived) ? reference.derived : {}
+  for (const frame of Array.isArray(derived.frames) ? derived.frames : []) if (frame?.id) ids.add(frame.id)
+  for (const closeup of Array.isArray(derived.closeups) ? derived.closeups : []) if (closeup?.id) ids.add(closeup.id)
+  if (derived.imageOverview) ids.add(derived.imageOverview)
+  for (const sheet of Array.isArray(derived.videoSheets) ? derived.videoSheets : []) {
+    if (sheet?.videoId) ids.add(sheet.videoId)
+    if (sheet?.path) ids.add(sheet.path)
+  }
+  return ids
+}
+
+/**
+ * Validate a modeling plan. Returns `{ ok, errors, warnings }`; it never mutates the input.
+ * The plan is intentionally small: it records evidence and part intent, not executable geometry.
+ */
+export function validatePlan(plan, reference = null) {
+  const errors = []
+  const warnings = []
+  if (!isRecord(plan)) return { ok: false, errors: ['plan must be a JSON object'], warnings }
+  if (!nonEmptyString(plan.title)) errors.push('plan.title must be a non-empty string')
+  if (!nonEmptyString(plan.summary)) errors.push('plan.summary must describe what will be built and the main uncertainty')
+
+  const scale = plan.scale
+  if (!isRecord(scale)) {
+    errors.push('plan.scale must be an object with status and basis')
+  } else {
+    if (!['known', 'estimated', 'unknown'].includes(scale.status)) errors.push('plan.scale.status must be known, estimated, or unknown')
+    if (!nonEmptyString(scale.basis)) errors.push('plan.scale.basis must name the size evidence (for example a 600 mm tile) or say no size was available')
+    if (scale.unit !== undefined && !nonEmptyString(scale.unit)) errors.push('plan.scale.unit must be a non-empty string when present')
+  }
+
+  const evidence = Array.isArray(plan.evidence) ? plan.evidence : null
+  const evidenceIds = new Set()
+  if (!evidence) errors.push('plan.evidence must be an array of evidence observations')
+  else if (evidence.length === 0) errors.push('plan.evidence must contain at least one observation')
+  if (evidence) {
+    evidence.forEach((item, index) => {
+      const where = `plan.evidence[${index}]`
+      if (!isRecord(item)) { errors.push(`${where} must be an object`); return }
+      if (!nonEmptyString(item.id) || !ID_PATTERN.test(item.id)) errors.push(`${where}.id must match ${ID_PATTERN}`)
+      else if (evidenceIds.has(item.id)) errors.push(`${where}.id is duplicated: ${item.id}`)
+      else evidenceIds.add(item.id)
+      if (!nonEmptyString(item.source)) errors.push(`${where}.source must name a reference id or file`)
+      if (!nonEmptyString(item.observation)) errors.push(`${where}.observation must state what was seen or measured`)
+      if (!CONFIDENCE_LEVELS.includes(item.confidence)) errors.push(`${where}.confidence must be one of ${CONFIDENCE_LEVELS.join(', ')}`)
+    })
+  }
+
+  const parts = Array.isArray(plan.parts) ? plan.parts : null
+  if (!parts) errors.push('plan.parts must be an array of model parts')
+  else if (parts.length === 0) errors.push('plan.parts must contain at least one part')
+  const partIds = new Set()
+  if (parts) {
+    parts.forEach((part, index) => {
+      const where = `plan.parts[${index}]`
+      if (!isRecord(part)) { errors.push(`${where} must be an object`); return }
+      if (!nonEmptyString(part.id) || !ID_PATTERN.test(part.id)) errors.push(`${where}.id must match ${ID_PATTERN}`)
+      else if (partIds.has(part.id)) errors.push(`${where}.id is duplicated: ${part.id}`)
+      else partIds.add(part.id)
+      if (!nonEmptyString(part.name)) errors.push(`${where}.name must be a non-empty string`)
+      if (!CONFIDENCE_LEVELS.includes(part.confidence)) errors.push(`${where}.confidence must be one of ${CONFIDENCE_LEVELS.join(', ')}`)
+      if (!Array.isArray(part.evidence) || part.evidence.length === 0) errors.push(`${where}.evidence must reference at least one evidence id`)
+      else {
+        for (const ref of part.evidence) {
+          if (!nonEmptyString(ref)) errors.push(`${where}.evidence contains an empty reference`)
+          else if (!evidenceIds.has(ref)) errors.push(`${where}.evidence references unknown evidence id: ${ref}`)
+        }
+      }
+      if (part.dimensions_m !== undefined && !isVec3(part.dimensions_m, { positive: true })) errors.push(`${where}.dimensions_m must be three positive numbers [x, y, z] in metres`)
+      if (part.position_m !== undefined && !isVec3(part.position_m)) errors.push(`${where}.position_m must be three finite numbers [x, y, z] in metres`)
+      if (part.rotation_deg !== undefined && !isVec3(part.rotation_deg)) errors.push(`${where}.rotation_deg must be three finite numbers in degrees`)
+      if (part.confidence === 'measured' && part.dimensions_m === undefined) warnings.push(`${where} (${part.name}) is marked measured but omits dimensions_m; add the measured dimensions when available`)
+    })
+  }
+
+  if (plan.assumptions !== undefined) {
+    if (!Array.isArray(plan.assumptions) || plan.assumptions.some((item) => typeof item !== 'string')) errors.push('plan.assumptions must be an array of strings')
+  }
+
+  if (reference) {
+    const known = knownReferenceIds(reference)
+    if (known.size > 0 && evidence) {
+      evidence.forEach((item, index) => {
+        if (!isRecord(item) || !nonEmptyString(item.source)) return
+        const source = item.source.trim()
+        if (known.has(source)) return
+        if (/[\\/]/.test(source) || /\.(png|jpe?g|webp|mp4|mov)$/i.test(source)) return
+        warnings.push(`plan.evidence[${index}].source '${source}' does not match a reference id; use ids from references/reference.json for traceability`)
+      })
+    }
+  }
+  return { ok: errors.length === 0, errors, warnings }
+}
+
+function escapeTable(value) {
+  return String(value ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
+}
+
+/** Render a human-readable plan document. */
+export function renderPlanMarkdown(plan) {
+  const stats = planStats(plan)
+  const lines = []
+  lines.push(`# Modeling plan — ${plan.title}`)
+  lines.push('')
+  lines.push(plan.summary || '')
+  lines.push('')
+  lines.push('## Scale')
+  lines.push('')
+  lines.push(`- Status: **${plan.scale?.status || 'unknown'}**`)
+  lines.push(`- Basis: ${plan.scale?.basis || '(not stated)'}`)
+  lines.push(`- Unit: ${plan.scale?.unit || 'm'}`)
+  lines.push('')
+  lines.push(`## Evidence (${stats.evidence})`)
+  lines.push('')
+  lines.push('| ID | Source | Observation | Confidence |')
+  lines.push('| --- | --- | --- | --- |')
+  for (const item of plan.evidence || []) lines.push(`| ${escapeTable(item.id)} | ${escapeTable(item.source)} | ${escapeTable(item.observation)} | ${escapeTable(item.confidence)} |`)
+  lines.push('')
+  lines.push(`## Parts (${stats.parts})`)
+  lines.push('')
+  lines.push('| ID | Name | Dimensions (m) | Position (m) | Confidence | Evidence |')
+  lines.push('| --- | --- | --- | --- | --- | --- |')
+  for (const part of plan.parts || []) {
+    lines.push(`| ${escapeTable(part.id)} | ${escapeTable(part.name)} | ${escapeTable((part.dimensions_m || []).join(' × ') || '—')} | ${escapeTable((part.position_m || []).join(', ') || '—')} | ${escapeTable(part.confidence)} | ${escapeTable((part.evidence || []).join(', '))} |`)
+  }
+  lines.push('')
+  if (Array.isArray(plan.assumptions) && plan.assumptions.length > 0) {
+    lines.push('## Assumptions')
+    lines.push('')
+    for (const item of plan.assumptions) lines.push(`- ${item}`)
+    lines.push('')
+  }
+  lines.push('---')
+  lines.push('Confidence legend: **measured** — directly observed or fixed by a known dimension; **estimated** — inferred from proportions or perspective; **guessed** — not visible in the references.')
+  lines.push('')
+  return lines.join('\n')
+}
+
+/** Normalize a plan into a stable shape while preserving its extra fields. */
+export function normalizePlan(plan) {
+  return {
+    ...plan,
+    title: String(plan.title).trim(),
+    summary: String(plan.summary).trim(),
+    scale: { unit: 'm', ...plan.scale, basis: String(plan.scale.basis).trim() },
+    evidence: plan.evidence.map((item) => ({ ...item, id: item.id.trim(), source: item.source.trim(), observation: item.observation.trim(), confidence: item.confidence })),
+    parts: plan.parts.map((part) => ({ ...part, id: part.id.trim(), name: part.name.trim(), confidence: part.confidence, evidence: [...new Set(part.evidence)] })),
+    assumptions: Array.isArray(plan.assumptions) ? plan.assumptions.map(String) : [],
+  }
+}

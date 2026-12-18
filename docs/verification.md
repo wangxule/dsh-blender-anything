@@ -1,0 +1,81 @@
+# Verification record — 0.1.0
+
+Date: 2026-12-18 (Asia/Shanghai). This is the record of what was actually run and observed on the development machine before the first public release. It is not a promise that every environment behaves the same; reproduce with the commands in [testing.md](testing.md).
+
+## Environment
+
+| Item | Observed value |
+| --- | --- |
+| OS | Windows 11 Home (Chinese), 10.0.26300 |
+| Node.js / npm | 24.15.0 / 11.12.1 |
+| DSH | 0.3.0-rc.3 (Desktop profile, installed app) |
+| Blender | 5.2.1 LTS (`D:\tool\Blender 5.2\blender.exe`) |
+| Python | 3.12.10 |
+| Python packages | Pillow 12.2.0, NumPy 2.5.5, OpenCV 5.1.0 |
+| Plugin version | 0.1.0, installed by linking the working tree into the desktop profile |
+
+## Unit and integration tests
+
+### `npm test` — PASS
+
+```text
+== Node unit tests (6 files) ==
+ℹ tests 18
+ℹ pass 18
+ℹ fail 0
+== Python unit tests (python) ==
+Ran 32 tests in 56.931s
+OK
+```
+
+These 32 Python tests are 12 media-ingest tests, 9 comparison tests and 11 real-Blender tests. The Blender tests executed against Blender 5.2.1 LTS (not skipped).
+
+### `npm run validate` — PASS
+
+```text
+Package validation: 127 passed, 0 failed.
+OK: package manifest, bundle patch, locales, detail docs, icon, skill and required documents are valid.
+```
+
+### `npm run test:e2e` — PASS
+
+`tests/e2e/run-e2e.mjs` drove the four DSH tool definitions through the desk-lamp example, keeping the temporary project for inspection (`BA_E2E_KEEP=1`):
+
+- `doctor`: `ok=true`; Blender 5.2.1, Python 3.12.10, Pillow, NumPy and OpenCV available; `canIngestVideo=true`.
+- `blender_anything_ingest`: 4 images (4 high-resolution), 1 video, 4 video frames, 16 detail crops; manifest, evidence ledger, image contact sheet, video contact sheet, 4 frames and 16 crops all verified on disk.
+- `blender_anything_plan save` / `get`: 8 parts (1 measured, 7 estimated, 0 guessed), 6 evidence items; `plan.json` and `plan.md` written and read back.
+- `blender_anything_run build`: iteration 1, 3 preview views, 14 objects, 62,188 triangles, `scene.blend` and `report.json` written.
+- `blender_anything_review compare`: 3 reference/render pairs (image-01→iso, image-02→front, image-03→right); sheet/report written; `status` showed review ok and deliverables missing before export.
+- `blender_anything_run export`: `nook-01-dome-desk-lamp-example-solution.blend`, `.glb` (1,426.7 KiB), `manifest.json`, `REPORT.md`; GLB magic `glTF` verified; manifest had plan evidence summary and zero warnings.
+- Final `status`: references, plan, build, renders, review and deliverables all `true`; `readyForExport=true`.
+
+### Live installed DSH session — PASS
+
+`plugin_manager` `install_bundle` on `D:\project\opensource\dsh-blender-anything` returned `application: applied`, `enabled: true`, `packageResult.exitCode: 0`, version `0.1.0`; `list_bundles` showed `dsh-blender-anything` as a profile bundle from `link:D:\project\opensource\dsh-blender-anything`, enabled, with one row (`include:dsh-blender-anything`). After installation, the DSH skill catalog included `blender-anything`, and calling the `skill` tool returned its full content (provider `dsh-blender-anything`). The four tools appeared in the session's PTC tool bindings.
+
+Then the live DSH tools — not just the test harness — were called on a fresh project (`live-demo`, ignored by git):
+
+- `blender_anything_run {action: "doctor"}` → `ok=true`, Blender 5.2.1 + Python 3.12.10, video ready.
+- `blender_anything_ingest` on the four stills + orbit video → `ok=true`, 4 high-resolution images, 16 detail crops, 4 video frames, 0 warnings.
+- `blender_anything_plan {action: "save"}` with the example plan → `ok=true`, 8 parts / 6 evidence items.
+- `blender_anything_run {action: "build"}` → `ok=true`, iteration 1, 4 preview views (default config: front/right/back/iso at 800 px), 14 objects, 62,188 triangles, no warnings.
+- `blender_anything_review {action: "compare"}` with 2 pairs → sheet + report created.
+- `blender_anything_run {action: "export"}` → 1,426.7 KiB GLB, `.blend`, manifest and `REPORT.md`, no warnings.
+- `blender_anything_review {action: "status"}` → all six checklist items `true`.
+
+### Display resources
+
+The bundle manifest, `cordis.patch.yml`, `locale/en.json`, `locale/zh.json`, `docs/DETAIL.md`, `docs/DETAIL.zh.md`, `docs/preview.svg`, `assets/icon.svg`, `assets/icon-180.png` and `screenshots.json` were validated by `npm run validate` (including PNG IHDR dimensions 180×180 and the 640×300 preview). The bundle showed up as enabled in `list_bundles` and the skill catalog picked up its description.
+
+**Not separately verified:** the rendered Plugin Manager detail page in a browser (light/dark, narrow widths) and the storefront card after listing. The local DSH Web URL requires a session login that was not available to the headless validation; this is an honest gap in visual UI verification, not a claim of having seen it rendered. The files are installed from the linked directory and pass the resource checks.
+
+## Artifacts retained
+
+Working-tree screenshots from the E2E run are committed under `assets/screenshots/` (`01-reference-overview.jpg`, `02-compare-sheet.jpg`, `03-renders.jpg`). The temporary projects under `.test-tmp/` and `D:\Temp\blender-anything-e2e-*` are test evidence only and are not part of the release. The example's reference pack, truth scene and solution live under [`examples/desk-lamp`](../examples/desk-lamp/README.md).
+
+## What remains unverified
+
+- Linux/macOS end-to-end execution. CI runs unit tests and metadata validation on Ubuntu and Windows, but the real-Blender E2E was run on Windows only (the Blender test skips when Blender is absent in CI).
+- DSH versions other than 0.3.0-rc.3; `engines.dsh` intentionally limits support to 0.3.x.
+- Model-quality judgement on arbitrary user references: the E2E proves the pipeline, not a universal reconstruction accuracy.
+- The awesome-dsh-plugin listing and dsh-market card appear only after the external PR is reviewed and merged; see [market-submission.md](market-submission.md).

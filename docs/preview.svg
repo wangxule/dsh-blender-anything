@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" role="img" aria-label="Reference media flows through an evidence plan into a Blender model and comparison sheet">
+  <defs>
+    <linearGradient id="pbg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FBF8F1"/>
+      <stop offset="1" stop-color="#ECE4D6"/>
+    </linearGradient>
+    <linearGradient id="porange" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F6AD55"/>
+      <stop offset="1" stop-color="#D9530B"/>
+    </linearGradient>
+    <filter id="pshadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#3A2A18" flood-opacity="0.22"/>
+    </filter>
+  </defs>
+  <rect x="1" y="1" width="638" height="298" rx="24" fill="url(#pbg)" stroke="#D8CCB9" stroke-width="2"/>
+  <g opacity="0.35" stroke="#BCAE99" stroke-width="1">
+    <path d="M26 52H614M26 248H614"/>
+  </g>
+  <!-- reference media stack -->
+  <g filter="url(#pshadow)">
+    <rect x="42" y="110" width="126" height="92" rx="12" fill="#2F4858" transform="rotate(-7 105 156)"/>
+    <rect x="34" y="94" width="128" height="92" rx="12" fill="#6B8F71" transform="rotate(4 98 140)"/>
+    <circle cx="100" cy="127" r="12" fill="#F6E7B4"/>
+    <path d="M40 168L82 129L103 151L123 130L158 168Z" fill="#31513A" transform="rotate(4 98 140)"/>
+  </g>
+  <g filter="url(#pshadow)">
+    <rect x="54" y="152" width="138" height="102" rx="14" fill="#152232"/>
+    <rect x="62" y="160" width="122" height="70" rx="8" fill="#F2E6CE"/>
+    <circle cx="86" cy="185" r="13" fill="#EE8A1C"/>
+    <path d="M112 201L148 170L174 204V224H112Z" fill="#D4A15C"/>
+    <circle cx="142" cy="247" r="17" fill="#F8F4EA"/>
+    <path d="M137 238L151 247L137 256Z" fill="#D9530B"/>
+    <rect x="168" y="238" width="16" height="16" rx="4" fill="#F8F4EA" opacity="0.85"/>
+  </g>
+  <g fill="#B45309">
+    <path d="M59 72L62 82L72 85L62 88L59 98L56 88L46 85L56 82Z"/>
+    <path d="M174 70L176 77L183 79L176 81L174 88L172 81L165 79L172 77Z" opacity="0.75"/>
+  </g>
+  <!-- arrow 1 -->
+  <g fill="none" stroke="#C2410C" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M210 158H242"/>
+    <path d="M232 146L244 158L232 170"/>
+  </g>
+  <!-- evidence plan card -->
+  <g filter="url(#pshadow)">
+    <rect x="258" y="58" width="146" height="184" rx="16" fill="#FFFDF8" stroke="#D8CCB9" stroke-width="2"/>
+    <rect x="276" y="78" width="64" height="9" rx="4.5" fill="#283647"/>
+    <rect x="276" y="96" width="106" height="6" rx="3" fill="#C8BBA7"/>
+    <rect x="276" y="118" width="16" height="16" rx="4" fill="#E07B16"/>
+    <path d="M280 126L284 130L289 122" fill="none" stroke="#FFFDF8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="300" y="121" width="76" height="7" rx="3.5" fill="#6B7280"/>
+    <rect x="276" y="144" width="16" height="16" rx="4" fill="#6B8F71"/>
+    <path d="M280 152L284 156L289 148" fill="none" stroke="#FFFDF8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="300" y="147" width="58" height="7" rx="3.5" fill="#6B7280"/>
+    <rect x="276" y="170" width="16" height="16" rx="4" fill="#A8A29E"/>
+    <path d="M281 178H287" stroke="#FFFDF8" stroke-width="2.5" stroke-linecap="round"/>
+    <rect x="300" y="173" width="68" height="7" rx="3.5" fill="#9CA3AF"/>
+    <rect x="276" y="202" width="108" height="7" rx="3.5" fill="#D1C5B2"/>
+    <rect x="276" y="216" width="78" height="7" rx="3.5" fill="#D1C5B2"/>
+  </g>
+  <!-- arrow 2 -->
+  <g fill="none" stroke="#C2410C" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M422 150H454"/>
+    <path d="M444 138L456 150L444 162"/>
+  </g>
+  <!-- model + compare -->
+  <g filter="url(#pshadow)">
+    <rect x="472" y="38" width="138" height="142" rx="16" fill="#1B2637"/>
+    <g stroke="#111827" stroke-width="3" stroke-linejoin="round">
+      <polygon points="541,62 596,92 541,122 486,92" fill="#F8C785"/>
+      <polygon points="486,92 541,122 541,158 486,128" fill="#F59E0B"/>
+      <polygon points="541,122 596,92 596,128 541,158" fill="#C2410C"/>
+    </g>
+    <g fill="none" stroke="#F8F4EA" stroke-width="6" stroke-linecap="round">
+      <path d="M479 68V56Q479 48 487 48H499"/>
+      <path d="M585 48H597Q605 48 605 56V68"/>
+      <path d="M479 150V162Q479 170 487 170H499"/>
+      <path d="M585 170H597Q605 170 605 162V150"/>
+    </g>
+  </g>
+  <g filter="url(#pshadow)">
+    <rect x="472" y="196" width="138" height="78" rx="12" fill="#FFFDF8" stroke="#D8CCB9" stroke-width="2"/>
+    <rect x="480" y="204" width="58" height="62" rx="6" fill="#7DA37F"/>
+    <circle cx="500" cy="225" r="8" fill="#F6E7B4"/>
+    <path d="M481 258L505 232L521 248L540 232V265H481Z" fill="#31513A"/>
+    <rect x="544" y="204" width="58" height="62" rx="6" fill="#1F2937"/>
+    <polygon points="573,222 594,233 573,244" fill="#F59E0B"/>
+    <rect x="544" y="255" width="58" height="3" rx="1.5" fill="#F8F4EA"/>
+    <rect x="544" y="258" width="3" height="8" fill="#F8F4EA"/>
+    <rect x="599" y="258" width="3" height="8" fill="#F8F4EA"/>
+  </g>
+  <g fill="#E07B16">
+    <circle cx="540" cy="60" r="16" fill="#FFFDF8"/>
+    <path d="M535 52L549 60L535 68Z" fill="#D9530B"/>
+  </g>
+</svg>

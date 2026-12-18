@@ -1,0 +1,137 @@
+/** Node-side wrapper around scripts/ba_media.py and project state updates for ingestion. */
+import path from 'node:path'
+import { existsSync } from 'node:fs'
+import { runProcess } from './process.js'
+import { parseLastJsonObject, nowIso, isRecord, tailText, resolveInputPath } from './util.js'
+import { ensureProjectDir, loadProject, updateProject, projectPaths } from './project.js'
+import { requireRuntime, scriptPath } from './runtime.js'
+
+function absoluteFromProject(projectDir, value) {
+  if (!value) return null
+  return path.isAbsolute(value) ? value : path.join(projectDir, value)
+}
+
+function relativeFromProject(projectDir, value) {
+  if (!value) return null
+  if (!path.isAbsolute(value)) return value.split(path.sep).join('/')
+  return path.relative(projectDir, value).split(path.sep).join('/')
+}
+
+async function normalizeIngestInputs(inputs, projectDir) {
+  if (inputs === undefined) return null
+  if (!Array.isArray(inputs)) throw new Error('inputs must be an array of image or video file paths')
+  const normalized = []
+  for (const item of inputs) {
+    if (typeof item === 'string') {
+      normalized.push({ path: await resolveInputPath(item, projectDir) })
+      continue
+    }
+    if (isRecord(item) && typeof item.path === 'string') {
+      normalized.push({ path: await resolveInputPath(item.path, projectDir), ...(typeof item.note === 'string' && item.note.trim() ? { note: item.note.trim() } : {}) })
+      continue
+    }
+    throw new Error('Each inputs entry must be a file path string')
+  }
+  return normalized
+}
+
+function ingestSummaryText(result) {
+  const summary = result.summary || {}
+  const images = Number(summary.images ?? 0)
+  const high = Number(summary.highResolutionImages ?? 0)
+  const videos = Number(summary.videos ?? 0)
+  const frames = Number(summary.videoFrames ?? 0)
+  const closeups = Number(summary.closeups ?? 0)
+  const pieces = []
+  if (images) pieces.push(`${images} image${images === 1 ? '' : 's'} (${high} high-resolution)`)
+  if (videos) pieces.push(`${videos} video${videos === 1 ? '' : 's'}`)
+  if (pieces.length === 0) return 'Reference media indexed.'
+  const derived = []
+  if (frames) derived.push(`${frames} video frame${frames === 1 ? '' : 's'}`)
+  if (closeups) derived.push(`${closeups} detail crop${closeups === 1 ? '' : 's'}`)
+  return `Indexed ${pieces.join(' and ')}${derived.length ? `; prepared ${derived.join(' and ')}` : ''}.`
+}
+
+/**
+ * Ingest video/image references into a project via ba_media.py.
+ * Throws on validation or subprocess failure; otherwise returns the tool-facing result.
+ */
+export async function ingestMedia(options) {
+  const { rawProjectDir, inputs, title, config, force = false, signal } = options
+  const projectDir = await ensureProjectDir(rawProjectDir)
+  const existing = await loadProject(projectDir)
+  const paths = projectPaths(projectDir)
+  const normalizedInputs = await normalizeIngestInputs(inputs, projectDir)
+  const runtime = await requireRuntime(config, projectDir, signal)
+  const args = [scriptPath('ba_media.py'), 'ingest', '--project-dir', projectDir, '--max-video-frames', String(config.maxVideoFrames), '--high-res-min-edge', String(config.highResolutionMinEdge)]
+  const effectiveTitle = (typeof title === 'string' && title.trim()) || existing?.title || path.basename(projectDir)
+  if (effectiveTitle) args.push('--title', effectiveTitle)
+  if (normalizedInputs !== null) args.push('--inputs-json', JSON.stringify(normalizedInputs))
+  if (force) args.push('--force')
+  const result = await runProcess({ command: runtime.python, args, cwd: projectDir, timeoutMs: 300000, signal })
+  if (result.aborted) throw signal?.reason ?? new Error('Aborted')
+  const parsed = parseLastJsonObject(result.stdout)
+  if (!parsed || parsed.ok !== true) {
+    const detail = parsed?.error || result.spawnError || tailText(result.stderr, 1200) || `ba_media.py exited with code ${result.exitCode}`
+    if (result.timedOut) throw new Error(`Reference ingestion timed out after 300 s. ${detail}`)
+    throw new Error(`Reference ingestion failed: ${detail}`)
+  }
+  const manifest = parsed
+  const derived = isRecord(manifest.derived) ? manifest.derived : {}
+  const summary = isRecord(manifest.summary) ? manifest.summary : {}
+  const imageOverview = absoluteFromProject(projectDir, derived.imageOverview)
+  const videoSheets = (Array.isArray(derived.videoSheets) ? derived.videoSheets : []).map((sheet) => ({ videoId: sheet.videoId, path: absoluteFromProject(projectDir, sheet.path) }))
+  const frames = (Array.isArray(derived.frames) ? derived.frames : []).map((frame) => ({ id: frame.id, videoId: frame.videoId, path: absoluteFromProject(projectDir, frame.path), timeSeconds: frame.timeSeconds, width: frame.width, height: frame.height }))
+  const closeups = (Array.isArray(derived.closeups) ? derived.closeups : []).map((crop) => ({ id: crop.id, sourceId: crop.sourceId, path: absoluteFromProject(projectDir, crop.path), box: crop.box }))
+  const sources = (Array.isArray(manifest.sources) ? manifest.sources : []).map((source) => ({
+    id: source.id, type: source.type, name: source.name, path: source.path, width: source.width, height: source.height,
+    ...(source.type === 'image' ? { highResolution: Boolean(source.highResolution), pixels: source.pixels } : { fps: source.fps, durationSeconds: source.durationSeconds, frameCount: source.frameCount }),
+    ...(source.note ? { note: source.note } : {}),
+  }))
+  const warnings = Array.isArray(manifest.warnings) ? manifest.warnings : []
+  const counts = {
+    images: Number(summary.images ?? sources.filter((s) => s.type === 'image').length),
+    videos: Number(summary.videos ?? sources.filter((s) => s.type === 'video').length),
+    highResolutionImages: Number(summary.highResolutionImages ?? sources.filter((s) => s.highResolution).length),
+    videoFrames: Number(summary.videoFrames ?? frames.length),
+    closeups: Number(summary.closeups ?? closeups.length),
+    duplicateGroups: Array.isArray(manifest.duplicates) ? manifest.duplicates.length : 0,
+  }
+  const manifestPath = path.join(projectDir, 'references', 'reference.json')
+  const evidencePath = path.join(projectDir, 'references', 'EVIDENCE.md')
+  await updateProject(projectDir, effectiveTitle, (project) => {
+    project.title = manifest.title || project.title
+    project.references = {
+      manifest: 'references/reference.json',
+      evidence: 'references/EVIDENCE.md',
+      summary: counts,
+      ingestedAt: nowIso(),
+      inputs: Array.isArray(manifest.inputs) ? manifest.inputs : [],
+    }
+  })
+  const summaryText = ingestSummaryText({ summary: counts })
+  const nextSteps = []
+  if (imageOverview) nextSteps.push(`Call read_image on ${imageOverview} to review all reference images at once.`)
+  for (const sheet of videoSheets) nextSteps.push(`Call read_image on ${sheet.path} to review the ${sheet.videoId} keyframes and their times.`)
+  if (closeups.length > 0) nextSteps.push(`Read the high-resolution detail crops in data.closeups (or references/reference.json) when a feature needs close inspection.`)
+  nextSteps.push(`Write the evidence-backed plan for ${projectDir} with blender_anything_plan action=save, then implement build.py and call blender_anything_run action=build.`)
+  return {
+    ok: true,
+    projectDir,
+    title: manifest.title || effectiveTitle,
+    summary: `${summaryText} Project: ${projectDir}`,
+    counts,
+    manifestPath,
+    evidencePath,
+    imageOverview,
+    videoSheets,
+    frames,
+    closeups,
+    sources,
+    duplicates: Array.isArray(manifest.duplicates) ? manifest.duplicates : [],
+    warnings,
+    nextSteps,
+  }
+}
+
+export { relativeFromProject, absoluteFromProject }

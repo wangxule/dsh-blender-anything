@@ -1,0 +1,176 @@
+/** End-to-end pipeline through the four DSH tool definitions on the desk-lamp example. */
+import assert from 'node:assert/strict'
+import { copyFile, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createTools } from '../../src/tools.js'
+import { normalizeConfig } from '../../src/config.js'
+
+const root = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
+const exampleDir = path.join(root, 'examples', 'desk-lamp')
+const referenceDir = path.join(exampleDir, 'reference')
+const videoDir = path.join(exampleDir, 'video')
+const solutionDir = path.join(exampleDir, 'solution')
+const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'blender-anything-e2e-'))
+const projectDir = path.join(tempRoot, 'nook01-project')
+const signal = new AbortController().signal
+
+function log(message) { console.log(message) }
+function bold(title) { console.log('\n=== ' + title + ' ===') }
+async function exists(file) { try { await stat(file); return true } catch { return false } }
+
+async function main() {
+  const referenceFiles = (await readdir(referenceDir)).filter((name) => /^nook01_.*\.png$/i.test(name)).sort().map((name) => path.join(referenceDir, name))
+  const videoFiles = (await readdir(videoDir)).filter((name) => /\.mp4$/i.test(name)).sort().map((name) => path.join(videoDir, name))
+  assert.equal(referenceFiles.length, 4, 'the example must have four high-resolution stills')
+  assert.ok(videoFiles.length >= 1, 'the example must have an orbit video')
+  const inputs = [...referenceFiles, videoFiles[0]]
+  assert.ok(await exists(path.join(solutionDir, 'build.py')), 'example solution build.py is missing')
+  assert.ok(await exists(path.join(solutionDir, 'plan.json')), 'example solution plan.json is missing')
+
+  const config = normalizeConfig({ maxVideoFrames: 8, highResolutionMinEdge: 1600, renderSize: 480, renderViews: ['front', 'right', 'iso'] })
+  const definitions = createTools(config)
+  const byName = new Map(definitions.map((definition) => [definition.name, definition]))
+  async function call(name, args) {
+    const definition = byName.get(name)
+    assert.ok(definition, `missing tool ${name}`)
+    const value = await definition.execute(args, { signal })
+    log(`[${name}${args.action ? ' ' + args.action : ''}] ok=${value.ok}: ${value.summary}`)
+    if (value.ok === false) log((value.logTail || '').slice(0, 1200))
+    return value
+  }
+
+  bold('1. Doctor')
+  const doctor = await call('blender_anything_run', { action: 'doctor' })
+  assert.equal(doctor.ok, true, 'doctor failed; install Blender/Python or set BLENDER_PATH/PYTHON: ' + doctor.summary)
+  assert.equal(doctor.canIngestVideo, true, 'OpenCV is required for the video part of this example')
+  assert.equal(doctor.runtime.blenderVersion.startsWith('5.2'), true, 'expected Blender 5.2.x for this validation run; got ' + doctor.runtime.blenderVersion)
+
+  bold('2. Ingest mixed reference media')
+  const ingest = await call('blender_anything_ingest', { project_dir: projectDir, inputs, title: 'NOOK 01 desk lamp — E2E' })
+  assert.equal(ingest.ok, true, ingest.summary)
+  assert.equal(ingest.counts.images, 4)
+  assert.equal(ingest.counts.highResolutionImages, 4)
+  assert.equal(ingest.counts.closeups, 16, 'four high-res images should yield four detail crops each')
+  assert.equal(ingest.counts.videos, 1)
+  assert.ok(ingest.counts.videoFrames >= 4, 'the orbit video should yield several frames')
+  assert.equal(ingest.sources.length, 5)
+  assert.equal(ingest.closeups.length, 16)
+  assert.ok(await exists(ingest.manifestPath), 'reference.json missing')
+  assert.ok(await exists(ingest.evidencePath), 'EVIDENCE.md missing')
+  assert.ok(await exists(ingest.imageOverview), 'image contact sheet missing')
+  assert.ok(await exists(ingest.videoSheets[0].path), 'video contact sheet missing')
+  for (const frame of ingest.frames) assert.ok(await exists(frame.path), `frame missing: ${frame.path}`)
+  for (const closeup of ingest.closeups) assert.ok(await exists(closeup.path), `closeup missing: ${closeup.path}`)
+  const reference = JSON.parse(await readFile(ingest.manifestPath, 'utf8'))
+  assert.equal(reference.sources.filter((source) => source.highResolution).length, 4)
+  assert.equal(reference.summary.closeups, 16)
+  log(`   ${ingest.counts.videoFrames} frames; 16 detail crops; sheets and manifest verified`)
+
+  bold('3. Save and validate the evidence plan')
+  const planInput = JSON.parse(await readFile(path.join(solutionDir, 'plan.json'), 'utf8'))
+  const planSaved = await call('blender_anything_plan', { project_dir: projectDir, action: 'save', plan: planInput })
+  assert.equal(planSaved.ok, true, planSaved.summary)
+  assert.ok(planSaved.counts.parts >= 4, 'the example plan should have several parts')
+  assert.ok(planSaved.counts.evidence >= 4, 'the example plan should have evidence items')
+  assert.ok(await exists(planSaved.planPath), 'plan.json missing')
+  assert.ok(await exists(planSaved.markdownPath), 'plan.md missing')
+  const planMarkdown = await readFile(planSaved.markdownPath, 'utf8')
+  assert.match(planMarkdown, /## Evidence/)
+  assert.match(planMarkdown, /measured/)
+  const planGet = await call('blender_anything_plan', { project_dir: projectDir, action: 'get' })
+  assert.equal(planGet.ok, true)
+  assert.equal(planGet.plan.parts.length, planInput.parts.length)
+
+  bold('4. Build in headless Blender and render previews')
+  await copyFile(path.join(solutionDir, 'build.py'), path.join(projectDir, 'build.py'))
+  const build = await call('blender_anything_run', { action: 'build', project_dir: projectDir })
+  assert.equal(build.ok, true, 'build failed: ' + build.summary)
+  assert.equal(build.iteration, 1)
+  assert.equal(build.renders.length, 3, 'expected three preview renders')
+  for (const file of build.renders) assert.ok(await exists(file), `render missing: ${file}`)
+  assert.ok(await exists(build.scenePath), 'scene.blend missing')
+  assert.ok(build.stats && build.stats.objectCount >= 4, 'scene stats should describe the lamp objects')
+  assert.ok(build.stats.triangleCount > 100, 'scene should contain real geometry')
+  assert.ok(await exists(build.reportPath), 'render report missing')
+  const projectAfterBuild = JSON.parse(await readFile(path.join(projectDir, 'project.json'), 'utf8'))
+  assert.equal(projectAfterBuild.iteration, 1)
+  assert.equal(projectAfterBuild.latestBuild.ok, true)
+  log(`   iteration 1: ${build.stats.objectCount} objects, ${build.stats.triangleCount} triangles`)
+
+  bold('5. Compare references with renders')
+  const compare = await call('blender_anything_review', {
+    action: 'compare',
+    project_dir: projectDir,
+    pairs: [
+      { reference: 'image-01', render: 'iso', label: 'three-quarter overview' },
+      { reference: 'image-02', render: 'front', label: 'front proportions' },
+      { reference: 'image-03', render: 'right', label: 'side profile' },
+    ],
+  })
+  assert.equal(compare.ok, true, compare.summary)
+  assert.equal(compare.mode, 'pairs')
+  assert.equal(compare.pairs.length, 3)
+  assert.ok(await exists(compare.sheetPath), 'comparison sheet missing')
+  assert.ok(await exists(compare.reportPath), 'comparison report missing')
+  const compareReport = JSON.parse(await readFile(compare.reportPath, 'utf8'))
+  assert.equal(compareReport.pairs.length, 3)
+  assert.ok((await stat(compare.sheetPath)).size > 20_000, 'comparison sheet is unexpectedly small')
+  const projectAfterReview = JSON.parse(await readFile(path.join(projectDir, 'project.json'), 'utf8'))
+  assert.equal(projectAfterReview.latestReview.pairs, 3)
+  const statusBeforeExport = await call('blender_anything_review', { action: 'status', project_dir: projectDir })
+  const beforeById = Object.fromEntries(statusBeforeExport.checklist.map((item) => [item.id, item.ok]))
+  assert.equal(beforeById.references, true)
+  assert.equal(beforeById.plan, true)
+  assert.equal(beforeById.build, true)
+  assert.equal(beforeById.renders, true)
+  assert.equal(beforeById.review, true)
+  assert.equal(beforeById.deliverables, false)
+  log('   status before export: references/plan/build/renders/review verified; deliverables still missing as expected')
+
+  bold('6. Export deliverables')
+  const exported = await call('blender_anything_run', { action: 'export', project_dir: projectDir })
+  assert.equal(exported.ok, true, 'export failed: ' + exported.summary)
+  assert.ok(await exists(exported.deliverables.blend), 'deliverable .blend missing')
+  assert.ok(await exists(exported.deliverables.glb), 'deliverable .glb missing')
+  assert.ok(await exists(exported.deliverables.manifest), 'manifest.json missing')
+  assert.ok(await exists(exported.deliverables.report), 'REPORT.md missing')
+  const glb = await readFile(exported.deliverables.glb)
+  assert.equal(glb.subarray(0, 4).toString('ascii'), 'glTF', 'GLB must start with the glTF magic')
+  assert.ok(glb.length > 5000, 'GLB is unexpectedly small')
+  const manifest = JSON.parse(await readFile(exported.deliverables.manifest, 'utf8'))
+  assert.equal(manifest.schemaVersion, 1)
+  assert.equal(manifest.generator.name, 'dsh-blender-anything')
+  assert.ok(manifest.evidenceSummary.parts >= 4)
+  assert.ok(manifest.evidenceSummary.scale.status)
+  assert.ok(manifest.files.some((file) => file.role === 'glb'))
+  const reportText = await readFile(exported.deliverables.report, 'utf8')
+  assert.match(reportText, /## Modeling plan/)
+  assert.match(reportText, /## Scene statistics/)
+  assert.match(reportText, /## Limits/)
+  assert.equal(manifest.warnings.length, 0, 'clean E2E export should have no warnings: ' + manifest.warnings.join('; '))
+
+  bold('7. Final status')
+  const status = await call('blender_anything_review', { action: 'status', project_dir: projectDir })
+  assert.equal(status.ok, true)
+  assert.deepEqual(status.checklist.map((item) => item.ok), [true, true, true, true, true, true])
+  assert.equal(status.state.readyForExport, true)
+
+  console.log('\nE2E PASS: ingest → plan → build → compare → export, all assertions passed.')
+  console.log(`Project directory: ${projectDir}`)
+  console.log(`Artifacts: ${path.join(projectDir, 'deliverables')}`)
+}
+
+try {
+  await main()
+} catch (error) {
+  console.error('\nE2E FAILED:', error instanceof Error ? error.stack || error.message : error)
+  process.exitCode = 1
+} finally {
+  if (process.env.BA_E2E_KEEP === '1') {
+    console.log(`\nKept temporary project for inspection: ${projectDir}`)
+  } else {
+    await rm(tempRoot, { recursive: true, force: true }).catch(() => {})
+  }
+}

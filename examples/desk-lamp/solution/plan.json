@@ -1,0 +1,224 @@
+{
+  "title": "NOOK 01 dome desk lamp — example solution",
+  "summary": "An evidence-backed reconstruction of the NOOK 01 desk lamp. The base diameter and overall height come from the example brief; the shade, stem, hardware and cable are shaped from the four high-resolution views and the orbit clip. The example build keeps the lamp body and cable and leaves the studio out of the deliverable.",
+  "scale": {
+    "status": "known",
+    "basis": "Example brief: the warm-ivory base is 176 mm in diameter and the overall lamp height is 315.6 mm; the front and side stills agree with these proportions. Dimensions in plan and build.py are in metres.",
+    "unit": "m"
+  },
+  "evidence": [
+    {
+      "id": "E1",
+      "source": "image-01",
+      "observation": "Three-quarter overview: deep-teal dome is wider than the ivory base; slender brass stem; dome tilted down toward the front; small top button; cable exits at the rear.",
+      "confidence": "estimated"
+    },
+    {
+      "id": "E2",
+      "source": "image-02",
+      "observation": "Front view: round ivory base, 176 mm diameter per the brief; visible warm diffuser under the shade rim; knob sits to the viewer's right (x=+30 mm, y=-47.5 mm).",
+      "confidence": "measured"
+    },
+    {
+      "id": "E3",
+      "source": "image-03",
+      "observation": "Left profile: the dome is tilted about 12 degrees around X; the front rim is higher than the rear rim; ball joint sits near z=230 mm; stem is a taper from about 27 mm to 22 mm.",
+      "confidence": "estimated"
+    },
+    {
+      "id": "E4",
+      "source": "image-04",
+      "observation": "Rear three-quarter: brass top button about 40 mm across; cable grommet at the rear of the base; cable is a dark braided S-curve; brass knob is visible on the right front of the base.",
+      "confidence": "estimated"
+    },
+    {
+      "id": "E5",
+      "source": "image-01-detail-01",
+      "observation": "High-resolution crop of the upper-left: top button, brushed brass dome rim and enamel highlight confirm the dome is smoothly curved with a brass edge trim.",
+      "confidence": "estimated"
+    },
+    {
+      "id": "E6",
+      "source": "video-01-frame-02",
+      "observation": "Orbit frame at 1.5 s from the front-right confirms the dome is rotationally symmetric and the cable leaves the rear of the base before curving to the right.",
+      "confidence": "estimated"
+    }
+  ],
+  "parts": [
+    {
+      "id": "base",
+      "name": "Warm-ivory ceramic base",
+      "confidence": "measured",
+      "evidence": [
+        "E2"
+      ],
+      "dimensions_m": [
+        0.176,
+        0.176,
+        0.022
+      ],
+      "position_m": [
+        0,
+        0,
+        0.011
+      ],
+      "material": "warm ivory ceramic",
+      "notes": "Round puck with soft R5 top and bottom edges."
+    },
+    {
+      "id": "stem",
+      "name": "Brushed brass stem",
+      "confidence": "estimated",
+      "evidence": [
+        "E1",
+        "E3"
+      ],
+      "dimensions_m": [
+        0.058,
+        0.058,
+        0.198
+      ],
+      "position_m": [
+        0,
+        0,
+        0.121
+      ],
+      "material": "brushed brass",
+      "notes": "Flared base boss; tapered pipe Ø27 to Ø22 mm; collar near z=200 mm; socket cup at z=220 mm."
+    },
+    {
+      "id": "ball_joint",
+      "name": "Brass ball joint",
+      "confidence": "estimated",
+      "evidence": [
+        "E1",
+        "E3"
+      ],
+      "dimensions_m": [
+        0.04,
+        0.04,
+        0.04
+      ],
+      "position_m": [
+        0,
+        0,
+        0.23
+      ],
+      "material": "brushed brass",
+      "notes": "Pivot sphere 40 mm across; the shade assembly rotates about it."
+    },
+    {
+      "id": "shade",
+      "name": "Deep-teal enamel dome shade",
+      "confidence": "estimated",
+      "evidence": [
+        "E1",
+        "E3",
+        "E5"
+      ],
+      "dimensions_m": [
+        0.2234,
+        0.2234,
+        0.08
+      ],
+      "position_m": [
+        0,
+        0,
+        0.268
+      ],
+      "rotation_deg": [
+        -12,
+        0,
+        0
+      ],
+      "material": "deep-teal enamel and brass rim",
+      "notes": "Ellipsoid dome with rim radius 110 mm and dome height 80 mm; brass rim torus around the opening; tilted 12° forward about X from the pivot at z=230 mm."
+    },
+    {
+      "id": "diffuser",
+      "name": "Warm opal diffuser",
+      "confidence": "estimated",
+      "evidence": [
+        "E2",
+        "E3"
+      ],
+      "dimensions_m": [
+        0.21,
+        0.21,
+        0.006
+      ],
+      "position_m": [
+        0,
+        0,
+        0.25
+      ],
+      "material": "opal warm-white diffuser",
+      "notes": "Shallow dish just inside the shade opening; warm emission."
+    },
+    {
+      "id": "top_button",
+      "name": "Brass top button",
+      "confidence": "estimated",
+      "evidence": [
+        "E4",
+        "E5"
+      ],
+      "dimensions_m": [
+        0.04,
+        0.04,
+        0.008
+      ],
+      "position_m": [
+        0,
+        0,
+        0.315
+      ],
+      "material": "brushed brass",
+      "notes": "Low cylindrical button at the crown of the shade."
+    },
+    {
+      "id": "dimmer_knob",
+      "name": "Brass dimmer knob",
+      "confidence": "estimated",
+      "evidence": [
+        "E2",
+        "E4"
+      ],
+      "dimensions_m": [
+        0.03,
+        0.03,
+        0.0095
+      ],
+      "position_m": [
+        0.03,
+        -0.0475,
+        0.0268
+      ],
+      "material": "brushed brass with ivory pointer",
+      "notes": "Sits on the base top at x=+30 mm, y=-47.5 mm; ivory pointer line points toward the front edge."
+    },
+    {
+      "id": "cable",
+      "name": "Charcoal braided power cable and brass grommet",
+      "confidence": "estimated",
+      "evidence": [
+        "E1",
+        "E4",
+        "E6"
+      ],
+      "position_m": [
+        0.3,
+        0.25,
+        0.01
+      ],
+      "material": "charcoal braided cable and brass grommet",
+      "notes": "Exits the rear of the base at about z=11 mm and runs in a long S-curve across the tabletop. The cable path is an estimate from the visible part."
+    }
+  ],
+  "assumptions": [
+    "The base diameter 176 mm and overall height 315.6 mm are treated as the supplied reference dimensions.",
+    "The unseen underside is flat and plain.",
+    "The far end of the cable is outside the reference framing; its continuation is estimated.",
+    "No text, logos or third-party markings appear on the lamp."
+  ]
+}

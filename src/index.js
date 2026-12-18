@@ -1,0 +1,50 @@
+/** dsh-blender-anything — DSH host plugin entry. */
+import { normalizeConfig, DEFAULT_CONFIG } from './config.js'
+import { VIEWS } from './constants.js'
+import { createTools } from './tools.js'
+import { registerBundledSkill } from './skill.js'
+
+export const name = 'dsh-blender-anything'
+export const inject = ['tools']
+
+let Schema = null
+for (const specifier of ['@deepseek-ai/schemastery', 'schemastery']) {
+  try {
+    const mod = await import(/* webpackIgnore: true */ specifier)
+    const candidate = mod?.default ?? mod
+    if (candidate && typeof candidate.object === 'function') { Schema = candidate; break }
+  } catch {
+    // The host provides schemastery in supported DSH profiles; fall back to normalizeConfig validation.
+  }
+}
+
+/**
+ * Config schema for the bundle row. `apply()` still runs `normalizeConfig`, so the plugin
+ * behaves the same when schemastery is unavailable or a caller bypasses the schema.
+ */
+export const Config = Schema
+  ? Schema.object({
+      blenderPath: Schema.string().default('').description('Blender executable path. Empty means auto-discover.'),
+      pythonPath: Schema.string().default('').description('Python 3.10+ interpreter path. Empty means auto-discover.'),
+      maxVideoFrames: Schema.number().min(1).max(60).default(DEFAULT_CONFIG.maxVideoFrames).description('Maximum number of keyframes to extract per video.'),
+      highResolutionMinEdge: Schema.number().min(256).max(8192).default(DEFAULT_CONFIG.highResolutionMinEdge).description('Longest-side threshold in pixels for a high-resolution still.'),
+      blenderTimeoutSeconds: Schema.number().min(10).max(3600).default(DEFAULT_CONFIG.blenderTimeoutSeconds).description('Timeout in seconds for one Blender build or render.'),
+      renderSize: Schema.number().min(256).max(2048).default(DEFAULT_CONFIG.renderSize).description('Square preview render size in pixels.'),
+      renderViews: Schema.array(Schema.string()).default([...DEFAULT_CONFIG.renderViews]).description(`Default preview views: ${VIEWS.join(', ')}.`),
+    })
+  : undefined
+
+/**
+ * Register the bundled skill and four DSH tools. Every registration is an effect, so
+ * plugin unload and HMR remove the tools and the skill provider.
+ */
+export function apply(ctx, rawConfig) {
+  const config = normalizeConfig(rawConfig ?? {})
+  registerBundledSkill(ctx)
+  const tools = createTools(config)
+  for (const tool of tools) {
+    ctx.effect(() => ctx.tools.register(tool), `dsh-blender-anything:${tool.name}`)
+  }
+}
+
+export const __internals = { normalizeConfig, DEFAULT_CONFIG }

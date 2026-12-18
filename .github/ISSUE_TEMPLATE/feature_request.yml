@@ -1,0 +1,25 @@
+name: Feature or example request
+description: Suggest a capability, an example scene, or a documentation improvement.
+title: '[idea] '
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the modeling workflow or user need, not just the implementation.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: A tool, an example scene, a guide, or a small UI integration.
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Is this in scope?
+      description: This project is reference-driven, headless modeling. Camera solve, photogrammetry and a GUI bridge are out of scope; dsh-blender-plugin is the optional GUI companion.
+      options:
+        - label: This does not require automatic camera solve or photogrammetry.
+          required: true

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security report
+    url: https://github.com/wangxule/dsh-blender-anything/security/advisories/new
+    about: Report a suspected vulnerability privately; do not open a public issue.
+  - name: dsh-market submission notes
+    url: https://github.com/wangxule/dsh-blender-anything/blob/main/docs/market-submission.md
+    about: How this plugin is listed in the community plugin catalog.

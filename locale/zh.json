@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Blender Anything",
+    "description": "在 DeepSeek Harness 中进行参考驱动的 Blender 建模：把视频、照片与高清静态图整理成带标注的联系表和细节裁切，形成有证据的场景计划，完成无头 Blender 构建、对比渲染，并导出 .blend/.glb。启用后会在任意会话中提供随包 skill `blender-anything` 与四个 `blender_anything_*` 工具。需要 Blender 5.2 和本地 Python 3.10+（Pillow、NumPy；视频还需 OpenCV）。参考图由当前 DSH 模型读取，媒体保存在本地；不包含相机求解或 GUI 桥接。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

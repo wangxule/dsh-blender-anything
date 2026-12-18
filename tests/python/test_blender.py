@@ -1,0 +1,870 @@
+"""Real-Blender integration tests for scripts/ba_blender.py.
+
+Run from the repository root::
+
+    python -m unittest discover -s tests/python -p "test_blender.py" -v
+
+The tests are skipped when no Blender executable is found (BLENDER_PATH env
+var, then the D:/tool/Blender 5.2/blender.exe install, then PATH). All build
+scripts and outputs live in a temporary directory; project files are never
+modified.
+"""
+
+import json
+import os
+import shutil
+import struct
+import subprocess
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+SCRIPT_PATH = PROJECT_ROOT / "scripts" / "ba_blender.py"
+DEFAULT_BLENDER = Path("D:/tool/Blender 5.2/blender.exe")
+
+VALID_VIEWS = ("front", "right", "back", "left", "top", "iso", "iso_back")
+
+
+def find_blender():
+    """Locate a Blender executable, preferring BLENDER_PATH."""
+    candidates = []
+    env_value = os.environ.get("BLENDER_PATH")
+    if env_value:
+        candidates.append(Path(env_value))
+    candidates.append(DEFAULT_BLENDER)
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    return shutil.which("blender")
+
+
+BLENDER = find_blender()
+
+
+def norm_path(value):
+    return os.path.normcase(os.path.normpath(os.path.abspath(str(value))))
+
+
+def run_blender(argv, cwd=None, timeout=420):
+    return subprocess.run(
+        [BLENDER, *argv],
+        cwd=str(cwd) if cwd is not None else None,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+    )
+
+
+def result_lines(stdout):
+    return [line.strip() for line in stdout.splitlines() if line.strip().startswith("BA_RESULT ")]
+
+
+def parse_ba_result(stdout):
+    lines = result_lines(stdout)
+    if not lines:
+        return None
+    return json.loads(lines[-1][len("BA_RESULT "):])
+
+
+def diagnose(proc):
+    return "\n--- stdout (tail) ---\n%s\n--- stderr (tail) ---\n%s" % (
+        proc.stdout[-4000:],
+        proc.stderr[-4000:],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Minimal PNG reader (stdlib only: zlib + struct) used to check the renders.
+# ---------------------------------------------------------------------------
+
+
+def _paeth(a, b, c):
+    p = a + b - c
+    pa = abs(p - a)
+    pb = abs(p - b)
+    pc = abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    if pb <= pc:
+        return b
+    return c
+
+
+def decode_png(path):
+    """Return (width, height, channels, rows) for an 8-bit PNG.
+
+    Supports color type 2 (RGB) and 6 (RGBA), no interlacing; that is what
+    Blender's PNG writer emits for the QA renders.
+    """
+    data = Path(path).read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG file: %s" % path)
+
+    pos = 8
+    width = height = bit_depth = color_type = interlace = None
+    idat = []
+    while pos < len(data):
+        length = struct.unpack_from(">I", data, pos)[0]
+        chunk_type = data[pos + 4:pos + 8]
+        chunk_data = data[pos + 8:pos + 8 + length]
+        pos += 12 + length
+        if chunk_type == b"IHDR":
+            width, height, bit_depth, color_type, _comp, _filt, interlace = struct.unpack(
+                ">IIBBBBB", chunk_data
+            )
+        elif chunk_type == b"IDAT":
+            idat.append(chunk_data)
+        elif chunk_type == b"IEND":
+            break
+
+    if width is None or height is None:
+        raise ValueError("PNG has no IHDR chunk")
+    if bit_depth != 8 or interlace != 0:
+        raise ValueError("unsupported PNG bit depth/interlace: %r/%r" % (bit_depth, interlace))
+    channels = {0: 1, 2: 3, 4: 2, 6: 4}.get(color_type)
+    if channels is None:
+        raise ValueError("unsupported PNG color type: %r" % color_type)
+
+    raw = zlib.decompress(b"".join(idat))
+    stride = width * channels
+    rows = []
+    previous = bytearray(stride)
+    offset = 0
+    for _y in range(height):
+        filter_type = raw[offset]
+        offset += 1
+        row = bytearray(raw[offset:offset + stride])
+        offset += stride
+        recon = bytearray(stride)
+        for i in range(stride):
+            value = row[i]
+            left = recon[i - channels] if i >= channels else 0
+            up = previous[i]
+            up_left = previous[i - channels] if i >= channels else 0
+            if filter_type == 0:
+                recon[i] = value
+            elif filter_type == 1:
+                recon[i] = (value + left) & 0xFF
+            elif filter_type == 2:
+                recon[i] = (value + up) & 0xFF
+            elif filter_type == 3:
+                recon[i] = (value + ((left + up) >> 1)) & 0xFF
+            elif filter_type == 4:
+                recon[i] = (value + _paeth(left, up, up_left)) & 0xFF
+            else:
+                raise ValueError("unsupported PNG filter type %r" % filter_type)
+        rows.append(bytes(recon))
+        previous = recon
+    return width, height, channels, rows
+
+
+def analyze_png(path, background_tolerance=6):
+    """Summarize a render: size, colours, foreground bbox and background."""
+    width, height, channels, rows = decode_png(path)
+    pixel = lambda x, y: rows[y][x * channels:x * channels + 3]
+    background = tuple(pixel(0, 0))
+    colors = set()
+    saturated = 0
+    foreground = 0
+    min_x, min_y, max_x, max_y = width, height, -1, -1
+    for y in range(height):
+        row = rows[y]
+        for x in range(width):
+            r, g, b = row[x * channels], row[x * channels + 1], row[x * channels + 2]
+            colors.add((r, g, b))
+            if max(r, g, b) - min(r, g, b) >= 25:
+                saturated += 1
+            if (
+                abs(r - background[0]) > background_tolerance
+                or abs(g - background[1]) > background_tolerance
+                or abs(b - background[2]) > background_tolerance
+            ):
+                foreground += 1
+                if x < min_x:
+                    min_x = x
+                if x > max_x:
+                    max_x = x
+                if y < min_y:
+                    min_y = y
+                if y > max_y:
+                    max_y = y
+    return {
+        "width": width,
+        "height": height,
+        "channels": channels,
+        "background": background,
+        "distinct_colors": len(colors),
+        "saturated_pixels": saturated,
+        "foreground_pixels": foreground,
+        "foreground_bbox": (min_x, min_y, max_x, max_y),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Fixture build script: a beveled cube + an arrayed cylinder, two Principled
+# materials, a camera, a light and one image-texture node with a missing file.
+# ---------------------------------------------------------------------------
+
+FIXTURE_BUILD_SCRIPT = '''import json
+import os
+import sys
+
+import bpy
+
+from ba_fixture_helper import HELPER_VALUE
+
+marker = {
+    "name": __name__,
+    "file": os.path.abspath(__file__),
+    "initial_object_count": len(bpy.context.scene.objects),
+    "ba_project_dir": os.environ.get("BA_PROJECT_DIR"),
+    "ba_scene_path": os.environ.get("BA_SCENE_PATH"),
+    "helper": HELPER_VALUE,
+}
+
+scene = bpy.context.scene
+
+bpy.ops.mesh.primitive_cube_add(size=1.0, location=(-0.75, 0.0, 0.5))
+cube = bpy.context.object
+cube.name = "FixtureCube"
+bevel = cube.modifiers.new("Bevel", "BEVEL")
+bevel.width = 0.05
+bevel.segments = 2
+
+cube_mat = bpy.data.materials.new("CubeMat")
+cube_mat.use_nodes = True
+cube_mat.diffuse_color = (0.85, 0.18, 0.12, 1.0)
+cube_bsdf = cube_mat.node_tree.nodes.get("Principled BSDF")
+cube_bsdf.inputs["Base Color"].default_value = (0.85, 0.18, 0.12, 1.0)
+cube.data.materials.append(cube_mat)
+
+missing_image = bpy.data.images.new("MissingTex", 4, 4)
+missing_image.source = "FILE"
+missing_image.filepath = "//textures/does-not-exist.png"
+texture_node = cube_mat.node_tree.nodes.new("ShaderNodeTexImage")
+texture_node.image = missing_image
+
+bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=0.3, depth=1.2, location=(0.9, 0.15, 0.6))
+cylinder = bpy.context.object
+cylinder.name = "FixtureCylinder"
+array = cylinder.modifiers.new("Array", "ARRAY")
+array.count = 2
+array.relative_offset_displace = (1.5, 0.0, 0.0)
+
+cylinder_mat = bpy.data.materials.new("CylMat")
+cylinder_mat.use_nodes = True
+cylinder_mat.diffuse_color = (0.15, 0.45, 0.85, 1.0)
+cylinder_bsdf = cylinder_mat.node_tree.nodes.get("Principled BSDF")
+cylinder_bsdf.inputs["Base Color"].default_value = (0.15, 0.45, 0.85, 1.0)
+cylinder.data.materials.append(cylinder_mat)
+
+camera_data = bpy.data.cameras.new("FixtureCam")
+camera = bpy.data.objects.new("FixtureCam", camera_data)
+scene.collection.objects.link(camera)
+camera.location = (7.0, -7.0, 5.0)
+camera.rotation_euler = (1.1, 0.0, 0.8)
+scene.camera = camera
+
+light_data = bpy.data.lights.new("FixtureLight", type="POINT")
+light = bpy.data.objects.new("FixtureLight", light_data)
+scene.collection.objects.link(light)
+light.location = (2.0, -2.0, 3.0)
+light_data.energy = 100.0
+
+marker["final_object_count"] = len(scene.objects)
+with open(os.environ["BA_SCENE_PATH"] + ".marker.json", "w", encoding="utf-8") as handle:
+    json.dump(marker, handle, indent=2)
+
+sys.exit(0)
+'''
+
+
+@unittest.skipUnless(
+    BLENDER is not None and SCRIPT_PATH.is_file(),
+    "Blender executable (BLENDER_PATH / %s) or scripts/ba_blender.py is not available"
+    % DEFAULT_BLENDER,
+)
+class BlenderPipelineTests(unittest.TestCase):
+    maxDiff = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmpdir = tempfile.TemporaryDirectory(prefix="ba-blender-test-")
+        cls.tmp = Path(cls._tmpdir.name).resolve()
+        cls.scene_path = cls.tmp / "fixture.blend"
+        cls.build_script = cls.tmp / "build_fixture.py"
+        cls.helper_module = cls.tmp / "ba_fixture_helper.py"
+        cls.helper_module.write_text('HELPER_VALUE = "project-dir-import-ok"\n', encoding="utf-8")
+        cls.build_script.write_text(FIXTURE_BUILD_SCRIPT, encoding="utf-8")
+
+        cls.build_proc = run_blender(
+            [
+                "-b",
+                "--factory-startup",
+                "-P",
+                str(SCRIPT_PATH),
+                "--",
+                "build",
+                "--script",
+                str(cls.build_script),
+                "--scene",
+                str(cls.scene_path),
+                "--project-dir",
+                str(cls.tmp),
+            ],
+            cwd=cls.tmp,
+        )
+        cls.build_result = parse_ba_result(cls.build_proc.stdout)
+        if cls.scene_path.is_file():
+            stat = cls.scene_path.stat()
+            cls.scene_signature = (stat.st_size, stat.st_mtime_ns)
+        else:
+            cls.scene_signature = None
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmpdir.cleanup()
+
+    # -- helpers --------------------------------------------------------
+
+    def _expect_ok(self, proc, label):
+        self.assertEqual(proc.returncode, 0, msg="%s failed.%s" % (label, diagnose(proc)))
+        result = parse_ba_result(proc.stdout)
+        self.assertIsNotNone(result, msg="%s printed no BA_RESULT line.%s" % (label, diagnose(proc)))
+        self.assertTrue(result.get("ok"), msg="%s returned an error: %r" % (label, result))
+        return result
+
+    def _expect_error(self, proc, label):
+        self.assertEqual(proc.returncode, 1, msg="%s should exit 1.%s" % (label, diagnose(proc)))
+        result = parse_ba_result(proc.stdout)
+        self.assertIsNotNone(result, msg="%s printed no BA_RESULT line.%s" % (label, diagnose(proc)))
+        self.assertFalse(result.get("ok"), msg="%s should report ok=false: %r" % (label, result))
+        self.assertIsInstance(result.get("error"), str)
+        self.assertTrue(result["error"], msg="error message should not be empty")
+        return result
+
+    def _assert_scene_untouched(self):
+        self.assertIsNotNone(self.scene_signature, "fixture scene was not built")
+        stat = self.scene_path.stat()
+        self.assertEqual(
+            (stat.st_size, stat.st_mtime_ns),
+            self.scene_signature,
+            "an action modified the input .blend file",
+        )
+
+    # -- tests ----------------------------------------------------------
+
+    def test_01_build_creates_scene_and_stats(self):
+        proc = self.build_proc
+        result = self._expect_ok(proc, "build")
+        self.assertEqual(len(result_lines(proc.stdout)), 1, msg=diagnose(proc))
+
+        self.assertTrue(self.scene_path.is_file(), msg=diagnose(proc))
+        self.assertGreater(self.scene_path.stat().st_size, 1000)
+        self.assertEqual(norm_path(result["scenePath"]), norm_path(self.scene_path))
+        self.assertEqual(norm_path(result["scriptPath"]), norm_path(self.build_script))
+        self.assertEqual(norm_path(result["projectDir"]), norm_path(self.tmp))
+        self.assertIsInstance(result["durationMs"], (int, float))
+        self.assertGreaterEqual(result["durationMs"], 0)
+
+        stats = result["stats"]
+        self.assertTrue(stats.get("ok", True))
+        self.assertEqual(stats["objectCount"], 4)
+        self.assertEqual(stats["meshCount"], 2)
+        self.assertEqual(stats["vertexCount"], 56)  # cube 8 + cylinder 48 (raw data)
+        self.assertEqual(stats["polygonCount"], 32)  # cube 6 + cylinder 26
+        self.assertEqual(stats["materialCount"], 2)
+        self.assertEqual(
+            stats["triangleCount"],
+            sum(item["triangles"] for item in stats["objects"] if item["type"] == "MESH"),
+        )
+        self.assertGreater(stats["triangleCount"], 100)
+
+        names = {item["name"] for item in stats["objects"]}
+        self.assertEqual(names, {"FixtureCube", "FixtureCylinder", "FixtureCam", "FixtureLight"})
+        # The empty factory scene must not contribute a default cube/camera/light.
+        self.assertNotIn("Cube", names)
+        self.assertNotIn("Camera", names)
+        self.assertNotIn("Light", names)
+
+        bounds = stats["bounds"]
+        self.assertIsNotNone(bounds)
+        for got, want in zip(bounds["min"], (-1.25, -0.5, 0.0)):
+            self.assertAlmostEqual(got, want, places=4)
+        for got, want in zip(bounds["max"], (2.1, 0.5, 1.2)):
+            self.assertAlmostEqual(got, want, places=4)
+
+        marker_path = Path(str(self.scene_path) + ".marker.json")
+        self.assertTrue(marker_path.is_file(), msg="fixture marker file missing")
+        marker = json.loads(marker_path.read_text(encoding="utf-8"))
+        self.assertEqual(marker["name"], "__main__")
+        self.assertEqual(norm_path(marker["file"]), norm_path(self.build_script))
+        self.assertEqual(marker["initial_object_count"], 0)
+        self.assertEqual(marker["final_object_count"], 4)
+        self.assertEqual(norm_path(marker["ba_project_dir"]), norm_path(self.tmp))
+        self.assertEqual(norm_path(marker["ba_scene_path"]), norm_path(self.scene_path))
+        self.assertEqual(marker["helper"], "project-dir-import-ok")
+
+    def test_02_inspect_writes_report(self):
+        out = self.tmp / "inspect.json"
+        proc = run_blender(
+            ["-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "inspect", "--out", str(out)]
+        )
+        result = self._expect_ok(proc, "inspect --out")
+        self.assertEqual(len(result_lines(proc.stdout)), 1, msg=diagnose(proc))
+        self.assertEqual(norm_path(result["reportPath"]), norm_path(out))
+        self.assertTrue(out.is_file())
+
+        raw = out.read_text(encoding="utf-8")
+        report = json.loads(raw)
+        self.assertEqual(result["report"], report)
+        self.assertTrue(raw.endswith("\n"))
+        self.assertEqual(raw, json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+
+        self.assertTrue(report["ok"])
+        for key in ("objectCount", "meshCount", "vertexCount", "polygonCount", "triangleCount", "materialCount"):
+            self.assertIsInstance(report[key], int, msg=key)
+        self.assertEqual(report["objectCount"], 4)
+        self.assertEqual(report["meshCount"], 2)
+        self.assertEqual(report["vertexCount"], 56)
+        self.assertEqual(report["polygonCount"], 32)
+        self.assertEqual(report["materialCount"], 2)
+        self.assertEqual(report["triangleCount"], self.build_result["stats"]["triangleCount"])
+        self.assertEqual(report["bounds"], self.build_result["stats"]["bounds"])
+        self.assertAlmostEqual(report["bounds"]["size"][0], 3.35, places=4)
+
+        objects = {item["name"]: item for item in report["objects"]}
+        self.assertEqual(len(objects), 4)
+        cube = objects["FixtureCube"]
+        self.assertEqual(cube["type"], "MESH")
+        self.assertEqual(cube["vertices"], 8)
+        self.assertEqual(cube["polygons"], 6)
+        self.assertEqual(cube["materials"], ["CubeMat"])
+        self.assertFalse(cube["hidden"])
+        for got, want in zip(cube["location"], (-0.75, 0.0, 0.5)):
+            self.assertAlmostEqual(got, want, places=4)
+        for got, want in zip(cube["dimensions"], (1.0, 1.0, 1.0)):
+            self.assertAlmostEqual(got, want, places=4)
+        # The bevel modifier is reflected in the evaluated triangle count.
+        self.assertGreater(cube["triangles"], 12)
+        cylinder = objects["FixtureCylinder"]
+        self.assertEqual(cylinder["vertices"], 48)
+        self.assertEqual(cylinder["polygons"], 26)
+        self.assertEqual(cylinder["materials"], ["CylMat"])
+        self.assertGreater(cylinder["triangles"], 26)  # array modifier applied
+
+        materials = {item["name"]: item for item in report["materials"]}
+        self.assertEqual(set(materials), {"CubeMat", "CylMat"})
+        for name, rgb in (("CubeMat", (0.85, 0.18, 0.12)), ("CylMat", (0.15, 0.45, 0.85))):
+            material = materials[name]
+            self.assertEqual(len(material["viewportColor"]), 4)
+            self.assertEqual(len(material["baseColor"]), 4)
+            for got, want in zip(material["viewportColor"][:3], rgb):
+                self.assertAlmostEqual(got, want, places=3)
+            for got, want in zip(material["baseColor"][:3], rgb):
+                self.assertAlmostEqual(got, want, places=3)
+
+        cameras = report["cameras"]
+        self.assertEqual([item["name"] for item in cameras], ["FixtureCam"])
+        self.assertTrue(cameras[0]["isActive"])
+        self.assertEqual(cameras[0]["type"], "PERSP")
+        lights = report["lights"]
+        self.assertEqual([item["name"] for item in lights], ["FixtureLight"])
+        self.assertEqual(lights[0]["type"], "POINT")
+        self.assertAlmostEqual(lights[0]["energy"], 100.0, places=3)
+
+        collections = report["collections"]
+        self.assertTrue(any(item["name"] == "Scene Collection" for item in collections))
+        for item in collections:
+            self.assertIn("objectCount", item)
+            self.assertIn("objects", item)
+
+        expected_missing = self.tmp / "textures" / "does-not-exist.png"
+        self.assertEqual([norm_path(p) for p in report["missingImages"]], [norm_path(expected_missing)])
+        self.assertTrue(any("does-not-exist" in warning for warning in report["warnings"]))
+        self.assertIsInstance(report["warnings"], list)
+
+        self._assert_scene_untouched()
+
+    def test_03_inspect_without_out_returns_report_only(self):
+        proc = run_blender(["-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "inspect"])
+        result = self._expect_ok(proc, "inspect")
+        self.assertEqual(len(result_lines(proc.stdout)), 1, msg=diagnose(proc))
+        self.assertIsNone(result["reportPath"])
+        report = result["report"]
+        self.assertEqual(report["meshCount"], 2)
+        self.assertEqual(report["objectCount"], 4)
+        self.assertIn("bounds", report)
+        self._assert_scene_untouched()
+
+        # A relative --out path resolves against the current working directory
+        # (the Node caller sets cwd=projectDir).
+        relative_proc = run_blender(
+            ["-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "inspect", "--out", "relative-inspect.json"],
+            cwd=self.tmp,
+        )
+        relative_result = self._expect_ok(relative_proc, "inspect with relative --out")
+        expected = self.tmp / "relative-inspect.json"
+        self.assertEqual(norm_path(relative_result["reportPath"]), norm_path(expected))
+        self.assertTrue(expected.is_file())
+        self.assertTrue(Path(relative_result["reportPath"]).is_absolute())
+        self.assertEqual(json.loads(expected.read_text(encoding="utf-8"))["meshCount"], 2)
+
+    def test_04_render_front_and_iso(self):
+        outdir = self.tmp / "renders"
+        proc = run_blender(
+            [
+                "-b",
+                str(self.scene_path),
+                "-P",
+                str(SCRIPT_PATH),
+                "--",
+                "render",
+                "--outdir",
+                str(outdir),
+                "--views",
+                "front,iso",
+                "--size",
+                "320",
+            ]
+        )
+        result = self._expect_ok(proc, "render front,iso")
+        self.assertEqual(len(result_lines(proc.stdout)), 1, msg=diagnose(proc))
+        self.assertEqual(norm_path(result["outdir"]), norm_path(outdir))
+        report_path = outdir / "report.json"
+        self.assertEqual(norm_path(result["reportPath"]), norm_path(report_path))
+        self.assertTrue(report_path.is_file())
+
+        views = result["views"]
+        self.assertEqual([view["name"] for view in views], ["front", "iso"])
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["views"], views)
+        self.assertEqual(report["stats"], result["stats"])
+        self.assertEqual(report["engine"], "BLENDER_WORKBENCH")
+        self.assertIn("durationMs", report)
+        self.assertIsInstance(report["warnings"], list)
+        self.assertEqual(report["stats"]["meshCount"], 2)
+        self.assertEqual(report["stats"]["objectCount"], 4)  # temp camera not counted
+
+        bounds = report["stats"]["bounds"]
+        center = [(bounds["min"][i] + bounds["max"][i]) / 2.0 for i in range(3)]
+        for view in views:
+            self.assertEqual(view["width"], 320)
+            self.assertEqual(view["height"], 320)
+            expected_path = outdir / (view["name"] + ".png")
+            self.assertEqual(norm_path(view["path"]), norm_path(expected_path))
+            self.assertTrue(expected_path.is_file())
+            self.assertGreater(expected_path.stat().st_size, 1000)
+
+            camera = view["camera"]
+            self.assertEqual(len(camera["location"]), 3)
+            self.assertEqual(len(camera["rotationEuler"]), 3)
+            self.assertGreater(camera["orthoScale"], 0)
+            self.assertTrue(all(isinstance(v, (int, float)) for v in camera["location"]))
+
+            image = analyze_png(expected_path)
+            self.assertEqual((image["width"], image["height"]), (320, 320))
+            self.assertEqual(image["channels"], 3)
+            self.assertGreater(image["distinct_colors"], 30)
+            self.assertGreater(image["saturated_pixels"], 200)  # material colours applied
+            self.assertGreater(image["foreground_pixels"], 1000)
+            left, top, right, bottom = image["foreground_bbox"]
+            self.assertGreater(left, 0, msg="%s is clipped at the left edge" % view["name"])
+            self.assertGreater(top, 0, msg="%s is clipped at the top edge" % view["name"])
+            self.assertLess(right, 319, msg="%s is clipped at the right edge" % view["name"])
+            self.assertLess(bottom, 319, msg="%s is clipped at the bottom edge" % view["name"])
+            self.assertGreaterEqual(min(image["background"]), 200)
+            self.assertLessEqual(max(image["background"]) - min(image["background"]), 4)
+
+        front_camera = views[0]["camera"]
+        self.assertLess(front_camera["location"][1], bounds["min"][1])
+        self.assertAlmostEqual(front_camera["location"][0], center[0], places=2)
+        self.assertAlmostEqual(front_camera["location"][2], center[2], places=2)
+
+        iso_camera = views[1]["camera"]
+        self.assertGreater(iso_camera["location"][0], bounds["max"][0])
+        self.assertLess(iso_camera["location"][1], bounds["min"][1])
+        self.assertGreater(iso_camera["location"][2], bounds["max"][2])
+
+        self._assert_scene_untouched()
+
+        # The temporary camera must be cleaned up and the scene left as it was.
+        inspect_proc = run_blender(["-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "inspect"])
+        inspect_result = self._expect_ok(inspect_proc, "inspect after render")
+        inspect_report = inspect_result["report"]
+        self.assertEqual(inspect_report["objectCount"], 4)
+        self.assertEqual([item["name"] for item in inspect_report["cameras"]], ["FixtureCam"])
+
+    def test_05_render_remaining_views_with_prefix(self):
+        outdir = self.tmp / "renders-remaining"
+        remaining = ["right", "back", "left", "top", "iso_back"]
+        proc = run_blender(
+            [
+                "-b",
+                str(self.scene_path),
+                "-P",
+                str(SCRIPT_PATH),
+                "--",
+                "render",
+                "--outdir",
+                str(outdir),
+                "--views",
+                ",".join(remaining),
+                "--size",
+                "160",
+                "--engine",
+                "workbench",
+                "--prefix",
+                "qa_",
+            ]
+        )
+        result = self._expect_ok(proc, "render remaining views")
+        views = result["views"]
+        self.assertEqual([view["name"] for view in views], remaining)
+        for view in views:
+            expected_path = outdir / ("qa_" + view["name"] + ".png")
+            self.assertEqual(norm_path(view["path"]), norm_path(expected_path))
+            self.assertTrue(expected_path.is_file())
+            image = analyze_png(expected_path)
+            self.assertEqual((image["width"], image["height"]), (160, 160))
+            self.assertGreater(image["foreground_pixels"], 100)
+            left, top, right, bottom = image["foreground_bbox"]
+            self.assertGreater(left, 0)
+            self.assertGreater(top, 0)
+            self.assertLess(right, 159)
+            self.assertLess(bottom, 159)
+
+        report = json.loads(Path(result["reportPath"]).read_text(encoding="utf-8"))
+        self.assertTrue(report["ok"])
+        self.assertEqual([view["name"] for view in report["views"]], remaining)
+
+        stats_bounds = result["stats"]["bounds"]
+        top_camera = views[remaining.index("top")]["camera"]
+        self.assertGreater(top_camera["location"][2], stats_bounds["max"][2])
+        self.assertAlmostEqual(top_camera["rotationEuler"][0], 0.0, places=3)
+        self.assertAlmostEqual(top_camera["rotationEuler"][1], 0.0, places=3)
+
+        # Together with test_04, every documented view name was rendered.
+        self.assertEqual(set(remaining) | {"front", "iso"}, set(VALID_VIEWS))
+        self._assert_scene_untouched()
+
+    def test_06_export_glb(self):
+        outdir = self.tmp / "export"
+        proc = run_blender(
+            [
+                "-b",
+                str(self.scene_path),
+                "-P",
+                str(SCRIPT_PATH),
+                "--",
+                "export",
+                "--outdir",
+                str(outdir),
+                "--basename",
+                "fixture-scene",
+            ]
+        )
+        result = self._expect_ok(proc, "export")
+        self.assertEqual(len(result_lines(proc.stdout)), 1, msg=diagnose(proc))
+        glb_path = outdir / "fixture-scene.glb"
+        self.assertEqual(norm_path(result["glbPath"]), norm_path(glb_path))
+        self.assertTrue(glb_path.is_file())
+        data = glb_path.read_bytes()
+        self.assertGreater(len(data), 100)
+        self.assertEqual(result["bytes"], len(data))
+        self.assertEqual(data[:4], b"glTF")
+
+        report_path = outdir / "export-report.json"
+        self.assertEqual(norm_path(result["reportPath"]), norm_path(report_path))
+        self.assertTrue(report_path.is_file())
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        self.assertEqual(norm_path(report["glbPath"]), norm_path(glb_path))
+        self.assertEqual(report["bytes"], len(data))
+        self.assertEqual(report["stats"], result["stats"])
+        self.assertEqual(report["stats"]["meshCount"], 2)
+        self.assertEqual(report["stats"]["objectCount"], 4)
+
+        # GLB container: 12-byte header then a JSON chunk.
+        magic, version, total_length = struct.unpack_from("<4sII", data, 0)
+        self.assertEqual((magic, version, total_length), (b"glTF", 2, len(data)))
+        chunk_length, chunk_type = struct.unpack_from("<I4s", data, 12)
+        self.assertEqual(chunk_type, b"JSON")
+        document = json.loads(data[20:20 + chunk_length].decode("utf-8"))
+
+        self.assertEqual(document["asset"]["version"], "2.0")
+        self.assertEqual(len(document["meshes"]), 2)
+        node_names = {node.get("name") for node in document.get("nodes", [])}
+        self.assertIn("FixtureCube", node_names)
+        self.assertIn("FixtureCylinder", node_names)
+        self.assertNotIn("cameras", document)
+        self.assertNotIn("KHR_lights_punctual", document.get("extensionsUsed", []))
+        material_names = {material.get("name") for material in document.get("materials", [])}
+        self.assertEqual(material_names, {"CubeMat", "CylMat"})
+
+        # export_apply=True: modifier output is baked, so the exported vertex
+        # count is far bigger than the raw vertexCount in stats.
+        accessors = document["accessors"]
+        exported_positions = 0
+        for mesh in document["meshes"]:
+            for primitive in mesh["primitives"]:
+                exported_positions += accessors[primitive["attributes"]["POSITION"]]["count"]
+        self.assertGreater(exported_positions, result["stats"]["vertexCount"] * 2)
+
+        self._assert_scene_untouched()
+
+    def test_07_unknown_view_fails_with_valid_view_list(self):
+        outdir = self.tmp / "bad-render"
+        proc = run_blender(
+            [
+                "-b",
+                str(self.scene_path),
+                "-P",
+                str(SCRIPT_PATH),
+                "--",
+                "render",
+                "--outdir",
+                str(outdir),
+                "--views",
+                "front,bogus",
+                "--size",
+                "64",
+            ]
+        )
+        result = self._expect_error(proc, "render unknown view")
+        self.assertEqual(len(result_lines(proc.stdout)), 1, msg=diagnose(proc))
+        error = result["error"]
+        self.assertIn("bogus", error)
+        for view in VALID_VIEWS:
+            self.assertIn(view, error, msg="error should list the valid view %r: %r" % (view, error))
+        self.assertFalse(outdir.exists(), "no output should be written for an invalid view list")
+        self._assert_scene_untouched()
+
+    def test_08_build_failure_reports_error_and_leaves_no_scene(self):
+        fail_script = self.tmp / "build_fail.py"
+        fail_script.write_text(
+            'import bpy\nbpy.ops.mesh.primitive_cube_add()\nraise RuntimeError("fixture build exploded")\n',
+            encoding="utf-8",
+        )
+        fail_scene = self.tmp / "failed.blend"
+        proc = run_blender(
+            [
+                "-b",
+                "--factory-startup",
+                "-P",
+                str(SCRIPT_PATH),
+                "--",
+                "build",
+                "--script",
+                str(fail_script),
+                "--scene",
+                str(fail_scene),
+            ],
+            cwd=self.tmp,
+        )
+        result = self._expect_error(proc, "failing build")
+        self.assertEqual(len(result_lines(proc.stdout)), 1, msg=diagnose(proc))
+        self.assertIn("fixture build exploded", result["error"])
+        self.assertIn("RuntimeError", result["error"])
+        self.assertIn("Traceback", proc.stderr)
+        self.assertIn("RuntimeError: fixture build exploded", proc.stderr)
+        self.assertFalse(fail_scene.exists(), "a failed build must not leave a scene file behind")
+
+    def test_09_empty_scene_inspect_warns_and_bounds_null(self):
+        empty_script = self.tmp / "build_empty.py"
+        empty_script.write_text("import bpy\n", encoding="utf-8")
+        empty_scene = self.tmp / "empty.blend"
+        build_proc = run_blender(
+            [
+                "-b",
+                "--factory-startup",
+                "-P",
+                str(SCRIPT_PATH),
+                "--",
+                "build",
+                "--script",
+                str(empty_script),
+                "--scene",
+                str(empty_scene),
+            ],
+            cwd=self.tmp,
+        )
+        build_result = self._expect_ok(build_proc, "empty build")
+        self.assertEqual(build_result["stats"]["objectCount"], 0)
+        self.assertIsNone(build_result["stats"]["bounds"])
+        self.assertTrue(build_result["stats"]["warnings"])
+        self.assertTrue(empty_scene.is_file())
+
+        out = self.tmp / "empty-inspect.json"
+        proc = run_blender(
+            ["-b", str(empty_scene), "-P", str(SCRIPT_PATH), "--", "inspect", "--out", str(out)]
+        )
+        result = self._expect_ok(proc, "empty inspect")
+        report = json.loads(out.read_text(encoding="utf-8"))
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["objectCount"], 0)
+        self.assertEqual(report["meshCount"], 0)
+        self.assertEqual(report["triangleCount"], 0)
+        self.assertIsNone(report["bounds"])
+        self.assertTrue(report["warnings"])
+        self.assertTrue(any("mesh" in warning.lower() for warning in report["warnings"]))
+        self.assertEqual(report["missingImages"], [])
+
+    def test_09b_hidden_meshes_are_excluded_from_bounds(self):
+        script = self.tmp / "build_hidden.py"
+        script.write_text(
+            "import bpy\n"
+            "bpy.ops.mesh.primitive_cube_add(size=2.0, location=(0.0, 0.0, 1.0))\n"
+            "bpy.context.object.name = 'VisibleCube'\n"
+            "bpy.ops.mesh.primitive_cube_add(size=10.0, location=(50.0, 0.0, 5.0))\n"
+            "far = bpy.context.object\n"
+            "far.name = 'HiddenCube'\n"
+            "far.hide_render = True\n",
+            encoding="utf-8",
+        )
+        hidden_scene = self.tmp / "hidden.blend"
+        build_proc = run_blender(
+            [
+                "-b",
+                "--factory-startup",
+                "-P",
+                str(SCRIPT_PATH),
+                "--",
+                "build",
+                "--script",
+                str(script),
+                "--scene",
+                str(hidden_scene),
+            ],
+            cwd=self.tmp,
+        )
+        result = self._expect_ok(build_proc, "hidden-object build")
+        stats = result["stats"]
+        self.assertEqual(stats["objectCount"], 2)
+        self.assertEqual(stats["meshCount"], 2)
+        bounds = stats["bounds"]
+        self.assertIsNotNone(bounds)
+        for got, want in zip(bounds["min"], (-1.0, -1.0, 0.0)):
+            self.assertAlmostEqual(got, want, places=4)
+        for got, want in zip(bounds["max"], (1.0, 1.0, 2.0)):
+            self.assertAlmostEqual(got, want, places=4)
+        objects = {item["name"]: item for item in stats["objects"]}
+        self.assertTrue(objects["HiddenCube"]["hidden"])
+        self.assertFalse(objects["VisibleCube"]["hidden"])
+
+    def test_10_missing_arguments_are_reported_as_ba_result(self):
+        proc = run_blender(
+            ["-b", "--factory-startup", "-P", str(SCRIPT_PATH), "--", "build"],
+            cwd=self.tmp,
+        )
+        result = self._expect_error(proc, "build with missing arguments")
+        self.assertIn("--script", result["error"])
+        self.assertEqual(len(result_lines(proc.stdout)), 1, msg=diagnose(proc))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Reference-driven Blender modeling for DeepSeek Harness: turn videos, photos, and high-resolution stills into a reviewed scene plan, a Blender model, and comparison renders.",
   "license": "MIT",
-  "author": "wangxule",
+  "author": "wangxule (https://github.com/wangxule)",
   "type": "module",
   "main": "./src/index.js",
   "exports": {
@@ -19,6 +19,7 @@
     "locale",
     "docs",
     "assets",
+    "examples",
     "cordis.patch.yml",
     "README.md",
     "README.zh.md",
@@ -71,5 +72,21 @@
     "test:py": "python -m unittest discover -s tests/python -p \"test_*.py\" -v",
     "test:e2e": "node tests/e2e/run-e2e.mjs",
     "validate": "node scripts/validate-package.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wangxule/dsh-blender-anything.git"
+  },
+  "homepage": "https://github.com/wangxule/dsh-blender-anything#readme",
+  "bugs": {
+    "url": "https://github.com/wangxule/dsh-blender-anything/issues"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.3",
+    "@deepseek-ai/schemastery": "~3.20.1"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

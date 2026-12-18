@@ -1,0 +1,936 @@
+#!/usr/bin/env python3
+"""Blender-side helper for the dsh-blender-anything pipeline.
+
+Run from Blender, passing the action after the "--" separator::
+
+    blender -b --factory-startup -P scripts/ba_blender.py -- build --script <build.py> --scene <scene.blend> [--project-dir <dir>]
+    blender -b <scene.blend> -P scripts/ba_blender.py -- inspect [--out <report.json>]
+    blender -b <scene.blend> -P scripts/ba_blender.py -- render --outdir <dir> [--views ...] [--size 800] [--engine workbench] [--prefix '']
+    blender -b <scene.blend> -P scripts/ba_blender.py -- export --outdir <dir> --basename <slug>
+
+Every action prints exactly one "BA_RESULT <json>" line on stdout and exits 0
+on success. Handled failures print a BA_RESULT {"ok": false, ...} line and
+exit 1; unexpected exceptions also write their traceback to stderr.
+
+The script must stay self-contained: it only uses Blender's bundled Python and
+stdlib modules, never Node, PIL or OpenCV.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import runpy
+import sys
+import time
+import traceback
+
+import bpy
+from mathutils import Vector
+
+
+BA_RESULT_PREFIX = "BA_RESULT "
+
+VALID_VIEWS = ("front", "right", "back", "left", "top", "iso", "iso_back")
+
+# Direction from the scene center towards the camera for each QA view. The
+# camera looks back along the negated vector.
+VIEW_OFFSETS = {
+    "front": (0.0, -1.0, 0.0),
+    "right": (1.0, 0.0, 0.0),
+    "back": (0.0, 1.0, 0.0),
+    "left": (-1.0, 0.0, 0.0),
+    "top": (0.0, 0.0, 1.0),
+    "iso": (1.0, -1.0, 0.7),
+    "iso_back": (-1.0, 1.0, 0.7),
+}
+
+# Principled BSDF's stock Base Color (Blender 4.x / 5.x). A Base Color this
+# close to default grey is not applied over mat.diffuse_color for previews.
+_DEFAULT_BASE_COLOR = (0.8, 0.8, 0.8)
+
+EXPORT_OPTIONS = {
+    "export_format": "GLB",
+    "export_apply": True,
+    "export_yup": True,
+    "export_cameras": False,
+    "export_lights": False,
+}
+
+
+class CliError(Exception):
+    """Handled usage/validation error, reported without a traceback."""
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise CliError(message)
+
+
+# ---------------------------------------------------------------------------
+# Small shared helpers
+# ---------------------------------------------------------------------------
+
+
+def _build_parser():
+    parser = _ArgumentParser(
+        prog="ba_blender.py",
+        description="Blender-side helper for dsh-blender-anything.",
+    )
+    sub = parser.add_subparsers(dest="action", required=True, metavar="{build,inspect,render,export}")
+
+    build = sub.add_parser("build", help="Run a build script and save its scene")
+    build.add_argument("--script", required=True, help="Path to the user build script")
+    build.add_argument("--scene", required=True, help="Destination .blend path")
+    build.add_argument("--project-dir", default=None, help="Directory prepended to sys.path")
+
+    inspect_parser = sub.add_parser("inspect", help="Write a JSON scene report")
+    inspect_parser.add_argument("--out", default=None, help="Report JSON path")
+
+    render = sub.add_parser("render", help="Render orthographic QA views with Workbench")
+    render.add_argument("--outdir", required=True, help="Output directory")
+    render.add_argument("--views", default="front,right,back,iso", help="Comma-separated view names")
+    render.add_argument("--size", type=int, default=800, help="Square output size in pixels")
+    render.add_argument("--engine", default="workbench", help="Render engine (workbench)")
+    render.add_argument("--prefix", default="", help="Filename prefix for rendered views")
+
+    export = sub.add_parser("export", help="Export the scene as a self-contained GLB")
+    export.add_argument("--outdir", required=True, help="Output directory")
+    export.add_argument("--basename", required=True, help="GLB file name without path separators")
+    return parser
+
+
+def _abs_path(value):
+    return os.path.abspath(os.path.expanduser(os.path.normpath(str(value))))
+
+
+def _elapsed_ms(started):
+    return int(round((time.perf_counter() - started) * 1000))
+
+
+def _round_list(values, digits=6):
+    return [round(float(value), digits) for value in values]
+
+
+def _emit(payload):
+    """Print the single machine-readable result line (ASCII-safe JSON)."""
+    sys.stdout.write(BA_RESULT_PREFIX + json.dumps(payload, ensure_ascii=True, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def _write_json(path, payload):
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(payload, indent=2, ensure_ascii=False))
+        handle.write("\n")
+
+
+def _extract_tail(argv):
+    """Return the arguments that follow the "--" separator."""
+    if "--" in argv:
+        return list(argv[argv.index("--") + 1 :])
+    return list(argv)
+
+
+def _try_set(owner, attr, value, warnings, label):
+    try:
+        setattr(owner, attr, value)
+        return True
+    except Exception as exc:  # defensive: Blender properties vary by version
+        warnings.append("Could not set %s: %s" % (label, exc))
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Scene inspection
+# ---------------------------------------------------------------------------
+
+
+def _object_is_hidden(obj):
+    """True when the object is hidden from viewport or render."""
+    try:
+        if bool(obj.hide_render):
+            return True
+    except Exception:
+        pass
+    try:
+        if bool(obj.hide_get()):
+            return True
+    except Exception:
+        pass
+    try:
+        if not bool(obj.visible_get()):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _object_material_names(obj):
+    names = []
+    try:
+        for slot in obj.material_slots:
+            material = slot.material
+            if material is not None:
+                names.append(material.name)
+    except Exception:
+        pass
+    return names
+
+
+def _principled_base_socket(material):
+    """Return the Principled BSDF 'Base Color' input socket, or None."""
+    try:
+        node_tree = material.node_tree
+    except Exception:
+        return None
+    if node_tree is None:
+        return None
+    try:
+        nodes = list(node_tree.nodes)
+    except Exception:
+        return None
+    for node in nodes:
+        try:
+            is_principled = (
+                getattr(node, "bl_idname", "") == "ShaderNodeBsdfPrincipled"
+                or getattr(node, "type", "") == "BSDF_PRINCIPLED"
+            )
+            if not is_principled:
+                continue
+            socket = node.inputs.get("Base Color")
+            if socket is not None:
+                return socket
+        except Exception:
+            continue
+    return None
+
+
+def _material_base_color(material):
+    """Read the Principled Base Color as an RGBA list, or None."""
+    socket = _principled_base_socket(material)
+    if socket is None:
+        return None
+    try:
+        return _round_list(socket.default_value)
+    except Exception:
+        return None
+
+
+def _evaluated_triangle_count(obj, depsgraph, warnings):
+    """Count loop triangles of the evaluated (modifier-applied) mesh."""
+    eval_obj = None
+    try:
+        eval_obj = obj.evaluated_get(depsgraph)
+        mesh = eval_obj.to_mesh()
+    except Exception as exc:
+        warnings.append("Could not evaluate triangles for %s: %s" % (obj.name, exc))
+        return 0
+    if mesh is None:
+        return 0
+    try:
+        mesh.calc_loop_triangles()
+        return len(mesh.loop_triangles)
+    except Exception as exc:
+        warnings.append("Could not count triangles for %s: %s" % (obj.name, exc))
+        return 0
+    finally:
+        try:
+            eval_obj.to_mesh_clear()
+        except Exception:
+            pass
+
+
+def _collect_bounds(mesh_objects, depsgraph, warnings):
+    """World-space bounds over visible mesh objects (evaluated bound boxes)."""
+    lo = [float("inf"), float("inf"), float("inf")]
+    hi = [float("-inf"), float("-inf"), float("-inf")]
+    found = False
+    for obj in mesh_objects:
+        if _object_is_hidden(obj):
+            continue
+        try:
+            if len(obj.data.vertices) == 0:
+                continue
+        except Exception:
+            continue
+        try:
+            eval_obj = obj.evaluated_get(depsgraph)
+            matrix = eval_obj.matrix_world
+            for corner in eval_obj.bound_box:
+                point = matrix @ Vector(corner)
+                for axis in range(3):
+                    value = float(point[axis])
+                    if value < lo[axis]:
+                        lo[axis] = value
+                    if value > hi[axis]:
+                        hi[axis] = value
+            found = True
+        except Exception as exc:
+            warnings.append("Could not read evaluated bounds for %s: %s" % (obj.name, exc))
+    if not found or not all(math.isfinite(value) for value in lo + hi):
+        return None
+    return {
+        "min": _round_list(lo),
+        "max": _round_list(hi),
+        "size": [round(hi[axis] - lo[axis], 6) for axis in range(3)],
+    }
+
+
+def _collect_missing_images():
+    """Absolute paths of image-texture node files that do not exist on disk."""
+    missing = set()
+    node_trees = []
+    for collection_name in ("materials", "worlds", "node_groups"):
+        try:
+            collection = getattr(bpy.data, collection_name)
+            for item in collection:
+                tree = item if collection_name == "node_groups" else getattr(item, "node_tree", None)
+                if tree is not None:
+                    node_trees.append(tree)
+        except Exception:
+            continue
+    for node_tree in node_trees:
+        try:
+            nodes = list(node_tree.nodes)
+        except Exception:
+            continue
+        for node in nodes:
+            try:
+                is_image = (
+                    getattr(node, "bl_idname", "") == "ShaderNodeTexImage"
+                    or getattr(node, "type", "") == "TEX_IMAGE"
+                )
+                if not is_image:
+                    continue
+                image = getattr(node, "image", None)
+                if image is None:
+                    continue
+                if getattr(image, "source", "FILE") in ("GENERATED", "VIEWER"):
+                    continue
+                if getattr(image, "packed_file", None) is not None:
+                    continue
+                filepath = getattr(image, "filepath", "") or ""
+                if not filepath:
+                    continue
+                absolute = _abs_path(bpy.path.abspath(filepath))
+                if not os.path.isfile(absolute):
+                    missing.add(absolute)
+            except Exception:
+                continue
+    return sorted(missing)
+
+
+def _collect_cameras(scene, objects):
+    cameras = []
+    for obj in objects:
+        if obj.type != "CAMERA":
+            continue
+        try:
+            camera = obj.data
+            cameras.append(
+                {
+                    "name": obj.name,
+                    "type": getattr(camera, "type", ""),
+                    "lens": round(float(camera.lens), 6),
+                    "orthoScale": round(float(camera.ortho_scale), 6),
+                    "location": _round_list(obj.location),
+                    "rotationEuler": _round_list(obj.rotation_euler),
+                    "isActive": scene.camera == obj,
+                }
+            )
+        except Exception:
+            continue
+    return cameras
+
+
+def _collect_lights(objects):
+    lights = []
+    for obj in objects:
+        if obj.type != "LIGHT":
+            continue
+        try:
+            light = obj.data
+            lights.append(
+                {
+                    "name": obj.name,
+                    "type": getattr(light, "type", ""),
+                    "energy": round(float(light.energy), 6),
+                    "color": _round_list(light.color),
+                    "location": _round_list(obj.location),
+                    "rotationEuler": _round_list(obj.rotation_euler),
+                }
+            )
+        except Exception:
+            continue
+    return lights
+
+
+def _collect_collections(scene):
+    entries = []
+
+    def visit(collection, parent_path):
+        path = collection.name if not parent_path else parent_path + "/" + collection.name
+        entries.append(
+            {
+                "name": collection.name,
+                "path": path,
+                "objectCount": len(collection.objects),
+                "objects": sorted(obj.name for obj in collection.objects),
+                "children": [child.name for child in collection.children],
+            }
+        )
+        for child in collection.children:
+            visit(child, path)
+
+    try:
+        visit(scene.collection, "")
+    except Exception:
+        pass
+    return entries
+
+
+def collect_scene_report():
+    """Build the inspect report for the scene currently loaded in Blender."""
+    scene = bpy.context.scene
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    warnings = []
+
+    all_objects = sorted(scene.objects, key=lambda item: item.name)
+    object_infos = []
+    mesh_objects = []
+    vertex_total = 0
+    polygon_total = 0
+    triangle_total = 0
+
+    for obj in all_objects:
+        hidden = _object_is_hidden(obj)
+        entry = {
+            "name": obj.name,
+            "type": obj.type,
+            "vertices": 0,
+            "polygons": 0,
+            "triangles": 0,
+            "location": _round_list(obj.location),
+            "dimensions": _round_list(obj.dimensions),
+            "materials": _object_material_names(obj),
+            "hidden": hidden,
+        }
+        if obj.type == "MESH":
+            mesh_objects.append(obj)
+            try:
+                entry["vertices"] = len(obj.data.vertices)
+                entry["polygons"] = len(obj.data.polygons)
+            except Exception:
+                pass
+            vertex_total += entry["vertices"]
+            polygon_total += entry["polygons"]
+            triangles = _evaluated_triangle_count(obj, depsgraph, warnings)
+            entry["triangles"] = triangles
+            triangle_total += triangles
+        object_infos.append(entry)
+
+    bounds = _collect_bounds(mesh_objects, depsgraph, warnings)
+    if bounds is None:
+        if not mesh_objects:
+            warnings.append("Scene contains no mesh objects; bounds are null.")
+        else:
+            warnings.append("No visible mesh objects; bounds are null.")
+
+    material_infos = []
+    for material in bpy.data.materials:
+        info = {
+            "name": material.name,
+            "viewportColor": _round_list(material.diffuse_color),
+            "useNodes": getattr(material, "node_tree", None) is not None,
+        }
+        base_color = _material_base_color(material)
+        if base_color is not None:
+            info["baseColor"] = base_color
+        material_infos.append(info)
+
+    missing_images = _collect_missing_images()
+    for missing in missing_images:
+        warnings.append("Missing image texture: %s" % missing)
+
+    report = {
+        "ok": True,
+        "blenderVersion": bpy.app.version_string,
+        "blendFile": _abs_path(bpy.data.filepath) if bpy.data.filepath else None,
+        "objectCount": len(all_objects),
+        "meshCount": len(mesh_objects),
+        "vertexCount": vertex_total,
+        "polygonCount": polygon_total,
+        "triangleCount": triangle_total,
+        "materialCount": len(material_infos),
+        "materials": material_infos,
+        "objects": object_infos,
+        "bounds": bounds,
+        "cameras": _collect_cameras(scene, all_objects),
+        "lights": _collect_lights(all_objects),
+        "collections": _collect_collections(scene),
+        "missingImages": missing_images,
+        "warnings": warnings,
+    }
+    return report
+
+
+# ---------------------------------------------------------------------------
+# Actions
+# ---------------------------------------------------------------------------
+
+
+def action_build(args, started):
+    script_path = _abs_path(args.script)
+    scene_path = _abs_path(args.scene)
+    project_dir = _abs_path(args.project_dir) if args.project_dir else None
+
+    if not os.path.isfile(script_path):
+        raise CliError("Build script not found: %s" % script_path)
+    if os.path.isdir(scene_path):
+        raise CliError("Scene path is a directory: %s" % scene_path)
+
+    # Build scripts always start from an empty factory scene (no cube/camera/light).
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+    if project_dir:
+        if project_dir not in sys.path:
+            sys.path.insert(0, project_dir)
+    os.environ["BA_PROJECT_DIR"] = project_dir if project_dir else os.getcwd()
+    os.environ["BA_SCENE_PATH"] = scene_path
+
+    existed_before = os.path.exists(scene_path)
+    try:
+        try:
+            runpy.run_path(script_path, run_name="__main__")
+        except SystemExit as exc:
+            code = exc.code
+            if code not in (None, 0):
+                raise RuntimeError("Build script exited with status %r" % (code,)) from None
+
+        os.makedirs(os.path.dirname(scene_path) or ".", exist_ok=True)
+        try:
+            bpy.context.view_layer.update()
+        except Exception:
+            pass
+        # Do not leave scene.blend1 backups behind when rebuilding a scene.
+        try:
+            bpy.context.preferences.filepaths.save_version = 0
+        except Exception:
+            pass
+        result = bpy.ops.wm.save_as_mainfile(filepath=scene_path, check_existing=False)
+        if "FINISHED" not in result:
+            raise RuntimeError("Saving the scene failed: %r" % (result,))
+    except BaseException:
+        # A failed build must not leave a partially written scene behind.
+        if not existed_before and os.path.exists(scene_path):
+            try:
+                os.remove(scene_path)
+            except OSError:
+                pass
+        raise
+
+    stats = collect_scene_report()
+    return {
+        "scenePath": scene_path,
+        "scriptPath": script_path,
+        "projectDir": project_dir,
+        "stats": stats,
+        "durationMs": _elapsed_ms(started),
+        "warnings": list(stats.get("warnings") or []),
+    }
+
+
+def action_inspect(args, started):
+    report = collect_scene_report()
+    report_path = _abs_path(args.out) if args.out else None
+    if report_path:
+        _write_json(report_path, report)
+    return {
+        "reportPath": report_path,
+        "report": report,
+        "durationMs": _elapsed_ms(started),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Render action
+# ---------------------------------------------------------------------------
+
+
+def _parse_views(raw):
+    names = [part.strip().lower() for part in str(raw or "").split(",") if part.strip()]
+    if not names:
+        raise CliError("No views requested. Valid views: %s" % ", ".join(VALID_VIEWS))
+    invalid = [name for name in names if name not in VALID_VIEWS]
+    if invalid:
+        raise CliError(
+            "Unknown view(s): %s. Valid views: %s" % (", ".join(invalid), ", ".join(VALID_VIEWS))
+        )
+    ordered = []
+    for name in names:
+        if name not in ordered:
+            ordered.append(name)
+    return ordered
+
+
+def _apply_preview_colors(warnings):
+    """Copy clearly non-default Principled Base Color into mat.diffuse_color.
+
+    Workbench's MATERIAL color mode reads mat.diffuse_color. This is an
+    in-memory preview tweak only; the .blend is never saved from render.
+    """
+    for material in bpy.data.materials:
+        try:
+            socket = _principled_base_socket(material)
+            if socket is None:
+                continue
+            if getattr(socket, "is_linked", False):
+                continue
+            value = socket.default_value
+            rgba = [float(value[0]), float(value[1]), float(value[2]), float(value[3])]
+            if all(abs(rgba[i] - _DEFAULT_BASE_COLOR[i]) <= 0.02 for i in range(3)) and abs(rgba[3] - 1.0) <= 0.02:
+                continue
+            material.diffuse_color = (rgba[0], rgba[1], rgba[2], rgba[3])
+        except Exception as exc:
+            warnings.append("Could not apply preview colour for material %s: %s" % (getattr(material, "name", "?"), exc))
+
+
+def _configure_workbench(scene, size, warnings):
+    render = scene.render
+    render.engine = "BLENDER_WORKBENCH"
+    render.resolution_x = size
+    render.resolution_y = size
+    render.resolution_percentage = 100
+    render.image_settings.file_format = "PNG"
+    _try_set(render.image_settings, "color_mode", "RGB", warnings, "image color_mode")
+    _try_set(render.image_settings, "color_depth", "8", warnings, "image color_depth")
+    render.film_transparent = False
+    _try_set(render, "use_compositing", False, warnings, "render.use_compositing")
+    _try_set(render, "use_sequencer", False, warnings, "render.use_sequencer")
+
+    shading = scene.display.shading
+    for attr, value in (
+        ("light", "STUDIO"),
+        ("color_type", "MATERIAL"),
+        ("show_shadows", True),
+        ("show_cavity", True),
+        ("cavity_type", "BOTH"),
+        ("show_specular_highlight", True),
+    ):
+        _try_set(shading, attr, value, warnings, "display.shading.%s" % attr)
+
+    # Blender 5.2 supports a per-scene viewport background for Workbench renders.
+    if _try_set(shading, "background_type", "VIEWPORT", warnings, "display.shading.background_type"):
+        _try_set(shading, "background_color", (0.82, 0.82, 0.82), warnings, "display.shading.background_color")
+
+    _try_set(scene.view_settings, "view_transform", "Standard", warnings, "view_settings.view_transform")
+    _try_set(scene.view_settings, "look", "None", warnings, "view_settings.look")
+    # Source scenes may carry a film exposure/gamma for a different render; the QA preview uses neutral values.
+    _try_set(scene.view_settings, "exposure", 0.0, warnings, "view_settings.exposure")
+    _try_set(scene.view_settings, "gamma", 1.0, warnings, "view_settings.gamma")
+
+
+def _png_dimensions(path):
+    """Read (width, height) from a PNG IHDR chunk without decoding pixels."""
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(24)
+    except OSError:
+        return None
+    if len(head) < 24 or head[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    width = int.from_bytes(head[16:20], "big")
+    height = int.from_bytes(head[20:24], "big")
+    return width, height
+
+
+def action_render(args, started):
+    outdir = _abs_path(args.outdir)
+    size = int(args.size)
+    if size < 16 or size > 8192:
+        raise CliError("--size must be between 16 and 8192 pixels (got %s)" % size)
+
+    engine_arg = (args.engine or "workbench").strip().lower()
+    if engine_arg in ("workbench", "blender_workbench"):
+        engine_id = "BLENDER_WORKBENCH"
+    else:
+        raise CliError("Unsupported --engine %r. Supported: workbench" % args.engine)
+
+    requested_views = _parse_views(args.views)
+    prefix = args.prefix or ""
+    os.makedirs(outdir, exist_ok=True)
+
+    scene = bpy.context.scene
+    stats = collect_scene_report()
+    warnings = list(stats.get("warnings") or [])
+
+    bounds = stats.get("bounds")
+    if bounds is None:
+        center = Vector((0.0, 0.0, 0.0))
+        size_vec = Vector((2.0, 2.0, 2.0))
+        warnings.append("No visible mesh bounds; using a default 2 x 2 x 2 frame.")
+    else:
+        center = (Vector(bounds["min"]) + Vector(bounds["max"])) * 0.5
+        size_vec = Vector(bounds["size"])
+
+    half_diag = float(size_vec.length) * 0.5
+    if not math.isfinite(half_diag) or half_diag <= 0.0:
+        half_diag = 1.0
+
+    corners = []
+    for sx in (-0.5, 0.5):
+        for sy in (-0.5, 0.5):
+            for sz in (-0.5, 0.5):
+                corners.append(
+                    center + Vector((size_vec.x * sx, size_vec.y * sy, size_vec.z * sz))
+                )
+
+    _configure_workbench(scene, size, warnings)
+    _apply_preview_colors(warnings)
+
+    previous_camera = scene.camera
+    camera_data = bpy.data.cameras.new("_BA_QA_Camera")
+    camera_obj = bpy.data.objects.new("_BA_QA_Camera", camera_data)
+    views = []
+    try:
+        scene.collection.objects.link(camera_obj)
+        camera_data.type = "ORTHO"
+        camera_data.clip_start = 0.001
+        camera_data.clip_end = max(100.0, half_diag * 10.0 + 50.0)
+
+        distance = half_diag * 4.0 + 5.0
+        for view in requested_views:
+            offset = Vector(VIEW_OFFSETS[view]).normalized()
+            rotation = (-offset).to_track_quat("-Z", "Y").to_euler()
+            basis = rotation.to_matrix()
+            right = basis.col[0]
+            up = basis.col[1]
+            back = basis.col[2]
+
+            us = [(corner - center).dot(right) for corner in corners]
+            vs = [(corner - center).dot(up) for corner in corners]
+            width = max(us) - min(us)
+            height = max(vs) - min(vs)
+            ortho_scale = max(width, height) * 1.12
+            if ortho_scale < 1e-4:
+                ortho_scale = 1.0
+
+            camera_obj.location = center + back * distance
+            camera_obj.rotation_euler = rotation
+            camera_data.ortho_scale = ortho_scale
+            scene.camera = camera_obj
+
+            view_path = os.path.join(outdir, prefix + view + ".png")
+            view_parent = os.path.dirname(view_path)
+            if view_parent:
+                os.makedirs(view_parent, exist_ok=True)
+            scene.render.filepath = view_path
+
+            bpy.ops.render.render(write_still=True)
+
+            if not os.path.isfile(view_path):
+                raise RuntimeError("Blender did not write the rendered view: %s" % view_path)
+            dims = _png_dimensions(view_path)
+            if dims is None:
+                raise RuntimeError("Rendered file is not a valid PNG: %s" % view_path)
+            width_px, height_px = dims
+            if (width_px, height_px) != (size, size):
+                warnings.append(
+                    "View %s rendered at %sx%s instead of %sx%s"
+                    % (view, width_px, height_px, size, size)
+                )
+
+            views.append(
+                {
+                    "name": view,
+                    "path": view_path,
+                    "width": width_px,
+                    "height": height_px,
+                    "camera": {
+                        "location": _round_list(camera_obj.location),
+                        "orthoScale": round(float(ortho_scale), 6),
+                        "rotationEuler": _round_list(camera_obj.rotation_euler),
+                    },
+                }
+            )
+    finally:
+        try:
+            scene.camera = previous_camera
+        except Exception:
+            pass
+        try:
+            bpy.data.objects.remove(camera_obj, do_unlink=True)
+        except Exception:
+            pass
+        try:
+            bpy.data.cameras.remove(camera_data)
+        except Exception:
+            pass
+
+    duration_ms = _elapsed_ms(started)
+    report = {
+        "ok": True,
+        "views": views,
+        "stats": stats,
+        "engine": engine_id,
+        "engineRequested": engine_arg,
+        "size": size,
+        "outdir": outdir,
+        "prefix": prefix,
+        "durationMs": duration_ms,
+        "warnings": warnings,
+    }
+    report_path = os.path.join(outdir, "report.json")
+    _write_json(report_path, report)
+
+    return {
+        "outdir": outdir,
+        "reportPath": report_path,
+        "views": views,
+        "stats": stats,
+        "engine": engine_id,
+        "durationMs": duration_ms,
+        "warnings": warnings,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Export action
+# ---------------------------------------------------------------------------
+
+
+def _export_glb(glb_path, warnings):
+    """Call Blender's glTF exporter, tolerating option differences between versions."""
+    kwargs = {"filepath": glb_path}
+    try:
+        supported = set(bpy.ops.export_scene.gltf.get_rna_type().properties.keys())
+    except Exception:
+        supported = None
+
+    for key, value in EXPORT_OPTIONS.items():
+        if supported is None or key in supported:
+            kwargs[key] = value
+        else:
+            warnings.append("glTF exporter does not expose option %s; skipped" % key)
+
+    try:
+        result = bpy.ops.export_scene.gltf(**kwargs)
+    except TypeError as exc:
+        warnings.append("glTF exporter rejected keyword options (%s); retrying with minimal arguments" % exc)
+        try:
+            if os.path.exists(glb_path):
+                os.remove(glb_path)
+        except OSError:
+            pass
+        result = bpy.ops.export_scene.gltf(filepath=glb_path, export_format="GLB")
+    if "FINISHED" not in result:
+        raise RuntimeError("glTF export did not finish: %r" % (result,))
+
+
+def action_export(args, started):
+    outdir = _abs_path(args.outdir)
+    basename = str(args.basename or "").strip()
+    if (
+        not basename
+        or basename in (".", "..")
+        or any(ch in basename for ch in ("/", "\\", ":", "\0"))
+    ):
+        raise CliError("--basename must be a plain file name without path separators: %r" % args.basename)
+    filename = basename if basename.lower().endswith(".glb") else basename + ".glb"
+    os.makedirs(outdir, exist_ok=True)
+    glb_path = os.path.join(outdir, filename)
+
+    warnings = []
+    stats = collect_scene_report()
+    warnings.extend(stats.get("warnings") or [])
+
+    _export_glb(glb_path, warnings)
+
+    if not os.path.isfile(glb_path):
+        raise RuntimeError("glTF exporter did not create the GLB file: %s" % glb_path)
+    size_bytes = os.path.getsize(glb_path)
+    if size_bytes <= 0:
+        try:
+            os.remove(glb_path)
+        except OSError:
+            pass
+        raise RuntimeError("glTF exporter wrote an empty GLB file: %s" % glb_path)
+    try:
+        with open(glb_path, "rb") as handle:
+            magic = handle.read(4)
+        if magic != b"glTF":
+            warnings.append("Exported file does not start with the glTF binary magic: %r" % (magic,))
+    except OSError:
+        pass
+
+    duration_ms = _elapsed_ms(started)
+    report = {
+        "ok": True,
+        "glbPath": glb_path,
+        "bytes": size_bytes,
+        "stats": stats,
+        "warnings": warnings,
+        "durationMs": duration_ms,
+    }
+    report_path = os.path.join(outdir, "export-report.json")
+    _write_json(report_path, report)
+
+    return {
+        "glbPath": glb_path,
+        "bytes": size_bytes,
+        "reportPath": report_path,
+        "stats": stats,
+        "warnings": warnings,
+        "durationMs": duration_ms,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+
+_HANDLERS = {
+    "build": action_build,
+    "inspect": action_inspect,
+    "render": action_render,
+    "export": action_export,
+}
+
+
+def entry(argv=None):
+    started = time.perf_counter()
+    argv = list(sys.argv[1:] if argv is None else argv)
+    tail = _extract_tail(argv)
+    try:
+        parser = _build_parser()
+        args = parser.parse_args(tail)
+        payload = _HANDLERS[args.action](args, started)
+        if not isinstance(payload, dict):
+            raise RuntimeError("Action %s returned a non-object result" % args.action)
+        result = {"ok": True}
+        result.update(payload)
+        _emit(result)
+        return 0
+    except CliError as exc:
+        sys.stderr.write("ba_blender.py: %s\n" % exc)
+        sys.stderr.flush()
+        _emit({"ok": False, "error": str(exc)})
+        raise SystemExit(1)
+    except Exception as exc:
+        traceback.print_exc(file=sys.stderr)
+        try:
+            sys.stderr.flush()
+        except Exception:
+            pass
+        _emit({"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)})
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    entry()

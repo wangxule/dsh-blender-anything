@@ -1,0 +1,23 @@
+dsh-blender-anything
+Copyright (c) 2026 wangxule
+
+This project is licensed under the MIT License; see LICENSE.
+
+Prior work and ideas
+---------------------
+This project is original code, not a fork. Its design was informed by the following open-source projects; no source code from them is copied into this repository.
+
+1. blender-anything
+   Repository: https://github.com/TiElixir/blender-anything
+   License: MIT (Copyright (c) 2026 BLENDER-ANYTHING contributors)
+   Ideas adopted: the reference-first workflow; measured / estimated / guessed evidence grading; video frames and contact sheets as reading aids; a build-render-compare loop against the references; and a delivery report that states what is uncertain.
+
+2. dsh-blender-plugin
+   Repository: https://github.com/sixtysevenlf/dsh-blender-plugin
+   License: BSD-3-Clause (Copyright (c) 2026, sixtyseven67)
+   Ideas adopted: DSH bundle and bundled-skill integration patterns; tool design conventions for DSH 0.3; and the separation between low-level Blender operations and a higher-level workflow.
+   dsh-blender-plugin is a complementary, optional GUI-oriented Blender bridge. This project does not bundle, depend on, or include its code.
+
+Blender is a trademark of the Blender Foundation. This project is not affiliated with or endorsed by the Blender Foundation.
+
+Arrow, checkbox, film and cube symbols in the bundled artwork are original geometric SVG drawings by this project.

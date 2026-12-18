@@ -1,0 +1,45 @@
+name: Bug report
+description: Something in dsh-blender-anything did not work as documented.
+title: '[bug] '
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please do not attach private photos, videos, `.blend` files or logs containing personal paths; use synthetic media or the desk-lamp example where possible.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you expect, and what occurred instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the tool call/action and a minimal prompt or build.py excerpt when relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: DSH version, OS, Blender version, Python version and Pillow/NumPy/OpenCV versions. Include the output of `blender_anything_run {action: "doctor"}`.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log output
+      description: '`logTail` from the tool result, or the contents of `runs/<runId>/*.log`. Redact private paths and media names.'
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: I removed private media paths and personal data from the report.
+          required: true

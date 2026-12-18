@@ -1,0 +1,54 @@
+# Review checklist
+
+Use this after every build, not only at the end. The goal is to correct the most visible error first and keep an honest record of what changed.
+
+## 1. Look at the renders
+
+- `renders/iter-NN/` contains the views you asked for (default `front`, `right`, `back`, `iso`). Use `read_image` on each you need. Start with `iso` for overall form, then front/right for proportions.
+- The previews are Workbench, orthographic and auto-framed. They are not the reference camera and not a beauty render. Compare structure, proportions, count and colour — not camera perspective.
+- Check obvious defects first: missing objects, extra objects, floating parts, wrong ground contact, inverted orientation, wrong material colour, clipping.
+
+## 2. Make a comparison sheet
+
+Call `blender_anything_review` `{action: "compare", project_dir, pairs}`. Each pair is:
+
+```json
+{ "reference": "image-01", "render": "iso", "label": "three-quarter overview" }
+```
+
+Good pair choices:
+- overall silhouette: best-matching reference view ↔ `iso` or `front`;
+- height/width proportion: an image showing the full object from the front ↔ `front`;
+- a distinctive side or detail: a detail-crop id (`image-01-detail-01`) ↔ the view where it is visible;
+- a video frame that shows depth from another angle (`video-01-frame-05`) ↔ `right`, `back` or `iso_back`.
+
+A sheet accepts at most six pairs. More than one call is fine. Inspect `sheetPath` with `read_image`. Also open the individual renders if the sheet is too small.
+
+The tool's report numbers (mean luminance, contrast, edge density and colour means) only describe pixels. Lighting and background alter them; never quote them as model accuracy.
+
+## 3. Triage the differences
+
+| Priority | What to fix |
+| --- | --- |
+| 1 | Wrong overall proportions, missing significant volume, wrong part count, object floating or intersecting. |
+| 2 | Wrong placement, orientation or connection of a major part; silhouette of a main feature. |
+| 3 | Clearly wrong colour/material, missing visible detail (vent, seam, handle, legs). |
+| 4 | Small bevels, subtle roughness, surface micro-detail, lighting. |
+
+For each round, write a short list of concrete differences and choose the one or two highest-priority changes. Modify `build.py` (not the `.blend`), run `action: "build"` again, and re-compare. Each successful build increments the iteration (`iter-01`, `iter-02`, …); earlier renders and review sheets are kept.
+
+## 4. Stop criteria
+
+Stop when:
+- the main volumes and their relative sizes read correctly from the comparable views;
+- the important counts (legs, slats, handles, buttons) are right;
+- no object is obviously floating, intersecting wrongly, hidden or unaccounted for;
+- the main colours/materials are plausible and visible details are present or explicitly guessed;
+- the final comparison sheet has been viewed and saved;
+- `REPORT.md` / `manifest.json` are written and you know which items are estimated or guessed.
+
+If you cannot verify a part, list it as a guess instead of adding ungrounded detail. If the method is a poor fit (water, foliage, transparent objects, fine cloth, people), say so early and do not oversell the result.
+
+## 5. Record the result
+
+The final reply should state: project location, deliverable paths, scale basis, main dimensions and confidence, number of iterations and what was compared, and the honest limits. Do not say the model is accurate beyond the evidence you actually gathered.

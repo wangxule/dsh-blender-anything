@@ -1,0 +1,72 @@
+{
+  "stills": [
+    {
+      "id": "01_hero_three_quarter",
+      "camera": "CAM_01_Hero",
+      "file": "reference/nook01_01_hero_three_quarter.png",
+      "width": 1600,
+      "height": 1200,
+      "az": -32,
+      "el": 9,
+      "dist": 1.02,
+      "lens": 55
+    },
+    {
+      "id": "02_front",
+      "camera": "CAM_02_Front",
+      "file": "reference/nook01_02_front.png",
+      "width": 1600,
+      "height": 1600,
+      "az": 0,
+      "el": 5,
+      "dist": 0.9,
+      "lens": 60
+    },
+    {
+      "id": "03_left_profile",
+      "camera": "CAM_03_LeftProfile",
+      "file": "reference/nook01_03_left_profile.png",
+      "width": 1600,
+      "height": 1600,
+      "az": -90,
+      "el": 5,
+      "dist": 0.95,
+      "lens": 60
+    },
+    {
+      "id": "04_rear_three_quarter",
+      "camera": "CAM_04_RearThreeQuarter",
+      "file": "reference/nook01_04_rear_three_quarter.png",
+      "width": 1600,
+      "height": 1200,
+      "az": 145,
+      "el": 16,
+      "dist": 1.05,
+      "lens": 55
+    }
+  ],
+  "orbit": {
+    "camera": "CAM_Orbit",
+    "frames_dir": "work/orbit_frames",
+    "out": "video/nook01_orbit.mp4",
+    "poster": "video/nook01_orbit_poster.jpg",
+    "width": 1280,
+    "height": 720,
+    "fps": 24,
+    "frames": 96,
+    "az_start": 0,
+    "az_end": 360,
+    "el": 9,
+    "dist": 1.06,
+    "lens": 50,
+    "target": [
+      0,
+      0,
+      0.155
+    ],
+    "engine": "eevee",
+    "eevee_samples": 16,
+    "cycles_samples": 16,
+    "raytracing": false
+  }
+}
