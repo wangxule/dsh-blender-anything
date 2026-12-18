@@ -5,7 +5,7 @@ Run from Blender, passing the action after the "--" separator::
 
     blender -b --factory-startup -P scripts/ba_blender.py -- build --script <build.py> --scene <scene.blend> [--project-dir <dir>]
     blender -b <scene.blend> -P scripts/ba_blender.py -- inspect [--out <report.json>]
-    blender -b <scene.blend> -P scripts/ba_blender.py -- render --outdir <dir> [--views ...] [--size 800] [--engine workbench] [--prefix '']
+    blender -b <scene.blend> -P scripts/ba_blender.py -- render --outdir <dir> [--views ...] [--size 800] [--engine workbench|eevee] [--prefix '']
     blender -b <scene.blend> -P scripts/ba_blender.py -- export --outdir <dir> --basename <slug>
 
 Every action prints exactly one "BA_RESULT <json>" line on stdout and exits 0
@@ -89,11 +89,11 @@ def _build_parser():
     inspect_parser = sub.add_parser("inspect", help="Write a JSON scene report")
     inspect_parser.add_argument("--out", default=None, help="Report JSON path")
 
-    render = sub.add_parser("render", help="Render orthographic QA views with Workbench")
+    render = sub.add_parser("render", help="Render orthographic QA views with Workbench or EEVEE")
     render.add_argument("--outdir", required=True, help="Output directory")
     render.add_argument("--views", default="front,right,back,iso", help="Comma-separated view names")
     render.add_argument("--size", type=int, default=800, help="Square output size in pixels")
-    render.add_argument("--engine", default="workbench", help="Render engine (workbench)")
+    render.add_argument("--engine", default="workbench", help="Render engine: workbench (default) or eevee")
     render.add_argument("--prefix", default="", help="Filename prefix for rendered views")
 
     export = sub.add_parser("export", help="Export the scene as a self-contained GLB")
@@ -111,7 +111,8 @@ def _elapsed_ms(started):
 
 
 def _round_list(values, digits=6):
-    return [round(float(value), digits) for value in values]
+    # DSH lossless JSON rejects -0.0; adding 0.0 turns a rounded negative zero into 0.0.
+    return [round(float(value), digits) + 0.0 for value in values]
 
 
 def _emit(payload):
@@ -635,6 +636,143 @@ def _configure_workbench(scene, size, warnings):
     _try_set(scene.view_settings, "gamma", 1.0, warnings, "view_settings.gamma")
 
 
+EEVEE_TEMP_WORLD_COLOR = (0.05, 0.07, 0.12)
+EEVEE_TEMP_WORLD_STRENGTH = 0.8
+# (object name, sun energy W/m^2, colour, travel direction, angular diameter in degrees)
+EEVEE_TEMP_LIGHTS = (
+    ("_BA_QA_KeySun", 3.0, (1.0, 0.96, 0.9), (-1.0, 1.0, -1.25), 12.0),
+    ("_BA_QA_FillSun", 1.1, (0.78, 0.88, 1.0), (1.0, 0.35, -0.55), 20.0),
+    ("_BA_QA_RimSun", 2.0, (1.0, 0.9, 0.78), (-0.35, -1.2, -1.0), 15.0),
+)
+
+
+def _configure_eevee(scene, size, warnings):
+    """Configure EEVEE colour management and 8-bit PNG output for a QA preview."""
+    render = scene.render
+    render.engine = "BLENDER_EEVEE"
+    render.resolution_x = size
+    render.resolution_y = size
+    render.resolution_percentage = 100
+    render.image_settings.file_format = "PNG"
+    _try_set(render.image_settings, "color_mode", "RGB", warnings, "image color_mode")
+    _try_set(render.image_settings, "color_depth", "8", warnings, "image color_depth")
+    render.film_transparent = False
+    _try_set(render, "use_compositing", False, warnings, "render.use_compositing")
+    _try_set(render, "use_sequencer", False, warnings, "render.use_sequencer")
+    _try_set(render, "fps", 24, warnings, "render.fps")
+    _try_set(render, "fps_base", 1.0, warnings, "render.fps_base")
+
+    eevee = getattr(scene, "eevee", None)
+    if eevee is not None:
+        _try_set(eevee, "taa_render_samples", 32, warnings, "eevee.taa_render_samples")
+
+    view = scene.view_settings
+    view_transform = "AgX"
+    try:
+        view.view_transform = view_transform
+    except Exception as exc:
+        warnings.append("Could not set view_settings.view_transform to AgX: %s" % exc)
+        view_transform = "Standard"
+        _try_set(view, "view_transform", view_transform, warnings, "view_settings.view_transform")
+    looks = (
+        ("AgX - Medium High Contrast", "Medium High Contrast", "None")
+        if view_transform == "AgX"
+        else ("Medium High Contrast", "None")
+    )
+    for look in looks:
+        try:
+            view.look = look
+            break
+        except Exception:
+            continue
+    else:
+        warnings.append(
+            "Could not set an EEVEE preview look; keeping the scene look %r" % (getattr(view, "look", ""),)
+        )
+    _try_set(view, "exposure", 0.0, warnings, "view_settings.exposure")
+    _try_set(view, "gamma", 1.0, warnings, "view_settings.gamma")
+
+
+def _find_shader_node(node_tree, bl_idname, node_type):
+    """Find a shader node by its stable id/type, independent of the UI language."""
+    for node in node_tree.nodes:
+        if getattr(node, "bl_idname", "") == bl_idname or getattr(node, "type", "") == node_type:
+            return node
+    return None
+
+
+def _configure_temporary_world(world, warnings):
+    """Give a newly created temporary world a dark blue-grey Background shader."""
+    try:
+        node_tree = getattr(world, "node_tree", None)
+        if node_tree is None:
+            world.use_nodes = True
+            node_tree = getattr(world, "node_tree", None)
+        if node_tree is not None:
+            background = _find_shader_node(node_tree, "ShaderNodeBackground", "BACKGROUND")
+            if background is None:
+                background = node_tree.nodes.new("ShaderNodeBackground")
+                output = _find_shader_node(node_tree, "ShaderNodeOutputWorld", "OUTPUT_WORLD")
+                if output is None:
+                    output = node_tree.nodes.new("ShaderNodeOutputWorld")
+                node_tree.links.new(background.outputs[0], output.inputs[0])
+            background.inputs[0].default_value = EEVEE_TEMP_WORLD_COLOR + (1.0,)
+            background.inputs[1].default_value = EEVEE_TEMP_WORLD_STRENGTH
+            return
+        world.color = EEVEE_TEMP_WORLD_COLOR
+    except Exception as exc:
+        warnings.append("Could not configure the temporary EEVEE world: %s" % exc)
+
+
+def _prepare_eevee_lighting(scene, warnings):
+    """Add a temporary world and sun lights only where the scene has none.
+
+    Returns (temporary_world, temporary_light_objects, lighting_report); the
+    caller removes the temporaries after rendering. Scene worlds and lights are
+    preserved; the .blend is never saved from a render.
+    """
+    scene_light_count = 0
+    for obj in scene.objects:
+        try:
+            if obj.type == "LIGHT" and not bool(obj.hide_render):
+                scene_light_count += 1
+        except Exception:
+            continue
+
+    lighting = {
+        "sceneWorld": scene.world is not None,
+        "sceneLightCount": scene_light_count,
+        "temporaryWorld": False,
+        "temporaryLights": [],
+    }
+
+    temporary_world = None
+    if scene.world is None:
+        temporary_world = bpy.data.worlds.new("_BA_QA_World")
+        _configure_temporary_world(temporary_world, warnings)
+        scene.world = temporary_world
+        lighting["temporaryWorld"] = True
+        warnings.append("Scene has no world; using a temporary dark blue-grey world for this EEVEE preview.")
+
+    temporary_lights = []
+    if scene_light_count == 0:
+        for name, energy, color, direction, angle in EEVEE_TEMP_LIGHTS:
+            light_data = bpy.data.lights.new(name, type="SUN")
+            light_data.energy = energy
+            light_data.color = color
+            _try_set(light_data, "angle", math.radians(angle), warnings, "%s.angle" % name)
+            light_obj = bpy.data.objects.new(name, light_data)
+            scene.collection.objects.link(light_obj)
+            light_obj.rotation_euler = Vector(direction).to_track_quat("-Z", "Y").to_euler()
+            temporary_lights.append(light_obj)
+        lighting["temporaryLights"] = [obj.name for obj in temporary_lights]
+        warnings.append(
+            "Scene has no light objects; added temporary key, fill and rim sun lights for this EEVEE preview."
+        )
+
+    return temporary_world, temporary_lights, lighting
+
+
 def _png_dimensions(path):
     """Read (width, height) from a PNG IHDR chunk without decoding pixels."""
     try:
@@ -658,8 +796,10 @@ def action_render(args, started):
     engine_arg = (args.engine or "workbench").strip().lower()
     if engine_arg in ("workbench", "blender_workbench"):
         engine_id = "BLENDER_WORKBENCH"
+    elif engine_arg in ("eevee", "blender_eevee"):
+        engine_id = "BLENDER_EEVEE"
     else:
-        raise CliError("Unsupported --engine %r. Supported: workbench" % args.engine)
+        raise CliError("Unsupported --engine %r. Supported: workbench, eevee" % args.engine)
 
     requested_views = _parse_views(args.views)
     prefix = args.prefix or ""
@@ -690,14 +830,24 @@ def action_render(args, started):
                     center + Vector((size_vec.x * sx, size_vec.y * sy, size_vec.z * sz))
                 )
 
-    _configure_workbench(scene, size, warnings)
-    _apply_preview_colors(warnings)
-
     previous_camera = scene.camera
-    camera_data = bpy.data.cameras.new("_BA_QA_Camera")
-    camera_obj = bpy.data.objects.new("_BA_QA_Camera", camera_data)
+    previous_world = scene.world
+    temporary_world = None
+    temporary_lights = []
+    lighting = None
+    camera_data = None
+    camera_obj = None
     views = []
     try:
+        if engine_id == "BLENDER_WORKBENCH":
+            _configure_workbench(scene, size, warnings)
+            _apply_preview_colors(warnings)
+        else:
+            _configure_eevee(scene, size, warnings)
+            temporary_world, temporary_lights, lighting = _prepare_eevee_lighting(scene, warnings)
+
+        camera_data = bpy.data.cameras.new("_BA_QA_Camera")
+        camera_obj = bpy.data.objects.new("_BA_QA_Camera", camera_data)
         scene.collection.objects.link(camera_obj)
         camera_data.type = "ORTHO"
         camera_data.clip_start = 0.001
@@ -763,14 +913,33 @@ def action_render(args, started):
             scene.camera = previous_camera
         except Exception:
             pass
-        try:
-            bpy.data.objects.remove(camera_obj, do_unlink=True)
-        except Exception:
-            pass
-        try:
-            bpy.data.cameras.remove(camera_data)
-        except Exception:
-            pass
+        if camera_obj is not None:
+            try:
+                bpy.data.objects.remove(camera_obj, do_unlink=True)
+            except Exception:
+                pass
+        if camera_data is not None:
+            try:
+                bpy.data.cameras.remove(camera_data)
+            except Exception:
+                pass
+        for light_obj in temporary_lights:
+            try:
+                light_data = light_obj.data
+                bpy.data.objects.remove(light_obj, do_unlink=True)
+                if light_data is not None:
+                    try:
+                        bpy.data.lights.remove(light_data)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+        if temporary_world is not None:
+            try:
+                scene.world = previous_world
+                bpy.data.worlds.remove(temporary_world)
+            except Exception:
+                pass
 
     duration_ms = _elapsed_ms(started)
     report = {
@@ -785,6 +954,8 @@ def action_render(args, started):
         "durationMs": duration_ms,
         "warnings": warnings,
     }
+    if lighting is not None:
+        report["lighting"] = lighting
     report_path = os.path.join(outdir, "report.json")
     _write_json(report_path, report)
 

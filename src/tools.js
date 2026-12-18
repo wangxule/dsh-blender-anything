@@ -1,6 +1,6 @@
 /** DSH tool definitions for dsh-blender-anything. */
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { VIEWS } from './constants.js'
+import { VIEWS, RENDER_ENGINES } from './constants.js'
 import { ingestMedia } from './media.js'
 import { validatePlan, renderPlanMarkdown, normalizePlan, planStats } from './plan.js'
 import { readPlan, readReference, loadProject, saveProject, projectPaths } from './project.js'
@@ -18,6 +18,8 @@ const RESULT_SCHEMA = {
     projectDir: { type: 'string' },
     nextSteps: { type: 'array', items: { type: 'string' } },
     warnings: { type: 'array', items: { type: 'string' } },
+    engine: { type: 'string' },
+    engineId: { type: 'string' },
   },
 }
 
@@ -86,6 +88,7 @@ function renderRun(_args, value) {
   const lines = [value.summary || 'Blender action finished.']
   if (value.script) lines.push(`Script: ${value.script}`)
   if (value.iteration) lines.push(`Iteration: ${value.iteration}`)
+  if (value.engine) lines.push(`Engine: ${value.engine}${value.engineId ? ` (${value.engineId})` : ''}`)
   if (value.scenePath) lines.push(`Scene: ${value.scenePath}`)
   if (Array.isArray(value.renders) && value.renders.length > 0) {
     lines.push('', 'Renders:', ...value.renders.map((file) => `- ${file}`))
@@ -138,16 +141,17 @@ function requireProjectDir(args) {
 export function createTools(config) {
   const ingestTool = defineTool({
     name: 'blender_anything_ingest',
-    description: 'Create or extend a reference-driven Blender project from video and/or image files. Extracts labeled video keyframes and contact sheets, indexes images, makes 2x2 detail crops for high-resolution stills, detects duplicate images, and writes references/reference.json plus EVIDENCE.md. Call this first; then view the returned sheets with read_image and save an evidence-backed plan.',
+    description: 'Create or extend a reference-driven Blender project from video and/or image files. Extracts labeled video keyframes and contact sheets, indexes images, makes 2x2 detail crops for high-resolution stills, detects duplicate images, and writes references/reference.json plus EVIDENCE.md. Pass max_video_frames (1-60) to override the configured per-video keyframe cap for one call, for example to sample a long video more or less densely. Call this first; then view the returned sheets with read_image and save an evidence-backed plan.',
     parameters: {
       project_dir: { type: 'string', required: true, description: 'Absolute directory for the modeling project. Created if missing.' },
       inputs: { type: 'array', items: { type: 'string' }, description: 'Image/video file paths. Omit to re-index inputs already recorded in references/reference.json.' },
       title: { type: 'string', description: 'Optional project title; defaults to the existing title or folder name.' },
       force: { type: 'boolean', description: 'Rebuild all derived reference files and IDs. Default false.' },
+      max_video_frames: { type: 'integer', description: 'Optional per-video keyframe cap for this call (1-60). Overrides config.maxVideoFrames; default from plugin config (12).' },
     },
     output: { schema: RESULT_SCHEMA, render: renderIngest },
     async execute(args, exec) {
-      return await ingestMedia({ rawProjectDir: args.project_dir, inputs: args.inputs, title: args.title, force: args.force === true, config, signal: exec.signal })
+      return await ingestMedia({ rawProjectDir: args.project_dir, inputs: args.inputs, title: args.title, force: args.force === true, maxVideoFrames: args.max_video_frames, config, signal: exec.signal })
     },
   })
 
@@ -199,7 +203,7 @@ export function createTools(config) {
 
   const runTool = defineTool({
     name: 'blender_anything_run',
-    description: 'Run the Blender toolchain for a project. doctor checks Blender, Python, Pillow, NumPy, OpenCV and bundled scripts. build runs build.py headlessly in Blender from an empty scene, saves scene.blend, then inspects and renders preview views. render re-renders the saved scene. export writes <slug>.blend, <slug>.glb, manifest.json and REPORT.md to deliverables/. Build failures are returned as ok:false with the log path and tail, not as thrown tool errors.',
+    description: 'Run the Blender toolchain for a project. doctor checks Blender, Python, Pillow, NumPy, OpenCV and bundled scripts. build runs build.py headlessly in Blender from an empty scene, saves scene.blend, then inspects and renders preview views. render re-renders the saved scene. export writes <slug>.blend, <slug>.glb, manifest.json and REPORT.md to deliverables/. build and render accept engine: workbench (default; material viewport colours) or eevee (scene materials, textures, world and lights; a temporary world is added when the scene has no world, and temporary key/fill/rim sun lights when it has no light objects). Build failures are returned as ok:false with the log path and tail, not as thrown tool errors.',
     parameters: {
       action: { type: 'string', enum: ['doctor', 'build', 'render', 'export'], required: true, description: 'Which operation to run.' },
       project_dir: { type: 'string', description: 'Absolute project directory. Required for build, render and export; optional for doctor.' },
@@ -207,6 +211,7 @@ export function createTools(config) {
       auto_render: { type: 'boolean', description: 'build only: render preview views after a successful build. Default true.' },
       views: { type: 'array', items: { type: 'string', enum: [...VIEWS] }, description: 'Preview views: front, right, back, left, top, iso, iso_back. Default comes from plugin config (front, right, back, iso).' },
       size: { type: 'integer', description: 'Render resolution in pixels (square, 256-2048). Default from plugin config (800).' },
+      engine: { type: 'string', enum: [...RENDER_ENGINES], description: 'build and render only: preview render engine. workbench (default) shades material viewport colours; eevee renders scene materials, textures, world and lights and adds a temporary world and/or key, fill and rim sun lights only when the scene lacks them. Default from plugin config (workbench).' },
       timeout_ms: { type: 'integer', description: 'build only: override the Blender timeout from plugin config (1000-3600000 ms).' },
       basename: { type: 'string', description: 'export only: output file basename without extension. Default derives from the project title.' },
     },
@@ -217,10 +222,10 @@ export function createTools(config) {
       }
       const projectDir = requireProjectDir(args)
       if (args.action === 'build') {
-        return await buildAction({ rawProjectDir: projectDir, script: args.script, autoRender: args.auto_render !== false, views: args.views, size: args.size, timeoutMs: args.timeout_ms, config, signal: exec.signal })
+        return await buildAction({ rawProjectDir: projectDir, script: args.script, autoRender: args.auto_render !== false, views: args.views, size: args.size, engine: args.engine, timeoutMs: args.timeout_ms, config, signal: exec.signal })
       }
       if (args.action === 'render') {
-        return await renderAction({ rawProjectDir: projectDir, views: args.views, size: args.size, config, signal: exec.signal })
+        return await renderAction({ rawProjectDir: projectDir, views: args.views, size: args.size, engine: args.engine, config, signal: exec.signal })
       }
       if (args.action === 'export') {
         return await exportAction({ rawProjectDir: projectDir, basename: args.basename, config, signal: exec.signal })

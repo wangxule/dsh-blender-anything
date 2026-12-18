@@ -9,6 +9,7 @@ export const SKILL_NAME = 'blender-anything'
 export const SKILL_PROVIDER = 'dsh-blender-anything'
 export const SKILL_RANK = 601
 export const VIEWS = ['front', 'right', 'back', 'left', 'top', 'iso', 'iso_back']
+export const RENDER_ENGINES = ['workbench', 'eevee']
 export const CONFIDENCE_LEVELS = ['measured', 'estimated', 'guessed']
 export const SCHEMA_VERSION = 1
 export const VIDEO_EXTENSIONS = ['.mp4', '.mov', '.avi', '.mkv', '.webm', '.m4v']

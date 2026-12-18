@@ -64,15 +64,15 @@ def material(name, rgb, metallic=0.0, roughness=0.5):
         bsdf.inputs['Base Color'].default_value = (*rgb, 1.0)
         bsdf.inputs['Metallic'].default_value = metallic
         bsdf.inputs['Roughness'].default_value = roughness
-    mat.diffuse_color = (*rgb, 1.0)   # the Workbench preview reads this
+    mat.diffuse_color = (*rgb, 1.0)   # Workbench preview reads this; EEVEE uses the node shader
     return mat
 ```
 
-Use linear-ish sRGB-looking values; preview is a shape/colour check, not a final beauty render. Textures may be linked from local files the user supplied; the GLB exporter embeds images it can read. Avoid external downloads. Do not add readable logos or writing.
+Use linear-ish sRGB-looking values; preview is a shape/colour check, not a final beauty render. Textures may be linked from local files the user supplied; EEVEE previews render those image textures, the GLB exporter embeds images it can read, and Workbench shows only the flat material colour. Avoid external downloads. Do not add readable logos or writing.
 
 ## Optional lighting / cameras
 
-The QA render makes its own orthographic camera and uses Workbench, so lighting and a camera are not needed to get previews. Add a world, lights or cameras only if you need your own final render script or want them in the `.blend`; the exporter omits cameras and lights from the GLB. Leave `scene.camera` unset safely if you add none.
+The QA render makes its own orthographic camera. The default Workbench preview ignores scene lighting, so a world, lights and a camera are not needed for previews. For a materials-and-textures preview, pass `engine: "eevee"` to `blender_anything_run` (or set config `renderEngine: "eevee"`): EEVEE renders the scene's Principled materials, image textures, world and light objects. When the scene has no world, the renderer adds a temporary dark blue-grey world; when it has no light objects, it adds temporary key, fill and rim sun lights. Those helpers are removed after the render and are not saved into `scene.blend`. Add your own world/lights when you want consistent lighting in both engines, or your own cameras/final render script. The exporter omits cameras and lights from the GLB. Leave `scene.camera` unset safely if you add none.
 
 ## Background-mode pitfalls
 
@@ -86,7 +86,7 @@ The QA render makes its own orthographic camera and uses Workbench, so lighting 
 
 1. Runs `blender -b --factory-startup -P scripts/ba_blender.py -- build --script <build.py> --scene <scene.blend> --project-dir <dir>`.
 2. `ba_blender.py` resets to an empty scene, sets env vars, runs your script with `runpy`, saves `scene.blend`, and prints stats as `BA_RESULT {...}`.
-3. The Node side checks the exit code and scene file, then runs `ba_blender.py render` to produce `renders/iter-NN/<view>.png` + `report.json`.
+3. The Node side checks the exit code and scene file, then runs `ba_blender.py render` with `--engine` (the `engine` argument or config `renderEngine`) to produce `renders/iter-NN/<view>.png` + `report.json`.
 4. On success, `project.json` records `latestBuild` and the iteration counter. A failed build does not increment the iteration; its log is under `runs/<runId>/build.log`.
 
 Remember: an automatic preview is orthographic and auto-framed. It is a QA view, not a claim of matching the reference camera.

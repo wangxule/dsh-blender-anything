@@ -13,7 +13,7 @@
 
 English | [简体中文](README.zh.md)
 
-> **Status:** 0.1.0 — early release, tested on Windows with DSH 0.3.0-rc.3, Blender 5.2.1 LTS and Python 3.12. The plugin is a DSH host bundle (four tools + one bundled skill) with no GUI panel and no network client. Submitted to the community catalog: [awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) (pending review).
+> **Status:** 0.2.0 — adds EEVEE textured previews and per-call long-video sampling, field-tested on a 26-stop Mount Tai scene. Tested on Windows with DSH 0.3.0-rc.3, Blender 5.2.1 LTS and Python 3.12. The plugin is a DSH host bundle (four tools + one bundled skill) with no GUI panel and no network client. Submitted to the community catalog: [awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) (pending review).
 
 ## What you get
 
@@ -59,7 +59,7 @@ python -m pip install pillow numpy opencv-python-headless
 Install the prebuilt GitHub release tarball through **Plugins → Add plugin** in DSH, or on the command line for a CLI/Web profile:
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.1.0/dsh-blender-anything-0.1.0.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.2.0/dsh-blender-anything-0.2.0.tgz
 ```
 
 Or install the repository source (the plugin is plain ESM JavaScript and has no build step):
@@ -97,7 +97,7 @@ The agent will call `blender_anything_ingest`, read the generated sheets with `r
 | --- | --- |
 | `blender_anything_ingest` | Create or extend a project from images and/or videos: extract keyframes, contact sheets and high-resolution detail crops; detect duplicate images; write `references/reference.json` and `EVIDENCE.md`. |
 | `blender_anything_plan` | `action: "save"` validates the evidence plan and writes `plan.json` + `plan.md`; `action: "get"` reads and revalidates it. |
-| `blender_anything_run` | `action: "doctor"` checks the environment; `"build"` runs `build.py` in background Blender and renders previews; `"render"` re-renders a saved scene; `"export"` writes `.blend`, `.glb`, `manifest.json` and `REPORT.md`. |
+| `blender_anything_run` | `action: "doctor"` checks the environment; `"build"` runs `build.py` in background Blender and renders previews; `"render"` re-renders a saved scene; `"export"` writes `.blend`, `.glb`, `manifest.json` and `REPORT.md`. `build` and `render` accept `engine` (`"workbench"` or `"eevee"`, default from config); EEVEE previews use scene materials, textures, world and lights. |
 | `blender_anything_review` | `action: "compare"` builds a reference-vs-render sheet from `pairs` (or a render-only gallery without them); `action: "status"` returns the project checklist and next missing step. |
 
 Every tool returns a structured result with `ok`, `summary`, optional `warnings` and `nextSteps`. A Blender build or export failure is returned as `ok: false` with a log path and tail rather than a thrown error. Details and plan fields are in the [tool reference](skills/blender-anything/references/tool-reference.md) and [plan guide](skills/blender-anything/references/plan-and-evidence.md).
@@ -134,6 +134,7 @@ All fields are optional. They belong in the bundle's config row in your profile'
 | `blenderTimeoutSeconds` | `480` | One build or render timeout. |
 | `renderSize` | `800` | Square preview size in pixels (256–2048). |
 | `renderViews` | `front, right, back, iso` | Default views. Also supported: `left`, `top`, `iso_back`. |
+| `renderEngine` | `workbench` | Preview engine: `workbench` (material viewport colours) or `eevee` (scene materials, textures, world and lights; adds temporary lights/world when missing). |
 
 ```yaml
 - id: dsh-blender-anything
@@ -144,12 +145,13 @@ All fields are optional. They belong in the bundle's config row in your profile'
 ```
 
 Invalid config values fail loudly when the bundle loads. Empty paths auto-discover from environment, PATH, a project `.venv`, and common Windows/macOS/Linux install locations.
+`renderEngine` sets the default for `build` and `render`; pass `engine` to `blender_anything_run` to override it for one call. `blender_anything_ingest` accepts `max_video_frames` (1–60) for a one-call override of `maxVideoFrames`.
 
 ## What it is not
 
 - **Not photogrammetry, not a camera solver.** DSH's model reads the images and writes the build script. The workflow does not solve camera poses or reconstruct surfaces from pixels.
 - **Not one-click or guaranteed accurate.** It is a disciplined workflow: ingest, read, plan, build, compare, fix. Unseen backs, interiors and joints are guesses; they should be labelled that way. It fits furniture, lamps, hard-surface objects, rooms and facades better than foliage, water, smoke, crowds or fine cloth.
-- **Not a GUI bridge.** No addon, no viewport streaming. Preview renders are auto-framed orthographic Workbench images, not reference-camera matches. `dsh-blender-plugin` remains the optional interactive companion.
+- **Not a GUI bridge.** No addon, no viewport streaming. Preview renders are auto-framed orthographic images — Workbench by default, or EEVEE with `renderEngine: eevee` / `engine: "eevee"` — not reference-camera matches. `dsh-blender-plugin` remains the optional interactive companion.
 - **No telemetry and no network client.** Reference media stays in the project; the active DSH model reads generated sheets through DSH's `read_image`. Build scripts are arbitrary local Python and run with your user permissions; review them as you would any generated code.
 
 ## Project outputs

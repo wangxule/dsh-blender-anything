@@ -31,6 +31,7 @@ export const Config = Schema
       blenderTimeoutSeconds: Schema.number().min(10).max(3600).default(DEFAULT_CONFIG.blenderTimeoutSeconds).description('Timeout in seconds for one Blender build or render.'),
       renderSize: Schema.number().min(256).max(2048).default(DEFAULT_CONFIG.renderSize).description('Square preview render size in pixels.'),
       renderViews: Schema.array(Schema.string()).default([...DEFAULT_CONFIG.renderViews]).description(`Default preview views: ${VIEWS.join(', ')}.`),
+      renderEngine: Schema.string().pattern(/^(workbench|eevee)$/).default(DEFAULT_CONFIG.renderEngine).description('Preview render engine: workbench (material viewport colours, default) or eevee (scene materials, textures, world and lights).'),
     })
   : undefined
 

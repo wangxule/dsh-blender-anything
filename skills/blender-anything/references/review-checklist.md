@@ -5,7 +5,7 @@ Use this after every build, not only at the end. The goal is to correct the most
 ## 1. Look at the renders
 
 - `renders/iter-NN/` contains the views you asked for (default `front`, `right`, `back`, `iso`). Use `read_image` on each you need. Start with `iso` for overall form, then front/right for proportions.
-- The previews are Workbench, orthographic and auto-framed. They are not the reference camera and not a beauty render. Compare structure, proportions, count and colour — not camera perspective.
+- The previews are orthographic and auto-framed: Workbench by default, or EEVEE with `engine: "eevee"`. They are not the reference camera and not a beauty render. Compare structure, proportions, count and colour — not camera perspective.
 - Check obvious defects first: missing objects, extra objects, floating parts, wrong ground contact, inverted orientation, wrong material colour, clipping.
 
 ## 2. Make a comparison sheet

@@ -13,7 +13,7 @@
 
 [English](README.md) | 简体中文
 
-> **状态：** 0.1.0 — 早期版本，已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。已向社区目录提交：[awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（待评审）。
+> **状态：** 0.2.0 — 新增 EEVEE 纹理预览与按次长视频抽样，并在 26 站泰山场景中实战验证。已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。已向社区目录提交：[awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（待评审）。
 
 ## 你得到什么
 
@@ -59,7 +59,7 @@ python -m pip install pillow numpy opencv-python-headless
 在 DSH 的 **Plugins → Add plugin** 中安装 GitHub Release 预构建 tarball，或在 CLI/Web profile 运行：
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.1.0/dsh-blender-anything-0.1.0.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.2.0/dsh-blender-anything-0.2.0.tgz
 ```
 
 也可以直接从仓库源码安装（插件是纯 ESM JavaScript，无构建步骤）：
@@ -97,7 +97,7 @@ agent 会调用 `blender_anything_ingest`，用 `read_image` 看生成的联系�
 | --- | --- |
 | `blender_anything_ingest` | 由图片和/或视频创建或扩展项目：抽视频关键帧、联系表、高清细节裁切；检测重复图片；写 `references/reference.json` 与 `EVIDENCE.md`。 |
 | `blender_anything_plan` | `action: "save"` 校验证据计划并写 `plan.json` + `plan.md`；`action: "get"` 读取并重新校验。 |
-| `blender_anything_run` | `action: "doctor"` 检查环境；`"build"` 在后台 Blender 执行 `build.py` 并渲染预览；`"render"` 重新渲染；`"export"` 写 `.blend`、`.glb`、`manifest.json` 与 `REPORT.md`。 |
+| `blender_anything_run` | `action: "doctor"` 检查环境；`"build"` 在后台 Blender 执行 `build.py` 并渲染预览；`"render"` 重新渲染；`"export"` 写 `.blend`、`.glb`、`manifest.json` 与 `REPORT.md`。`build` 与 `render` 接受 `engine`（`"workbench"` 或 `"eevee"`，默认取配置）；EEVEE 预览使用场景材质、纹理、world 与灯光。 |
 | `blender_anything_review` | `action: "compare"` 由 `pairs` 生成参考/渲染对比图（不传则只生成渲染 gallery）；`action: "status"` 返回项目清单与下一缺失步骤。 |
 
 每个工具返回结构化结果：`ok`、`summary`，可选 `warnings` 与 `nextSteps`。Blender 构建或导出失败会以 `ok: false` + 日志路径与尾部返回，而不是抛异常。字段与计划格式见[工具参考](skills/blender-anything/references/tool-reference.md)与[计划指南](skills/blender-anything/references/plan-and-evidence.md)。
@@ -134,6 +134,7 @@ npm run test:e2e
 | `blenderTimeoutSeconds` | `480` | 单次构建或渲染超时。 |
 | `renderSize` | `800` | 方形预览像素尺寸（256–2048）。 |
 | `renderViews` | `front, right, back, iso` | 默认视角；另支持 `left`、`top`、`iso_back`。 |
+| `renderEngine` | `workbench` | 预览引擎：`workbench`（材质视口色）或 `eevee`（场景材质、纹理、world 与灯光；缺灯/缺 world 时临时补齐）。 |
 
 ```yaml
 - id: dsh-blender-anything
@@ -144,12 +145,13 @@ npm run test:e2e
 ```
 
 非法配置会在 bundle 加载时明确报错。空路径按环境变量、PATH、项目 `.venv` 与常见 Windows/macOS/Linux 安装位置自动发现。
+`renderEngine` 是 `build` 与 `render` 的默认引擎；给 `blender_anything_run` 传 `engine` 可对单次调用覆盖。`blender_anything_ingest` 可用 `max_video_frames`（1–60）单次覆盖 `maxVideoFrames`。
 
 ## 它不是
 
 - **不是摄影测量，也不是相机求解器。** 由 DSH 模型读图并写构建脚本；工作流不做相机位姿求解或从像素重建曲面。
 - **不是一键生成，也不保证精确。** 它是一套有纪律的流程：摄取、读图、计划、构建、对比、修正。背面、内部与看不到的接缝是猜测，应如实标注。它更适合家具、台灯、硬表面物体、房间与建筑立面，而不是树叶、水、烟、人群或细布料。
-- **不是 GUI 桥接。** 没有 addon，也没有视口串流。预览是自动取景的正交 Workbench 图，不匹配参考相机。需要交互式 GUI 时使用可选的 `dsh-blender-plugin`。
+- **不是 GUI 桥接。** 没有 addon，也没有视口串流。预览是自动取景的正交图——默认 Workbench，也可用 `renderEngine: eevee` / `engine: "eevee"` 走 EEVEE——不匹配参考相机。需要交互式 GUI 时使用可选的 `dsh-blender-plugin`。
 - **没有遥测，也没有网络客户端。** 参考素材留在项目中；当前 DSH 模型通过 `read_image` 读取生成的图像。构建脚本是任意本地 Python，会以你的用户权限运行；请像审查任何生成代码一样审查它。
 
 ## 项目产物

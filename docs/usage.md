@@ -85,6 +85,7 @@ The plugin row accepts these fields in the profile's cordis patch row or through
 | `blenderTimeoutSeconds` | `480` | Per-build/render timeout (10–3600). |
 | `renderSize` | `800` | Square preview size in pixels (256–2048). |
 | `renderViews` | `[front, right, back, iso]` | Default preview views; valid names: `front`, `right`, `back`, `left`, `top`, `iso`, `iso_back`. |
+| `renderEngine` | `workbench` | Preview engine for build/render: `workbench` (material viewport colours) or `eevee` (scene materials, textures, world and lights; temporary world/lights are added when missing). |
 
 Example profile config row:
 
@@ -98,11 +99,13 @@ Example profile config row:
 
 Environment overrides used when config is empty: `BLENDER_ANYTHING_BLENDER` or `BLENDER_PATH` for Blender; `BLENDER_ANYTHING_PYTHON` or `PYTHON` for the interpreter. Auto-discovery also checks PATH, a project's `.venv`, common Windows install folders, and standard macOS/Linux locations. A configured path that does not exist fails loudly in `doctor`.
 
+`renderEngine` sets the default preview engine; `blender_anything_run` accepts `engine` on `build` or `render` for a one-call override. `blender_anything_ingest` accepts `max_video_frames` (1–60) to override `maxVideoFrames` for one call, for example to sample a long video more densely.
+
 ## 6. How the workflow behaves
 
 ### Ingest
 
-- Video: metadata (fps, duration, size), evenly spaced frames up to `maxVideoFrames`, saved as JPEG; a contact sheet with frame id and time. Frame ids look like `video-01-frame-03`.
+- Video: metadata (fps, duration, size), evenly spaced frames up to `maxVideoFrames` (or the call's `max_video_frames` override), saved as JPEG; a contact sheet with frame id and time. Frame ids look like `video-01-frame-03`.
 - Images: dimension probe; overview contact sheet; images at/above `highResolutionMinEdge` get four 2×2 overlapping detail crops with ids like `image-01-detail-01`; near-duplicate images are grouped by dHash (Hamming distance ≤ 6) and warned about.
 - `inputs` omitted reuses the inputs recorded in `references/reference.json`. `force: true` rebuilds IDs and derived files from scratch; without it existing rows keep IDs.
 - Only the `references/` tree is written by this step (plus project state update).
@@ -114,8 +117,9 @@ The validation rules are in the skill's `references/plan-and-evidence.md`; the s
 ### Build and render
 
 `build.py` is normal `bpy` Python. It starts from an empty factory scene. Build from parameters at the top of the file, not from hand edits in Blender. The runner executes it, saves `<project>/scene.blend`, then automatically renders preview views into `renders/iter-NN/`. Each successful build uses the next integer iteration; earlier renders remain on disk. `auto_render: false` skips the preview for that call; `action: "render"` can later re-render the current scene. `views` and `size` override the config for one call.
+`build.py` is normal `bpy` Python. It starts from an empty factory scene. Build from parameters at the top of the file, not from hand edits in Blender. The runner executes it, saves `<project>/scene.blend`, then automatically renders preview views into `renders/iter-NN/`. Each successful build uses the next integer iteration; earlier renders remain on disk. `auto_render: false` skips the preview for that call; `action: "render"` can later re-render the current scene.
 
-The preview is Workbench with material viewport colours (synced from Principled BSDF Base Color where possible), auto-framed orthographic cameras, and a neutral background. It is a QA preview; add lights/cameras in `build.py` only if you also want your own final renders. The exporter excludes cameras and lights.
+`views`, `size` and `engine` override the config for one call. The default preview is Workbench with material viewport colours (synced from Principled BSDF Base Color where possible), auto-framed orthographic cameras, and a neutral background. Pass `engine: "eevee"` (or set `renderEngine: "eevee"`) to render the scene's own materials and textures with EEVEE instead. EEVEE previews use AgX with the Medium High Contrast look, a 24 fps 8-bit RGB PNG output and 32 samples. The scene's own world and light objects are preserved: a scene without a world gets a temporary dark blue-grey world, and a scene without light objects gets temporary key, fill and rim sun lights. Temporary helpers are removed after rendering and never saved to the `.blend`; `report.json` records `engine`, `engineRequested`, and a `lighting` summary (`sceneWorld`, `sceneLightCount`, `temporaryWorld`, `temporaryLights`). It is a QA preview; add lights, world or cameras in `build.py` when you need controlled lighting or your own final renders. EEVEE needs a working GPU/OpenGL context for Blender's background render; if the machine cannot provide one, fall back to Workbench. The exporter excludes cameras and lights.
 
 ### Compare
 
@@ -133,6 +137,7 @@ Export always produces `<slug>.blend`, `<slug>.glb`, `manifest.json`, and `REPOR
 | Video ingestion fails about OpenCV | Install `opencv-python-headless` for the selected Python; images-only projects still work without it. |
 | `build` returns `ok:false` | Read `logPath` / `logTail`, fix `build.py`, call `build` again. Common causes: wrong property name, operator used in an invalid context, missing object references. |
 | Preview render failed after a successful build | Calls with `auto_render` on return warnings; fix the warning then call `action: "render"`. If a mesh is too tiny/huge or the scene has no mesh, check bounds in the build report. |
+| EEVEE preview is dark or looks different from Workbench | EEVEE uses the scene's own world and lights. Scenes without lights get temporary key/fill/rim suns and scenes without a world get a temporary dark blue-grey world; check `lighting` in `report.json`. Add your own light objects or world in `build.py` for full control. |
 | Comparison says unknown reference id | Use ids from `references/reference.json`: source ids, frame ids, detail crop ids, or a derived sheet path. |
 | Build output has wrong scale | Check `plan.scale` and the dimensions in `build.py`; remember the preview is in metres. Update the plan if the scale assumption changed. |
 | `export` warns that the plan or review is missing | Save the plan / make a comparison sheet first if the deliverable needs traceability; or accept a draft export. |

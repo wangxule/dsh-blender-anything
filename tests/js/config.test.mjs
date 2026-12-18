@@ -10,6 +10,8 @@ test('normalizeConfig fills defaults', () => {
   assert.equal(config.renderSize, DEFAULT_CONFIG.renderSize)
   assert.deepEqual(config.renderViews, [...DEFAULT_CONFIG.renderViews])
   assert.notEqual(config.renderViews, DEFAULT_CONFIG.renderViews)
+  assert.equal(config.renderEngine, DEFAULT_CONFIG.renderEngine)
+  assert.equal(config.renderEngine, 'workbench')
 })
 
 test('normalizeConfig validates values and reports the field', () => {
@@ -21,12 +23,26 @@ test('normalizeConfig validates values and reports the field', () => {
   assert.throws(() => normalizeConfig({ renderViews: ['front', 'nope'] }), /renderViews/)
   assert.throws(() => normalizeConfig({ renderViews: [] }), /renderViews/)
   assert.throws(() => normalizeConfig({ blenderPath: 42 }), /blenderPath/)
+  assert.throws(() => normalizeConfig({ renderEngine: 'cycles' }), /renderEngine/)
+  assert.throws(() => normalizeConfig({ renderEngine: 7 }), /renderEngine/)
+  assert.throws(() => normalizeConfig({ maxVideoFrames: 61 }), /maxVideoFrames/)
+  assert.throws(() => normalizeConfig({ maxVideoFrames: 2.5 }), /maxVideoFrames/)
 })
 
 test('normalizeConfig accepts explicit values and deduplicates views', () => {
-  const config = normalizeConfig({ blenderPath: 'C:/Blender/blender.exe', renderViews: ['iso', 'front', 'iso'], renderSize: 512, maxVideoFrames: 3 })
+  const config = normalizeConfig({ blenderPath: 'C:/Blender/blender.exe', renderViews: ['iso', 'front', 'iso'], renderSize: 512, maxVideoFrames: 60, renderEngine: 'eevee' })
   assert.equal(config.blenderPath, 'C:/Blender/blender.exe')
   assert.deepEqual(config.renderViews, ['iso', 'front'])
   assert.equal(config.renderSize, 512)
-  assert.equal(config.maxVideoFrames, 3)
+  assert.equal(config.maxVideoFrames, 60)
+  assert.equal(config.renderEngine, 'eevee')
+  assert.equal(normalizeConfig({ maxVideoFrames: 1 }).maxVideoFrames, 1)
+})
+
+test('schemastery Config exposes the renderEngine field', async () => {
+  const { Config } = await import('../../src/index.js')
+  if (!Config) return
+  assert.equal(Config({}).renderEngine, 'workbench')
+  assert.equal(Config({ renderEngine: 'eevee' }).renderEngine, 'eevee')
+  assert.throws(() => Config({ renderEngine: 'cycles' }))
 })

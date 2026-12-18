@@ -1,5 +1,5 @@
 /** Plugin defaults and validation for the DSH config row. */
-import { VIEWS } from './constants.js'
+import { VIEWS, RENDER_ENGINES } from './constants.js'
 
 export const DEFAULT_CONFIG = Object.freeze({
   blenderPath: '',
@@ -9,6 +9,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   blenderTimeoutSeconds: 480,
   renderSize: 800,
   renderViews: Object.freeze(['front', 'right', 'back', 'iso']),
+  renderEngine: 'workbench',
 })
 
 function asRecord(value) {
@@ -31,6 +32,15 @@ function readPath(input, key) {
     throw new Error(`Config ${key} must be a string path (empty means auto-discover)`)
   }
   return value.trim()
+}
+
+function readEnum(input, key, fallback, allowed) {
+  const value = input[key]
+  if (value === undefined) return fallback
+  if (typeof value !== 'string' || !allowed.includes(value)) {
+    throw new Error(`Config ${key} must be one of ${allowed.join(', ')}; got ${JSON.stringify(value)}`)
+  }
+  return value
 }
 
 /**
@@ -58,5 +68,6 @@ export function normalizeConfig(raw) {
     blenderTimeoutSeconds: readInt(input, 'blenderTimeoutSeconds', DEFAULT_CONFIG.blenderTimeoutSeconds, 10, 3600),
     renderSize: readInt(input, 'renderSize', DEFAULT_CONFIG.renderSize, 256, 2048),
     renderViews: [...new Set(renderViews)],
+    renderEngine: readEnum(input, 'renderEngine', DEFAULT_CONFIG.renderEngine, RENDER_ENGINES),
   }
 }

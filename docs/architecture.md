@@ -39,7 +39,7 @@ Every loop goes back through the model: tools prepare evidence and run determini
 | `src/process.js` | Spawn helper with timeout, abort signal propagation, output capture and log writing. |
 | `src/skill.js` | Reads the bundled `SKILL.md` and registers a DSH 0.3 skill provider. |
 | `scripts/ba_media.py` | Pillow/NumPy/OpenCV media ingest: probe, sample frames, contact sheets, 2×2 high-resolution crops, dHash duplicate groups, `reference.json` + `EVIDENCE.md`. |
-| `scripts/ba_blender.py` | Runs inside Blender: clean `build`, scene inspection, auto-framed Workbench previews, GLB export. |
+| `scripts/ba_blender.py` | Runs inside Blender: clean `build`, scene inspection, auto-framed Workbench or EEVEE previews, GLB export. |
 | `scripts/ba_compare.py` | Pillow/NumPy/OpenCV comparison sheets and render galleries with heuristic pixel diagnostics. |
 
 ## DSH integration
@@ -82,7 +82,7 @@ Every loop goes back through the model: tools prepare evidence and run determini
 
 1. `buildAction` spawns `blender -b --factory-startup --python-exit-code 1 -P scripts/ba_blender.py -- build --script <project>/build.py --scene <project>/scene.blend --project-dir <project>`.
 2. `ba_blender.py` empties the scene, injects `BA_PROJECT_DIR`, `BA_SCENE_PATH`, `BA_ITERATION`, runs `build.py` through `runpy`, saves `scene.blend`, computes stats and returns one `BA_RESULT` line.
-3. On success the Node side runs `ba_blender.py render`, which adds only a temporary orthographic camera, frames visible mesh bounds, sets Workbench material colour and writes PNGs plus a report. The `.blend` is not modified by rendering.
+3. On success the Node side runs `ba_blender.py render` (with `--engine`, default from `config.renderEngine`). It adds only a temporary orthographic camera, frames visible mesh bounds, applies the Workbench or EEVEE preview settings, and writes PNGs plus a report. Workbench sets material viewport colour; EEVEE preserves the scene's world/lights and adds a temporary world and key/fill/rim suns only when those are missing. The `.blend` is not modified by rendering.
 4. `exportAction` copies `scene.blend` to `deliverables/` and runs the glTF exporter with `export_apply=True`, then writes the manifest and report from the plan, stats and warnings.
 5. A non-zero Blender exit or missing scene returns `ok: false` with log path and tail; it does not throw. The failed build does not increment `iteration`.
 

@@ -3,7 +3,7 @@ import { existsSync, statSync } from 'node:fs'
 import { copyFile, mkdir, readFile, stat } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
-import { VIEWS, PLUGIN_VERSION } from './constants.js'
+import { VIEWS, RENDER_ENGINES, PLUGIN_VERSION } from './constants.js'
 import { runProcess, describeProcessFailure } from './process.js'
 import { parseBaResult, tailText, formatDuration, nowIso, slugifyTitle, isRecord, readJsonFile } from './util.js'
 import { ensureProjectDir, loadProject, saveProject, readPlan, readReference, projectPaths, iterationLabel } from './project.js'
@@ -40,6 +40,15 @@ function validateSize(size, fallback) {
   return value
 }
 
+/** Resolve the preview engine override against config.renderEngine. */
+export function validateEngine(engine, fallback) {
+  const value = engine === undefined ? fallback : engine
+  if (typeof value !== 'string' || !RENDER_ENGINES.includes(value)) {
+    throw new Error(`engine must be one of ${RENDER_ENGINES.join(', ')}; got ${JSON.stringify(value)}`)
+  }
+  return value
+}
+
 function statsFromReport(report) {
   return isRecord(report?.stats) ? report.stats : null
 }
@@ -57,11 +66,11 @@ export async function doctorAction(config, options = {}) {
   return { ...result, action: 'doctor', ...(projectDir ? { projectDir } : {}) }
 }
 
-async function renderSceneInternal({ projectDir, project, blendFile, views, size, iteration, config, signal, logPath }) {
+async function renderSceneInternal({ projectDir, project, blendFile, views, size, iteration, engine, config, signal, logPath }) {
   const runtime = await requireRuntime(config, projectDir, signal)
   const renderDir = path.join(projectPaths(projectDir).rendersDir, iterationLabel(iteration))
   await mkdir(renderDir, { recursive: true })
-  const args = ['-b', '--factory-startup', blendFile, '--python-exit-code', '1', '-P', scriptPath('ba_blender.py'), '--', 'render', '--outdir', renderDir, '--views', views.join(','), '--size', String(size)]
+  const args = ['-b', '--factory-startup', blendFile, '--python-exit-code', '1', '-P', scriptPath('ba_blender.py'), '--', 'render', '--outdir', renderDir, '--views', views.join(','), '--size', String(size), '--engine', engine]
   const started = Date.now()
   const proc = await runProcess({ command: runtime.blender, args, cwd: projectDir, env: { BA_PROJECT_DIR: projectDir }, timeoutMs: config.blenderTimeoutSeconds * 1000, signal, logPath })
   if (proc.aborted) throw signal?.reason ?? new Error('Aborted')
@@ -81,6 +90,7 @@ async function renderSceneInternal({ projectDir, project, blendFile, views, size
     reportPath: success ? reportPath : null,
     renders: rendered,
     report,
+    engineId: isRecord(report) ? (report.engine ?? null) : null,
     stats: statsFromReport(report),
     warnings,
     logPath,
@@ -93,7 +103,7 @@ async function renderSceneInternal({ projectDir, project, blendFile, views, size
 }
 
 export async function buildAction(options) {
-  const { rawProjectDir, script = 'build.py', autoRender = true, views, size, timeoutMs, config, signal } = options
+  const { rawProjectDir, script = 'build.py', autoRender = true, views, size, engine, timeoutMs, config, signal } = options
   const projectDir = await ensureProjectDir(rawProjectDir)
   const project = await loadProject(projectDir)
   if (!project) throw new Error(`No project.json in ${projectDir}. Call blender_anything_ingest first to create the project.`)
@@ -107,6 +117,7 @@ export async function buildAction(options) {
   await mkdir(runDir, { recursive: true })
   const effectiveViews = validateViews(views, config.renderViews)
   const effectiveSize = validateSize(size, config.renderSize)
+  const effectiveEngine = validateEngine(engine, config.renderEngine)
   const timeoutSeconds = timeoutMs === undefined ? config.blenderTimeoutSeconds : Math.ceil(timeoutMs / 1000)
   if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 3600) throw new Error('timeout_ms must be between 1000 and 3600000')
   const args = ['-b', '--factory-startup', '--python-exit-code', '1', '-P', scriptPath('ba_blender.py'), '--', 'build', '--script', scriptFile, '--scene', paths.sceneBlend, '--project-dir', projectDir]
@@ -119,7 +130,7 @@ export async function buildAction(options) {
   let renderResult = null
   if (buildOk && autoRender) {
     renderResult = await renderSceneInternal({
-      projectDir, project, blendFile: paths.sceneBlend, views: effectiveViews, size: effectiveSize,
+      projectDir, project, blendFile: paths.sceneBlend, views: effectiveViews, size: effectiveSize, engine: effectiveEngine,
       iteration: nextIteration, config, signal, logPath: path.join(runDir, 'render.log'),
     })
     warnings.push(...renderResult.warnings)
@@ -134,6 +145,8 @@ export async function buildAction(options) {
     reportPath: renderResult ? path.relative(projectDir, renderResult.reportPath).split(path.sep).join('/') : null,
     renders: renderResult ? renderResult.renders.map((r) => path.relative(projectDir, r.path).split(path.sep).join('/')) : [],
     stats,
+    engine: effectiveEngine,
+    engineId: renderResult?.engineId ?? null,
     warnings,
   }
   if (buildOk) {
@@ -152,6 +165,7 @@ export async function buildAction(options) {
       exitCode: proc.exitCode, timedOut: proc.timedOut, durationMs,
       logPath, logTail: tailText((proc.stdout || '') + '\n' + (proc.stderr || ''), 3500),
       scenePath: paths.sceneBlend, renderDir: null, reportPath: null, renders: [], stats: null, warnings,
+      engine: effectiveEngine, engineId: null,
       nextSteps: [`Read the build log at ${logPath} for the traceback.`, 'Fix build.py, then call blender_anything_run action=build again.'],
     }
   }
@@ -173,6 +187,7 @@ export async function buildAction(options) {
     reportPath: renderResult?.reportPath || null,
     renders: renderResult?.renders?.map((r) => r.path) || [],
     stats, warnings, nextSteps,
+    engine: effectiveEngine, engineId: renderResult?.engineId ?? null,
   }
 }
 
@@ -186,26 +201,29 @@ async function writeTextJson(filePath, value) {
 }
 
 export async function renderAction(options) {
-  const { rawProjectDir, blend, views, size, iteration, config, signal } = options
+  const { rawProjectDir, blend, views, size, iteration, engine, config, signal } = options
   const projectDir = await ensureProjectDir(rawProjectDir)
   const project = await loadProject(projectDir)
   const paths = projectPaths(projectDir)
   const blendFile = resolveProjectFile(projectDir, blend, { fallback: 'scene.blend', mustExist: true })
   const effectiveViews = validateViews(views, config.renderViews)
   const effectiveSize = validateSize(size, config.renderSize)
+  const effectiveEngine = validateEngine(engine, config.renderEngine)
   const chosenIteration = iteration === undefined ? Math.max(1, Number.isInteger(project?.iteration) ? project.iteration : 1) : iteration
   if (!Number.isInteger(chosenIteration) || chosenIteration < 1 || chosenIteration > 999) throw new Error('iteration must be an integer between 1 and 999')
   const runId = newRunId('render')
   const logPath = path.join(paths.runsDir, runId, 'render.log')
-  const result = await renderSceneInternal({ projectDir, project, blendFile, views: effectiveViews, size: effectiveSize, iteration: chosenIteration, config, signal, logPath })
+  const result = await renderSceneInternal({ projectDir, project, blendFile, views: effectiveViews, size: effectiveSize, engine: effectiveEngine, iteration: chosenIteration, config, signal, logPath })
   if (project && project.latestBuild && project.latestBuild.iteration === chosenIteration && result.ok) {
     project.latestBuild.renderDir = path.relative(projectDir, result.renderDir).split(path.sep).join('/')
     project.latestBuild.reportPath = path.relative(projectDir, result.reportPath).split(path.sep).join('/')
     project.latestBuild.renders = result.renders.map((r) => path.relative(projectDir, r.path).split(path.sep).join('/'))
     if (result.stats) project.latestBuild.stats = result.stats
+    project.latestBuild.engine = effectiveEngine
+    project.latestBuild.engineId = result.engineId
     await saveProject(projectDir, project)
   }
-  await writeRunSummary(path.dirname(logPath), { action: 'render', ok: result.ok, runId, iteration: chosenIteration, at: nowIso(), renders: result.renders.map((r) => r.path), logPath })
+  await writeRunSummary(path.dirname(logPath), { action: 'render', ok: result.ok, runId, iteration: chosenIteration, at: nowIso(), engine: effectiveEngine, engineId: result.engineId, renders: result.renders.map((r) => r.path), logPath })
   if (!result.ok) {
     return {
       ok: false, action: 'render', projectDir, runId, iteration: chosenIteration, logPath,
@@ -213,6 +231,7 @@ export async function renderAction(options) {
       exitCode: result.exitCode, timedOut: result.timedOut, durationMs: result.durationMs,
       renderDir: result.renderDir, reportPath: null, renders: [], stats: null, warnings: result.warnings,
       logTail: result.logTail, nextSteps: [`Read ${logPath} for details.`, 'Fix the scene and call blender_anything_run action=render again.'],
+      engine: effectiveEngine, engineId: null,
     }
   }
   return {
@@ -221,6 +240,7 @@ export async function renderAction(options) {
     exitCode: result.exitCode, timedOut: false, durationMs: result.durationMs,
     renderDir: result.renderDir, reportPath: result.reportPath, renders: result.renders.map((r) => r.path), stats: result.stats,
     warnings: result.warnings,
+    engine: effectiveEngine, engineId: result.engineId,
     nextSteps: [`Inspect the renders with read_image: ${result.renders.map((r) => r.path).join(', ')}`, 'Call blender_anything_review action=compare to compare them with the reference.'],
   }
 }

@@ -52,18 +52,28 @@ function ingestSummaryText(result) {
   return `Indexed ${pieces.join(' and ')}${derived.length ? `; prepared ${derived.join(' and ')}` : ''}.`
 }
 
+/** Validate the per-call video keyframe cap; undefined keeps the configured default. */
+function validateMaxVideoFrames(value, fallback) {
+  if (value === undefined) return fallback
+  if (!Number.isInteger(value) || value < 1 || value > 60) {
+    throw new Error(`max_video_frames must be an integer between 1 and 60; got ${JSON.stringify(value)}`)
+  }
+  return value
+}
+
 /**
  * Ingest video/image references into a project via ba_media.py.
  * Throws on validation or subprocess failure; otherwise returns the tool-facing result.
  */
 export async function ingestMedia(options) {
-  const { rawProjectDir, inputs, title, config, force = false, signal } = options
+  const { rawProjectDir, inputs, title, config, force = false, signal, maxVideoFrames } = options
+  const effectiveMaxVideoFrames = validateMaxVideoFrames(maxVideoFrames, config.maxVideoFrames)
   const projectDir = await ensureProjectDir(rawProjectDir)
   const existing = await loadProject(projectDir)
   const paths = projectPaths(projectDir)
   const normalizedInputs = await normalizeIngestInputs(inputs, projectDir)
   const runtime = await requireRuntime(config, projectDir, signal)
-  const args = [scriptPath('ba_media.py'), 'ingest', '--project-dir', projectDir, '--max-video-frames', String(config.maxVideoFrames), '--high-res-min-edge', String(config.highResolutionMinEdge)]
+  const args = [scriptPath('ba_media.py'), 'ingest', '--project-dir', projectDir, '--max-video-frames', String(effectiveMaxVideoFrames), '--high-res-min-edge', String(config.highResolutionMinEdge)]
   const effectiveTitle = (typeof title === 'string' && title.trim()) || existing?.title || path.basename(projectDir)
   if (effectiveTitle) args.push('--title', effectiveTitle)
   if (normalizedInputs !== null) args.push('--inputs-json', JSON.stringify(normalizedInputs))
@@ -135,3 +145,4 @@ export async function ingestMedia(options) {
 }
 
 export { relativeFromProject, absoluteFromProject }
+export { validateMaxVideoFrames }

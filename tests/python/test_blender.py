@@ -11,6 +11,7 @@ modified.
 """
 
 import json
+import math
 import os
 import shutil
 import struct
@@ -57,6 +58,19 @@ def run_blender(argv, cwd=None, timeout=420):
         errors="replace",
         timeout=timeout,
     )
+
+
+def contains_negative_zero(value):
+    """True when a parsed JSON value contains -0.0 (invalid in DSH lossless JSON)."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, float):
+        return value == 0.0 and math.copysign(1.0, value) < 0.0
+    if isinstance(value, dict):
+        return any(contains_negative_zero(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(contains_negative_zero(item) for item in value)
+    return False
 
 
 def result_lines(stdout):
@@ -543,9 +557,12 @@ class BlenderPipelineTests(unittest.TestCase):
         self.assertEqual([view["name"] for view in views], ["front", "iso"])
         report = json.loads(report_path.read_text(encoding="utf-8"))
         self.assertTrue(report["ok"])
+        self.assertFalse(contains_negative_zero(result), "BA_RESULT must not contain -0.0 for DSH lossless JSON")
+        self.assertFalse(contains_negative_zero(report), "render report must not contain -0.0")
         self.assertEqual(report["views"], views)
         self.assertEqual(report["stats"], result["stats"])
         self.assertEqual(report["engine"], "BLENDER_WORKBENCH")
+        self.assertEqual(report["engineRequested"], "workbench")
         self.assertIn("durationMs", report)
         self.assertIsInstance(report["warnings"], list)
         self.assertEqual(report["stats"]["meshCount"], 2)
@@ -599,6 +616,139 @@ class BlenderPipelineTests(unittest.TestCase):
         inspect_report = inspect_result["report"]
         self.assertEqual(inspect_report["objectCount"], 4)
         self.assertEqual([item["name"] for item in inspect_report["cameras"]], ["FixtureCam"])
+
+    def test_04b_render_eevee_preserves_scene_light_and_adds_temp_world(self):
+        outdir = self.tmp / "renders-eevee"
+        proc = run_blender(
+            [
+                "-b",
+                str(self.scene_path),
+                "-P",
+                str(SCRIPT_PATH),
+                "--",
+                "render",
+                "--outdir",
+                str(outdir),
+                "--views",
+                "front,iso",
+                "--size",
+                "200",
+                "--engine",
+                "eevee",
+            ],
+            timeout=420,
+        )
+        result = self._expect_ok(proc, "render eevee front,iso")
+        self.assertEqual(len(result_lines(proc.stdout)), 1, msg=diagnose(proc))
+        self.assertEqual(result["engine"], "BLENDER_EEVEE")
+        report = json.loads((outdir / "report.json").read_text(encoding="utf-8"))
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["engine"], "BLENDER_EEVEE")
+        self.assertEqual(report["engineRequested"], "eevee")
+        self.assertEqual(report["views"], result["views"])
+        self.assertEqual([view["name"] for view in report["views"]], ["front", "iso"])
+
+        lighting = report["lighting"]
+        self.assertEqual(lighting["sceneLightCount"], 1)
+        self.assertFalse(lighting["sceneWorld"])
+        self.assertTrue(lighting["temporaryWorld"])
+        self.assertEqual(lighting["temporaryLights"], [])
+
+        for view in report["views"]:
+            expected_path = outdir / (view["name"] + ".png")
+            self.assertEqual(norm_path(view["path"]), norm_path(expected_path))
+            self.assertTrue(expected_path.is_file())
+            self.assertEqual((view["width"], view["height"]), (200, 200))
+            self.assertGreater(expected_path.stat().st_size, 1000)
+            image = analyze_png(expected_path)
+            self.assertEqual((image["width"], image["height"]), (200, 200))
+            self.assertEqual(image["channels"], 3)
+            self.assertGreater(image["distinct_colors"], 30)
+            self.assertGreater(image["foreground_pixels"], 1000)
+            left, top, right, bottom = image["foreground_bbox"]
+            self.assertGreater(left, 0, msg="%s is clipped at the left edge" % view["name"])
+            self.assertGreater(top, 0, msg="%s is clipped at the top edge" % view["name"])
+            self.assertLess(right, 199, msg="%s is clipped at the right edge" % view["name"])
+            self.assertLess(bottom, 199, msg="%s is clipped at the bottom edge" % view["name"])
+            self.assertGreater(max(image["background"]), 20)
+            self.assertGreater(max(image["background"]) - min(image["background"]), 5)
+
+        self._assert_scene_untouched()
+
+    def test_04c_render_eevee_adds_temporary_world_and_lights(self):
+        script = self.tmp / "build_eevee_dark.py"
+        script.write_text(
+            "import bpy\n"
+            "bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16, radius=0.7, location=(0.0, 0.0, 0.7))\n"
+            "obj = bpy.context.object\n"
+            "obj.name = 'EeveeSphere'\n"
+            "mat = bpy.data.materials.new('EeveeMat')\n"
+            "mat.use_nodes = True\n"
+            "bsdf = mat.node_tree.nodes.get('Principled BSDF')\n"
+            "bsdf.inputs['Base Color'].default_value = (0.75, 0.3, 0.12, 1.0)\n"
+            "bsdf.inputs['Roughness'].default_value = 0.45\n"
+            "obj.data.materials.append(mat)\n",
+            encoding="utf-8",
+        )
+        dark_scene = self.tmp / "eevee-dark.blend"
+        build_proc = run_blender(
+            [
+                "-b",
+                "--factory-startup",
+                "-P",
+                str(SCRIPT_PATH),
+                "--",
+                "build",
+                "--script",
+                str(script),
+                "--scene",
+                str(dark_scene),
+            ],
+            cwd=self.tmp,
+        )
+        self._expect_ok(build_proc, "eevee dark build")
+        before = (dark_scene.stat().st_size, dark_scene.stat().st_mtime_ns)
+        outdir = self.tmp / "renders-eevee-dark"
+        proc = run_blender(
+            [
+                "-b",
+                str(dark_scene),
+                "-P",
+                str(SCRIPT_PATH),
+                "--",
+                "render",
+                "--outdir",
+                str(outdir),
+                "--views",
+                "iso",
+                "--size",
+                "200",
+                "--engine",
+                "eevee",
+            ],
+            timeout=420,
+        )
+        result = self._expect_ok(proc, "render eevee without scene lights or world")
+        report = json.loads((outdir / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["engine"], "BLENDER_EEVEE")
+        self.assertEqual(report["engineRequested"], "eevee")
+        self.assertEqual(report["stats"]["lights"], [])
+        lighting = report["lighting"]
+        self.assertFalse(lighting["sceneWorld"])
+        self.assertTrue(lighting["temporaryWorld"])
+        self.assertEqual(lighting["sceneLightCount"], 0)
+        self.assertEqual(lighting["temporaryLights"], ["_BA_QA_KeySun", "_BA_QA_FillSun", "_BA_QA_RimSun"])
+        self.assertEqual(len(result["views"]), 1)
+        image_path = Path(result["views"][0]["path"])
+        self.assertTrue(image_path.is_file())
+        self.assertGreater(image_path.stat().st_size, 1000)
+        image = analyze_png(image_path)
+        self.assertEqual((image["width"], image["height"]), (200, 200))
+        self.assertGreater(image["distinct_colors"], 30)
+        self.assertGreater(image["foreground_pixels"], 1000)
+        self.assertGreater(max(image["background"]), 20)
+        after = (dark_scene.stat().st_size, dark_scene.stat().st_mtime_ns)
+        self.assertEqual(after, before, "EEVEE render modified the input .blend file")
 
     def test_05_render_remaining_views_with_prefix(self):
         outdir = self.tmp / "renders-remaining"
@@ -742,6 +892,35 @@ class BlenderPipelineTests(unittest.TestCase):
         for view in VALID_VIEWS:
             self.assertIn(view, error, msg="error should list the valid view %r: %r" % (view, error))
         self.assertFalse(outdir.exists(), "no output should be written for an invalid view list")
+        self._assert_scene_untouched()
+
+    def test_07b_unknown_engine_fails_with_supported_list(self):
+        outdir = self.tmp / "bad-engine"
+        proc = run_blender(
+            [
+                "-b",
+                str(self.scene_path),
+                "-P",
+                str(SCRIPT_PATH),
+                "--",
+                "render",
+                "--outdir",
+                str(outdir),
+                "--views",
+                "front",
+                "--size",
+                "64",
+                "--engine",
+                "cycles",
+            ]
+        )
+        result = self._expect_error(proc, "render unknown engine")
+        self.assertEqual(len(result_lines(proc.stdout)), 1, msg=diagnose(proc))
+        error = result["error"]
+        self.assertIn("cycles", error)
+        self.assertIn("workbench", error)
+        self.assertIn("eevee", error)
+        self.assertFalse(outdir.exists(), "no output should be written for an invalid engine")
         self._assert_scene_untouched()
 
     def test_08_build_failure_reports_error_and_leaves_no_scene(self):

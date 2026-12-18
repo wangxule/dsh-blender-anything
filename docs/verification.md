@@ -1,4 +1,4 @@
-# Verification record — 0.1.0
+# Verification record — 0.1.0 / 0.2.0
 
 Date: 2026-12-18 (Asia/Shanghai). This is the record of what was actually run and observed on the development machine before the first public release. It is not a promise that every environment behaves the same; reproduce with the commands in [testing.md](testing.md).
 
@@ -14,6 +14,33 @@ Date: 2026-12-18 (Asia/Shanghai). This is the record of what was actually run an
 | Python packages | Pillow 12.2.0, NumPy 2.5.5, OpenCV 5.1.0 |
 | Plugin version | 0.1.0, installed by linking the working tree into the desktop profile |
 
+
+## 0.2.0 addendum — EEVEE previews and per-call long-video sampling (2026-12-18)
+
+This addendum records what changed after the 0.1.0 release. The 0.1.0 baseline below remains as observed on the same day; the new run used the 0.2.0 working tree and the same machine.
+
+### New in 0.2.0
+
+- `renderEngine` config (`workbench` default, `eevee` optional) and `blender_anything_run { action: 'build' | 'render', engine: 'eevee' }`. EEVEE uses the scene's Principled materials, image textures, world and light objects; if the scene has no lights or world, temporary key/fill/rim suns and a dark blue-grey world are added for the render and removed afterwards (never saved to the `.blend`). The look is AgX + Medium High Contrast at 32 samples. Results report `engine` / `engineId`; EEVEE report adds `lighting` details.
+- `blender_anything_ingest { ..., max_video_frames: 1..60 }` overrides `maxVideoFrames` for a single call, without changing plugin config.
+- Negative zero in rounded scene/report numbers is normalised to `0.0` so tool output satisfies DSH's lossless-JSON constraint (seen in `views[].camera.rotationEuler` on the Mount Tai terrain build).
+
+### Commands observed
+
+| Command | Result |
+| --- | --- |
+| `npm run test:js` | 22 tests, 22 pass, 0 fail |
+| `npm test` | Node 22 passed; Python **35 tests**, `Ran 35 tests in 48.195s`, OK; 12 media-ingest + 9 compare + 14 real-Blender tests |
+| `npm run validate` | 128 passed, 0 failed |
+| `npm run test:e2e` | PASS in 88.7 s (from the plugin-enhancer run); includes `max_video_frames: 3` override, an explicit EEVEE build step, and a config-default `renderEngine: 'eevee'` run |
+
+New Python tests cover EEVEE with scene lights + missing world (`test_04b`), no lights and no world (`test_04c`, temporary world + 3 suns), unknown engine (`test_07b`), and the negative-zero normaliser (`test_04`). JS tests cover `renderEngine` validation and the `max_video_frames` override/validation. The 0.2.0 test suite was rerun by the lead after the version bump: 35 Python tests in 48.195 s (OK) and 22 Node tests (pass); `validate` 128 passed after restoring the trailing newline on both README files.
+
+### Field use: Shuyou Taishan
+
+The 0.2.0 features came directly from building [Shuyou Taishan](https://github.com/wangxule/shuyou-taishan) — a 512×512 SRTM terrain draped with satellite imagery and a 26-stop Hongmen route diorama — through the plugin workflow. The terrain scene's first build exposed negative zero in the report, and its Workbench previews could not show the satellite texture or PBR materials; the long reference video also wanted more than 12 keyframes. The case study in `docs/case-study-shuyou-taishan.md` records the exact project paths, measurements and limits.
+
+**Not re-verified for 0.2.0:** a fresh live DSH Desktop session after the schema change; the new parameters were exercised through the e2e harness against the real tool definitions. The linked plugin in the running Desktop session picks up the source files, but the session's tool schema was established at session start. Reload/re-enable the bundle before using `engine` or `max_video_frames` live.
 ## Unit and integration tests
 
 ### `npm test` — PASS

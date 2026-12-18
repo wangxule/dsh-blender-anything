@@ -40,7 +40,7 @@ To validate a plugin bundle in DSH, install the local directory from DSH's Plugi
 | --- | --- |
 | `src/` | DSH host plugin (plain ESM JavaScript): entry, config, tool definitions, orchestration, plan validation, review. |
 | `scripts/ba_media.py` | Reference ingestion: image/video metadata, keyframes, contact sheets, detail crops, duplicate detection. |
-| `scripts/ba_blender.py` | Blender-side helper: clean build, scene inspection, Workbench previews, GLB export. |
+| `scripts/ba_blender.py` | Blender-side helper: clean build, scene inspection, Workbench/EEVEE previews, GLB export. |
 | `scripts/ba_compare.py` | Comparison sheets and render galleries. |
 | `skills/blender-anything/` | Bundled skill and references. |
 | `tests/` | Node, Python and end-to-end tests. |

@@ -34,7 +34,7 @@ npm run test:e2e
 
 ## Preview convention
 
-The plugin's preview renders use Blender's Workbench engine with neutral exposure and auto-framed orthographic cameras. They make shape, proportions and object count readable; they are **not** photoreal and not matched to the reference cameras. The committed comparison sheet in [`assets/screenshots/02-compare-sheet.jpg`](../../assets/screenshots/02-compare-sheet.jpg) compares the Cycles reference with a Workbench preview. Judge geometry and layout; the truth renders use a full lighting rig and colour management. This is why the plugin's skill asks the model to treat colour differences as candidates to investigate, not proof of a wrong base colour.
+The plugin's default preview renders use Blender's Workbench engine with neutral exposure and auto-framed orthographic cameras. Setting `renderEngine: "eevee"` (or passing `engine: "eevee"` for one call) switches the preview to EEVEE, which shows the scene's materials, textures, world and lights; temporary helpers are added when those are missing. Previews make shape, proportions and object count readable; they are **not** photoreal and not matched to the reference cameras. The committed comparison sheet in [`assets/screenshots/02-compare-sheet.jpg`](../../assets/screenshots/02-compare-sheet.jpg) compares the Cycles reference with a Workbench preview. Judge geometry and layout; the truth renders use a full lighting rig and colour management. This is why the plugin's skill asks the model to treat colour differences as candidates to investigate, not proof of a wrong base colour.
 
 ## Reproduction and provenance
 
