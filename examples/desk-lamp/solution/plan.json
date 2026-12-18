@@ -215,6 +215,15 @@
       "notes": "Exits the rear of the base at about z=11 mm and runs in a long S-curve across the tabletop. The cable path is an estimate from the visible part."
     }
   ],
+  "camera": {
+    "position_m": [0.42, -0.88, 0.4],
+    "look_at_m": [0.0, 0.0, 0.18],
+    "focal_length_mm": 55,
+    "sensor_width_mm": 36,
+    "confidence": "estimated",
+    "source": "Manual estimate from the hero reference framing; not a calibrated camera solution.",
+    "notes": "Perspective framing aid only; do not claim same-camera pixel accuracy."
+  },
   "assumptions": [
     "The base diameter 176 mm and overall height 315.6 mm are treated as the supplied reference dimensions.",
     "The unseen underside is flat and plain.",

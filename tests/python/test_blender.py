@@ -892,6 +892,61 @@ class BlenderPipelineTests(unittest.TestCase):
         self.assertEqual([item["name"] for item in inspect_result["report"]["lights"]], ["FixtureLight"])
         self.assertTrue(all(not item["name"].startswith("_BA_") for item in inspect_result["report"]["objects"]))
 
+    def test_04e_render_refcam_uses_plan_camera(self):
+        outdir = self.tmp / "renders-refcam"
+        camera = {
+            "position_m": [2.4, -3.0, 1.7],
+            "look_at_m": [-0.1, 0.0, 0.5],
+            "focal_length_mm": 55,
+            "sensor_width_mm": 36,
+            "confidence": "estimated",
+            "source": "unit test camera",
+        }
+        proc = run_blender(
+            [
+                "-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "render",
+                "--outdir", str(outdir), "--views", "refcam", "--size", "200",
+                "--engine", "workbench", "--refcam-json", json.dumps(camera),
+            ]
+        )
+        result = self._expect_ok(proc, "render refcam")
+        self.assertEqual(len(result["views"]), 1)
+        view = result["views"][0]
+        self.assertEqual(view["name"], "refcam")
+        view_camera = view["camera"]
+        self.assertEqual(view_camera["type"], "PERSP")
+        self.assertAlmostEqual(view_camera["lens"], 55.0, places=3)
+        self.assertAlmostEqual(view_camera["sensorWidth"], 36.0, places=3)
+        for got, want in zip(view_camera["location"], camera["position_m"]):
+            self.assertAlmostEqual(got, want, places=4)
+        for got, want in zip(view_camera["lookAt"], camera["look_at_m"]):
+            self.assertAlmostEqual(got, want, places=4)
+        self.assertEqual(view_camera["source"], "unit test camera")
+        self.assertEqual(view_camera["confidence"], "estimated")
+        self.assertNotIn("orthoScale", view_camera)
+        self.assertEqual(result["refcam"]["focal_length_mm"], 55.0)
+        report = json.loads((outdir / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["refcam"]["source"], "unit test camera")
+        image_path = Path(view["path"])
+        self.assertTrue(image_path.is_file())
+        self.assertGreater(image_path.stat().st_size, 1000)
+        image = analyze_png(image_path)
+        self.assertEqual((image["width"], image["height"]), (200, 200))
+        self.assertGreater(image["distinct_colors"], 20)
+        self._assert_scene_untouched()
+
+    def test_04f_refcam_without_camera_json_fails_clearly(self):
+        outdir = self.tmp / "renders-refcam-missing"
+        proc = run_blender(
+            [
+                "-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "render",
+                "--outdir", str(outdir), "--views", "refcam", "--size", "160",
+            ]
+        )
+        result = self._expect_error(proc, "refcam without camera")
+        self.assertIn("refcam", result["error"])
+        self.assertIn("plan.camera", result["error"])
+
     def test_05_render_remaining_views_with_prefix(self):
         outdir = self.tmp / "renders-remaining"
         remaining = ["right", "back", "left", "top", "iso_back"]

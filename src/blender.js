@@ -81,6 +81,13 @@ async function renderSceneInternal({ projectDir, project, blendFile, views, size
   await mkdir(renderDir, { recursive: true })
   const args = ['-b', '--factory-startup', blendFile, '--python-exit-code', '1', '-P', scriptPath('ba_blender.py'), '--', 'render', '--outdir', renderDir, '--views', views.join(','), '--size', String(size), '--engine', engine]
   if (lookdev) args.push('--lookdev')
+  if (views.includes('refcam')) {
+    const plan = await readPlan(projectDir)
+    if (!isRecord(plan?.camera)) {
+      throw new Error('views includes "refcam" but plan.camera is missing. Add plan.camera {position_m, look_at_m, focal_length_mm, source, confidence} and save the plan first.')
+    }
+    args.push('--refcam-json', JSON.stringify(plan.camera))
+  }
   const started = Date.now()
   const proc = await runProcess({ command: runtime.blender, args, cwd: projectDir, env: { BA_PROJECT_DIR: projectDir }, timeoutMs: config.blenderTimeoutSeconds * 1000, signal, logPath })
   if (proc.aborted) throw signal?.reason ?? new Error('Aborted')

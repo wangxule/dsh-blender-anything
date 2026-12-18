@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { VIEWS, RENDER_ENGINES } from './constants.js'
 import { isRecord, writeJsonFile } from './util.js'
-import { loadProject, projectPaths, readReference } from './project.js'
+import { loadProject, projectPaths, readReference, readPlan } from './project.js'
 import { buildReferenceLookup, collectLatestRenders, resolveReferenceToken, resolveRenderToken } from './review.js'
 
 export const PRESET_SCHEMA_VERSION = 1
@@ -99,6 +99,7 @@ export function describePresetStep(step) {
 export async function planReviewPreset({ projectDir, preset, config }) {
   const project = await loadProject(projectDir)
   const reference = await readReference(projectDir)
+  const plan = await readPlan(projectDir)
   const paths = projectPaths(projectDir)
   let latest = { files: [] }
   if (project) latest = await collectLatestRenders(projectDir, project, config)
@@ -121,6 +122,7 @@ export async function planReviewPreset({ projectDir, preset, config }) {
     } else if (step.action === 'render_views') {
       if (!existsSync(paths.sceneBlend)) missing.push('scene.blend (run build first)')
       const views = Array.isArray(step.views) ? step.views : (config.renderViews || [])
+      if (views.includes('refcam') && !isRecord(plan?.camera)) missing.push('plan.camera (needed for refcam)')
       for (const view of views) projectedViews.add(view)
     } else if (step.action === 'export') {
       if (!existsSync(paths.sceneBlend)) missing.push('scene.blend (run build first)')

@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] — 2026-12-18
+
+### Added
+- **Copyable review recipe (`review-recipe.json`).** `blender_anything_review {action: "recipe"}` shares the preset dry-run/save/load/stopOnError flow but allows an optional `build` step. Steps: `build` (script?/auto_render?/views?/size?/engine?/lookdev?/timeout_ms?), `compare`, `render_views`, `export`; schemaVersion 1, max 12 steps. `dry_run` reports missing build script/scene/camera/refs without writing; a build step makes its scene and auto-rendered views available to later steps in the plan; not ready returns `code:"RECIPE_NOT_READY"`. Copying the JSON file into another project is the import mechanism — no global directory or cross-project reads.
+- **Optional reference camera.** `plan.camera` — `{position_m, look_at_m, focal_length_mm, sensor_width_mm?, confidence, source, notes?}` — is validated by `validatePlan` and rendered in plan.md. When present, `views: ["refcam"]` renders a perspective view from the camera; missing camera gives a clear error and preset/recipe dry-run reports `plan.camera` as missing. View entries include `type: "PERSP"`, lens, sensor, lookAt, source and confidence; reports record `refcam`.
+- Tests: recipe validation, cross-project dry-run consistency, projected build views and refcam prerequisite (3); plan camera validation/Markdown (1); Blender refcam perspective + missing-camera failure (2); E2E refcam and a real recipe build → compare → export (iteration 2). Total: Node 54 tests / 16 files; Python 58 tests.
+- Docs: README/README.zh, usage, architecture (new src/recipe.js), testing, tool reference, plan-and-evidence, review checklist, SKILL and development-plan; desk-lamp example plan gains an estimated reference camera.
+
 ## [0.4.0] — 2026-12-18
 
 ### Added
@@ -112,6 +120,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - An original desk-lamp reference bundle (video, high-resolution stills, source `.blend`), an example plan and build, and a repeatable end-to-end test.
 - Bilingual README, architecture and usage guides, security policy, contribution guide, code of conduct, issue and PR templates, and CI.
 
+[0.5.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.5.0
 [0.4.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.4.0
 [0.3.3]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.3
 [0.3.2]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.2

@@ -15,6 +15,7 @@ export function validPlan() {
       { id: 'base', name: 'Base', confidence: 'measured', evidence: ['E2'], dimensions_m: [0.1, 0.1, 0.02], position_m: [0, 0, 0.01] },
       { id: 'stem', name: 'Stem', confidence: 'estimated', evidence: ['E1'], dimensions_m: [0.012, 0.012, 0.25], position_m: [0, 0, 0.145] },
     ],
+    camera: { position_m: [0.4, -0.9, 0.4], look_at_m: [0, 0, 0.2], focal_length_mm: 55, confidence: 'estimated', source: 'manual estimate from the hero frame' },
     assumptions: ['Rear face matches the front.'],
   }
 }
@@ -73,5 +74,23 @@ test('normalizePlan trims and renders a Markdown ledger', () => {
   assert.match(markdown, /^# Modeling plan — Spaced title/)
   assert.match(markdown, /\| E1 \|/)
   assert.match(markdown, /## Scale/)
+  assert.match(markdown, /## Reference camera \(optional\)/)
+  assert.match(markdown, /Focal length: 55 mm/)
   assert.match(markdown, /confidence legend/i)
+})
+
+test('validatePlan validates the optional camera block, source and confidence', () => {
+  const plan = validPlan()
+  const result = validatePlan(plan)
+  assert.equal(result.ok, true, result.errors.join('\n'))
+  delete plan.camera.confidence
+  delete plan.camera.source
+  plan.camera.focal_length_mm = 0
+  const bad = validatePlan(plan)
+  assert.equal(bad.ok, false)
+  assert.match(bad.errors.join('\n'), /camera\.confidence/)
+  assert.match(bad.errors.join('\n'), /camera\.source/)
+  assert.match(bad.errors.join('\n'), /camera\.focal_length_mm/)
+  plan.camera = { position_m: [0, 0], look_at_m: [0, 0, 0] }
+  assert.match(validatePlan(plan).errors.join('\n'), /camera\.position_m/)
 })

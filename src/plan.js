@@ -105,6 +105,20 @@ export function validatePlan(plan, reference = null) {
     })
   }
 
+  if (plan.camera !== undefined) {
+    const camera = plan.camera
+    if (!isRecord(camera)) errors.push('plan.camera must be an object with position_m, look_at_m, focal_length_mm, source and confidence')
+    else {
+      if (!isVec3(camera.position_m)) errors.push('plan.camera.position_m must be three finite numbers [x, y, z] in metres')
+      if (!isVec3(camera.look_at_m)) errors.push('plan.camera.look_at_m must be three finite numbers [x, y, z] in metres')
+      if (typeof camera.focal_length_mm !== 'number' || !Number.isFinite(camera.focal_length_mm) || camera.focal_length_mm < 8 || camera.focal_length_mm > 300) errors.push('plan.camera.focal_length_mm must be a number between 8 and 300')
+      if (camera.sensor_width_mm !== undefined && (typeof camera.sensor_width_mm !== 'number' || !Number.isFinite(camera.sensor_width_mm) || camera.sensor_width_mm < 4 || camera.sensor_width_mm > 100)) errors.push('plan.camera.sensor_width_mm must be a number between 4 and 100 when present')
+      if (!CONFIDENCE_LEVELS.includes(camera.confidence)) errors.push('plan.camera.confidence must be one of: ' + CONFIDENCE_LEVELS.join(', '))
+      if (!nonEmptyString(camera.source)) errors.push('plan.camera.source must name the camera estimate or its evidence')
+      if (camera.notes !== undefined && typeof camera.notes !== 'string') errors.push('plan.camera.notes must be a string when present')
+    }
+  }
+
   if (plan.assumptions !== undefined) {
     if (!Array.isArray(plan.assumptions) || plan.assumptions.some((item) => typeof item !== 'string')) errors.push('plan.assumptions must be an array of strings')
   }
@@ -156,6 +170,17 @@ export function renderPlanMarkdown(plan) {
     lines.push(`| ${escapeTable(part.id)} | ${escapeTable(part.name)} | ${escapeTable((part.dimensions_m || []).join(' × ') || '—')} | ${escapeTable((part.position_m || []).join(', ') || '—')} | ${escapeTable(part.confidence)} | ${escapeTable((part.evidence || []).join(', '))} |`)
   }
   lines.push('')
+  if (isRecord(plan.camera)) {
+    lines.push('## Reference camera (optional)')
+    lines.push('')
+    lines.push(`- Position (m): ${escapeTable((plan.camera.position_m || []).join(', '))}`)
+    lines.push(`- Look at (m): ${escapeTable((plan.camera.look_at_m || []).join(', '))}`)
+    lines.push(`- Focal length: ${escapeTable(plan.camera.focal_length_mm)} mm`)
+    if (plan.camera.sensor_width_mm !== undefined) lines.push(`- Sensor width: ${escapeTable(plan.camera.sensor_width_mm)} mm`)
+    lines.push(`- Confidence: ${escapeTable(plan.camera.confidence)}; source: ${escapeTable(plan.camera.source)}`)
+    if (plan.camera.notes) lines.push(`- Notes: ${escapeTable(plan.camera.notes)}`)
+    lines.push('')
+  }
   if (Array.isArray(plan.assumptions) && plan.assumptions.length > 0) {
     lines.push('## Assumptions')
     lines.push('')

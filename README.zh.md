@@ -13,7 +13,7 @@
 
 [English](README.md) | 简体中文
 
-> **状态：** 0.4.0 — 新增项目本地 review preset（含 dry-run）、确定性 acceptance 检查、O_EXCL build lock 与 P0–P3 迭代缺陷台账；沿用 0.3.3 的 lookdev 影棚与 GLB 回读、0.3.2 的只读 Mesh QA 与弱 plan↔bounds 对账、0.3.1 轮廓诊断与 0.3.0 的采样控制、运行期 ffmpeg 回退、工程时间线和 build 脚本快照。在 26 站泰山场景中实战验证。已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。已向社区目录提交：[awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（待评审）。
+> **状态：** 0.5.0 — 新增可复制的项目本地 review recipe（可选 build 步骤）与可选参考相机（`plan.camera` → 透视 `refcam` 视角）；沿用 0.4.0 的 review preset、acceptance 检查、build lock 与缺陷台账，以及 0.3.x 的视频/lookdev/Mesh QA/轮廓工作。在 26 站泰山场景中实战验证。已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。已向社区目录提交：[awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（待评审）。
 
 ## 你得到什么
 
@@ -26,7 +26,7 @@
 | **模型就绪后的 Lookdev** | 给 `build`/`render` 传 `lookdev: true`（或设 `renderLookdev`）得到临时影棚预览：按物体尺寸缩放的 3 盏面光源、中性地面与世界、EEVEE + AgX。只在本次渲染中隐藏场景灯光/世界，所有临时对象渲染后移除，`scene.blend` 不被改写。请在 QA 循环后使用——这是观感预览，不是证据。 |
 | **可复现的操作轨迹** | 每个会改状态的工具调用会追加到 `project.json.timeline`；每次 build 保留 `runs/<runId>/build.py` 与 SHA-256；`build.py` 在最近一次成功构建后被改动时，`status` 会给出过期警告。项目本地 `.build.lock`（O_EXCL，超过 2× timeout 才回收）让并发 build 返回 `BUILD_BUSY`，不互相踩踏。 |
 | **对比，而不是凭感觉** | 用参考 id、编号配对与像素诊断生成并排的参考/渲染对比图。当图像边框是均匀背景时，还会给出 bbox 归一化轮廓 IoU、边界距离与绿/粉缺多叠图（仅形状诊断，不是准确率）。历史迭代与对比图都会保留。 |
-| **预设、验收与缺陷台账** | `review-preset.json` 保存本项目确定性的 `compare` / `render_views` / `export` 步骤；`dry_run` 只返回计划与缺失前提、不写文件，`stopOnError` 默认开启。`review action=status` 从时间线派生 6 项验收检查（plan、build 与脚本匹配、Mesh QA、build 后 review、review 后 export、GLB 回读）——只是流程证据，不是质量分。`review action=ledger` 把带证据的 P0–P3 缺陷记入 `reviews/iterations.json`，并在连续两轮 open P0/P1 无进展时给出停止建议。 |
+| **可复制 recipe 与参考相机** | `review-recipe.json` 可复制到另一个项目，以同样的 `dry_run` / `stopOnError` 语义回放；允许的可选步骤含 `build`。`plan.camera`（`position_m`、`look_at_m`、`focal_length_mm`、`sensor_width_mm?`、`confidence`、`source`）启用透视 `refcam` 视角。相机是显式估计、不自动标定，也不声称同机位精度。 |
 | **预设、验收与缺陷台账** | `review-preset.json` 保存本项目确定性的 `compare` / `render_views` / `export` 步骤；`dry_run` 只返回计划与缺失前提、不写文件，`stopOnError` 默认开启。`review action=status` 从时间线派生 6 项验收检查（plan、build 与脚本匹配、Mesh QA、build 后 review、review 后 export、GLB 回读）——只是流程证据，不是质量分。`review action=ledger` 把带证据的 P0–P3 缺陷记入 `reviews/iterations.json`，并在连续两轮 open P0/P1 无进展时给出停止建议。 |
 | **明确写出局限的交付物** | 导出 `<slug>.blend`、`<slug>.glb`、`manifest.json` 与 `REPORT.md`，其中包含计划、场景统计、警告与不确定项。导出后回读 GLB 结构（glTF 版本、scene/node/mesh/primitive、索引三角形、材质与二进制负载）；数量与 build stats 不符时会警告。 |
 
@@ -67,7 +67,7 @@ python -m pip install opencv-python-headless
 在 DSH 的 **Plugins → Add plugin** 中安装 GitHub Release 预构建 tarball，或在 CLI/Web profile 运行：
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.4.0/dsh-blender-anything-0.4.0.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.5.0/dsh-blender-anything-0.5.0.tgz
 ```
 
 也可以直接从仓库源码安装（插件是纯 ESM JavaScript，无构建步骤）：
@@ -106,7 +106,7 @@ agent 会调用 `blender_anything_ingest`，用 `read_image` 看生成的联系�
 | `blender_anything_ingest` | 由图片和/或视频创建或扩展项目：抽视频关键帧、联系表、高清细节裁切；检测重复图片；写 `references/reference.json` 与 `EVIDENCE.md`。 |
 | `blender_anything_plan` | `action: "save"` 校验证据计划并写 `plan.json` + `plan.md`；`action: "get"` 读取并重新校验。 |
 | `blender_anything_run` | `action: "doctor"` 检查环境；`"build"` 在后台 Blender 执行 `build.py` 并渲染预览；`"render"` 重新渲染；`"export"` 写 `.blend`、`.glb`、`manifest.json` 与 `REPORT.md`。`build` 与 `render` 接受 `engine`（`"workbench"` 或 `"eevee"`，默认取配置）；EEVEE 预览使用场景材质、纹理、world 与灯光。 |
-| `blender_anything_review` | `action: "compare"` 由 `pairs` 生成参考/渲染对比图（不传则只生成渲染 gallery）；`action: "status"` 返回清单、acceptance 与下一缺失步骤；`action: "preset"` 对 `review-preset.json` 做 dry-run / 保存 / 执行；`action: "ledger"` 记录一轮 P0–P3 缺陷与证据。 |
+| `blender_anything_review` | `action: "compare"` 由 `pairs` 生成参考/渲染对比图（不传则只生成渲染 gallery）；`action: "status"` 返回清单、acceptance 与下一缺失步骤；`action: "preset"` 对 `review-preset.json` 做 dry-run / 保存 / 执行；`action: "recipe"` 对可复制的 `review-recipe.json`（可选 build）做同样操作；`action: "ledger"` 记录一轮 P0–P3 缺陷与证据。 |
 
 每个工具返回结构化结果：`ok`、`summary`，可选 `warnings` 与 `nextSteps`。Blender 构建或导出失败会以 `ok: false` + 日志路径与尾部返回，而不是抛异常。字段与计划格式见[工具参考](skills/blender-anything/references/tool-reference.md)与[计划指南](skills/blender-anything/references/plan-and-evidence.md)。
 
@@ -145,7 +145,7 @@ npm run test:e2e
 | `highResolutionMinEdge` | `1600` | 判定高清并生成细节裁切的长边像素阈值。 |
 | `blenderTimeoutSeconds` | `480` | 单次构建或渲染超时。 |
 | `renderSize` | `800` | 方形预览像素尺寸（256–2048）。 |
-| `renderViews` | `front, right, back, iso` | 默认视角；另支持 `left`、`top`、`iso_back`。 |
+| `renderViews` | `front, right, back, iso` | 默认视角；另支持 `left`、`top`、`iso_back`、`refcam`（需要 `plan.camera`）。 |
 | `renderEngine` | `workbench` | 预览引擎：`workbench`（材质视口色）或 `eevee`（场景材质、纹理、world 与灯光；缺灯/缺 world 时临时补齐）。 |
 
 ```yaml

@@ -23,10 +23,10 @@ Run `doctor` after changing any of these settings.
 
 ### From a GitHub release tarball
 
-Download the `dsh-blender-anything-0.4.0.tgz` asset from the [latest release](https://github.com/wangxule/dsh-blender-anything/releases) and install it through DSH's Plugins page, or in a terminal:
+Download the `dsh-blender-anything-0.5.0.tgz` asset from the [latest release](https://github.com/wangxule/dsh-blender-anything/releases) and install it through DSH's Plugins page, or in a terminal:
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.4.0/dsh-blender-anything-0.4.0.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.5.0/dsh-blender-anything-0.5.0.tgz
 ```
 
 The tarball is prebuilt (the plugin is plain ESM JavaScript) and has no install scripts.
@@ -90,7 +90,7 @@ The plugin row accepts these fields in the profile's cordis patch row or through
 | `highResolutionMinEdge` | `1600` | Longest-side pixel threshold for marking a still high-resolution and producing detail crops (256–8192). |
 | `blenderTimeoutSeconds` | `480` | Per-build/render timeout (10–3600). |
 | `renderSize` | `800` | Square preview size in pixels (256–2048). |
-| `renderViews` | `[front, right, back, iso]` | Default preview views; valid names: `front`, `right`, `back`, `left`, `top`, `iso`, `iso_back`. |
+| `renderViews` | `[front, right, back, iso]` | Default preview views; valid names: `front`, `right`, `back`, `left`, `top`, `iso`, `iso_back`, `refcam` (perspective from `plan.camera`). |
 | `renderEngine` | `workbench` | Preview engine for build/render: `workbench` (material viewport colours) or `eevee` (scene materials, textures, world and lights; temporary world/lights are added when missing). |
 | `renderLookdev` | `false` | Default the optional lookdev studio rig on: three temporary area lights, neutral world/floor, EEVEE/AgX. Per-call `lookdev` overrides it. |
 
@@ -130,6 +130,8 @@ Environment overrides used when config is empty: `BLENDER_ANYTHING_BLENDER` or `
 
 The validation rules are in the skill's `references/plan-and-evidence.md`; the short version is: every evidence item has an id, a source, an observation and a confidence; every part names its evidence and confidence; `scale.basis` is mandatory. Optional `dimensions_m` must be three positive numbers in metres. Validation errors throw; warnings come back in the result. You can fetch a saved plan with `action: "get"`.
 
+An optional top-level `camera` block describes a reference camera: `{position_m:[x,y,z], look_at_m:[x,y,z], focal_length_mm, sensor_width_mm?, confidence:"measured"|"estimated"|"guessed", source, notes?}`. `source` and `confidence` are required; if focal length comes from EXIF, mark it `estimated` unless you actually calibrated the camera. The camera enables the `refcam` view but is not solved automatically.
+
 ### Build and render
 
 `build.py` is normal `bpy` Python. It starts from an empty factory scene. Build from parameters at the top of the file, not from hand edits in Blender. The runner executes it, saves `<project>/scene.blend`, then automatically renders preview views into `renders/iter-NN/`. Each successful build uses the next integer iteration; earlier renders remain on disk. `auto_render: false` skips the preview for that call; `action: "render"` can later re-render the current scene. `views` and `size` override the config for one call.
@@ -145,6 +147,12 @@ Pass `lookdev: true` to `build` or `render` (or set `renderLookdev: true` in con
 - While the lookdev render runs, existing scene light objects are hidden and the scene world is swapped for the studio world. Everything is restored after the render; temp lights, floor mesh/material and world are removed and `scene.blend` is never saved from a render. `report.json` records `lookdev: true`, `lighting.lookdev.enabled`, `bypassedSceneLightCount`, `bypassedSceneWorld`, the light list, and `temporaryLights`.
 - The rig is temporary and not stored in the blend. If you want it for real, copy the idea (not the transient objects) into your `build.py` lights/world. For the scene's own lighting, use `engine: "eevee"` without `lookdev`.
 - `report.json` also records `lookdev` as a boolean. The render result and build result include `lookdev`; timeline entries carry `lookdev: true`.
+
+### Reference camera and `refcam`
+
+Adding `plan.camera` enables `views: ["refcam"]` on `build` or `render`. `refcam` uses a real perspective camera at `position_m` looking at `look_at_m` with `focal_length_mm` (sensor width defaults to 36 mm), instead of the auto-framed orthographic QA views. Its view entry has `camera.type: "PERSP"`, `location`, `rotationEuler`, `lens`, `sensorWidth`, `lookAt`, `source` and `confidence`; `report.json` records the parsed `refcam` block. `refcam` needs the camera block: it fails clearly if `plan.camera` is missing.
+
+This is an explicit estimate for framing/comparison, not a calibrated camera solution; do not claim same-camera or pixel accuracy. Without a camera block all existing orthographic views and the bbox-normalized silhouette diagnostics work as before. `refcam` can be mixed with orthographic views in one call and combined with `lookdev: true`; the `render_views`/`build` steps of presets and recipes are also checked for `plan.camera` in dry-run. Plan camera fields are documented in `skills/blender-anything/references/plan-and-evidence.md`.
 
 ### Mesh QA and plan/bounds check
 
@@ -184,6 +192,12 @@ A project can store a deterministic sequence of review/render/export steps in `<
 
 Call `blender_anything_review` `{action: "preset", project_dir, preset?, dry_run?, stop_on_error?}`. With a `preset` object, `dry_run: true` only validates and returns the plan — it does not save `review-preset.json`, change the timeline, or execute any step. Without `dry_run`, the preset is validated, saved to `review-preset.json`, then executed. Omit `preset` to load the existing file. Prerequisites are checked before any step: compare tokens must resolve against `references/reference.json` and current renders (views created by an earlier `render_views` step count as projected), and render/export require `scene.blend`. If not ready, the action returns `ok:false`, `code:"PRESET_NOT_READY"`, `steps[].missing` and starts nothing. Each executed step is also a normal `compare` / `render` / `export` timeline event. `stopOnError` defaults from the preset (true); `stop_on_error` can override it per call. `steps[]` records per-step `ok` and `summary`.
 
+### Review recipes (`review-recipe.json`)
+
+A recipe is a copyable version of a preset. Copy `<project>/review-recipe.json` into another project and run `blender_anything_review` `{action: "recipe", project_dir, recipe?, dry_run?, stop_on_error?}`. It uses schemaVersion 1 and the same top-level fields (`name`, `description`, `stopOnError`, up to 12 `steps`) but allows one extra step type: `build` (`script?` relative path, default `build.py`; `auto_render?`; `views?`, `size?`, `engine?`, `lookdev?`, `timeout_ms?`). Allowed steps: `build` → `compare` → `render_views` → `export`.
+
+The same pattern as presets applies: a `recipe` object is validated and, without `dry_run`, saved to `review-recipe.json` before execution; omit it to load the existing file. `dry_run` returns the planned sequence and missing prerequisites without writing anything. `planRecipe` treats a ready build step as making `scene.blend` and its auto-rendered views available to later steps; missing build scripts, scene and camera prerequisites are reported before execution (`code:"RECIPE_NOT_READY"`). Each executed step records its normal timeline event. Recipes never read another project path or global recipe directory; copying the JSON file is the import mechanism. The same recipe dry-runs to the same step list in two equivalent projects.
+
 ### Acceptance checks and the iteration defect ledger
 
 `blender_anything_review` `action: "status"` includes a top-level `acceptance` object: `ok`, `checks` (`plan`, `buildMatchesScript`, `meshAudit`, `reviewAfterBuild`, `exportAfterReview`, `glbReadback`), `missing` and a note. It is derived from the timeline plus latest state; it answers only “was the evidence workflow completed?”, never “is the model good?”. A compare after export clears `exportAfterReview` until you export again. The same status result exposes `state.iterationLedger` when a ledger exists.
@@ -202,6 +216,8 @@ After the exporter finishes, the plugin reads the .glb container back (no new de
 | --- | --- |
 | A build returns `BUILD_BUSY` | Another build owns `.build.lock`. Wait for it to finish, then call `build` again; do not delete a fresh lock. A lock older than 2× the build timeout is reclaimed automatically. |
 | A review preset returns `PRESET_NOT_READY` | Read `steps[].missing`; it names unresolved reference/render tokens or a missing `scene.blend`. Fix the project (ingest/build/render first) and rerun the preset. |
+| A recipe returns `RECIPE_NOT_READY` | Read `steps[].missing`: it can name the build script, a missing `scene.blend`, unresolved reference/render tokens or `plan.camera` for a `refcam` step. Fix those and rerun; a missing build script is reported before any step runs. |
+| `views` includes `refcam` but there is no camera | Add `plan.camera` (`position_m`, `look_at_m`, `focal_length_mm`, `source`, `confidence`) with `blender_anything_plan` save, then rebuild/re-render. The camera is not solved automatically. |
 | `doctor` reports Blender or Python not found | Set `blenderPath` / `pythonPath` in config, or `BLENDER_ANYTHING_BLENDER` / `BLENDER_ANYTHING_PYTHON`; run `doctor` again. |
 | Video ingestion fails about ffmpeg or ffprobe | Install ffmpeg (with ffprobe) and put it on PATH, or set `ffmpegPath` / `ffprobePath` (or `FFMPEG_PATH` / `FFPROBE_PATH`), then run `doctor` again. Set `videoBackend: opencv` or leave `auto` to fall back to OpenCV if it is installed. `ffprobe` is optional; ffmpeg can parse its own metadata banner. |
 | Video ingestion fails about OpenCV | This happens with `videoBackend: opencv` or when no ffmpeg is found. Install `opencv-python-headless` for the selected Python or install/set ffmpeg. Images-only projects still work without either. |

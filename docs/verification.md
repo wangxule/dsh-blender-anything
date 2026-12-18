@@ -1,4 +1,4 @@
-# Verification record — 0.1.0 / 0.2.0 / 0.2.1 / 0.3.0 / 0.3.1 / 0.3.2 / 0.3.3 / 0.4.0
+# Verification record — 0.1.0 / 0.2.0 / 0.2.1 / 0.3.0 / 0.3.1 / 0.3.2 / 0.3.3 / 0.4.0 / 0.5.0
 
 Date: 2026-12-18 (Asia/Shanghai). This is the record of what was actually run and observed on the development machine before the first public release. It is not a promise that every environment behaves the same; reproduce with the commands in [testing.md](testing.md).
 
@@ -41,6 +41,23 @@ New Python tests cover EEVEE with scene lights + missing world (`test_04b`), no 
 The 0.2.0 features came directly from building [Shuyou Taishan](https://github.com/wangxule/shuyou-taishan) — a 512×512 SRTM terrain draped with satellite imagery and a 26-stop Hongmen route diorama — through the plugin workflow. The terrain scene's first build exposed negative zero in the report, and its Workbench previews could not show the satellite texture or PBR materials; the long reference video also wanted more than 12 keyframes. The case study in `docs/case-study-shuyou-taishan.md` records the exact project paths, measurements and limits.
 
 **Not re-verified for 0.2.0:** a fresh live DSH Desktop session after the schema change; the new parameters were exercised through the e2e harness against the real tool definitions. The linked plugin in the running Desktop session picks up the source files, but the session's tool schema was established at session start. Reload/re-enable the bundle before using `engine` or `max_video_frames` live.
+
+## 0.5.0 addendum — copyable recipe with optional build and reference camera refcam (2026-12-18)
+
+### New in 0.5.0
+
+- **Copyable review recipe (review-recipe.json).** `review action=recipe` mirrors preset dry-run/save/load/stopOnError but allows a `build` step. SchemaVersion 1, max 12 steps; actions `build` (script?, auto_render?, views?, size?, engine?, lookdev?, timeout_ms?), `compare`, `render_views`, `export`. `dry_run` returns step readiness with missing scripts/scene/camera/refs and writes nothing; a ready build step projects its scene and auto-rendered views to later steps. Not-ready returns `RECIPE_NOT_READY`. Copying the JSON file is the import mechanism; no global recipe directory or cross-project reads.
+- **Optional reference camera.** `plan.camera` (position_m, look_at_m, focal_length_mm, sensor_width_mm?, confidence, source, notes?) is validated by `validatePlan` (focal 8–300, sensor 4–100, required source/confidence) and printed in plan.md. When present, `views: ["refcam"]` renders a perspective view from that camera; missing camera gives a clear error, and preset/recipe dry-run lists `plan.camera` as missing. View entries use `camera.type: "PERSP"` plus lens/sensor/lookAt/source/confidence; report carries `refcam`. The desk-lamp example plan gains an estimated camera (55 mm; source explicitly says not calibrated).
+- **Tests:** recipe validation/cross-project dry-run/refcam prerequisites (3); plan camera validation/Markdown (1); Blender refcam perspective and missing-camera failure (2); E2E refcam render and an actual recipe build → compare → export (iteration 2), plus all previous 0.4.x checks.
+- **Docs:** README/README.zh, usage, architecture (new src/recipe.js), testing, tool reference, plan-and-evidence, review checklist, SKILL and development plan updated; `VIEWS` includes `refcam`.
+
+### Commands observed
+
+| Command | Result |
+| --- | --- |
+| `npm test` (ffmpeg 9.0.2 + ffprobe 4.0.2 via env) | Node **54 tests** across 16 files, 54 pass; Python **58 tests** in 54.518 s, OK — 28 media-ingest, 12 compare, 18 real-Blender. |
+| `npm run validate` | 128 passed, 0 failed. |
+| `npm run test:e2e` | **PASS**; refcam perspective (55 mm, type PERSP, source/confidence recorded), recipe dry-run zero writes + run build→compare→export producing iteration 2, acceptance pass after recipe; prior 0.4.x preset/ledger/BUILD_BUSY and 0.3.x checks pass. |
 
 ## 0.4.0 addendum — review presets, acceptance, build lock and iteration ledger (2026-12-18)
 

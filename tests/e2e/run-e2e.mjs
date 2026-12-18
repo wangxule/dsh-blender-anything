@@ -349,6 +349,17 @@ async function main() {
   assert.equal(statusAfterLedger.state.iterationLedger.latest.iteration, 1)
   log('   iteration ledger: P1/P3 defects recorded with evidence and stop advice=false')
 
+  const refcam = await call('blender_anything_run', { action: 'render', project_dir: projectDir, views: ['refcam'], size: 320, engine: 'workbench' })
+  assert.equal(refcam.ok, true, 'refcam render failed: ' + refcam.summary)
+  assert.deepEqual(refcam.renders.map((file) => path.basename(file)), ['refcam.png'])
+  assert.ok((await stat(refcam.renders[0])).size > 1000, 'refcam render is unexpectedly small')
+  const refcamReport = JSON.parse(await readFile(refcam.reportPath, 'utf8'))
+  assert.equal(refcamReport.views[0].camera.type, 'PERSP')
+  assert.equal(refcamReport.views[0].camera.lens, 55)
+  assert.equal(refcamReport.refcam.confidence, 'estimated')
+  assert.match(refcamReport.refcam.source, /not a calibrated camera solution/)
+  log('   refcam: perspective view rendered from plan.camera (55 mm; estimated, source recorded)')
+
   const busyLock = path.join(projectDir, '.build.lock')
   await writeFile(busyLock, JSON.stringify({ pid: process.pid, token: 'e2e-busy', acquiredAt: new Date().toISOString() }))
   const busy = await call('blender_anything_run', { action: 'build', project_dir: projectDir })
@@ -362,6 +373,37 @@ async function main() {
   assert.equal(stateAfterBusy.timeline.at(-1).kind, 'build')
   assert.equal(stateAfterBusy.timeline.at(-1).ok, false)
   log('   build lock: second build returned BUILD_BUSY; live lock preserved; no new iteration')
+
+  bold('12. Review recipe with optional build step')
+  const recipeTimelineBefore = JSON.parse(await readFile(path.join(projectDir, 'project.json'), 'utf8')).timeline.length
+  const reviewRecipe = {
+    schemaVersion: 1, name: 'e2e recipe', stopOnError: true,
+    steps: [
+      { action: 'build', views: ['iso'], size: 320, auto_render: true },
+      { action: 'compare', pairs: [{ reference: 'image-01', render: 'iso', label: 'recipe overview' }] },
+      { action: 'export', basename: 'e2e-recipe' },
+    ],
+  }
+  const recipeDry = await call('blender_anything_review', { action: 'recipe', project_dir: projectDir, recipe: reviewRecipe, dry_run: true })
+  assert.equal(recipeDry.ok, true, 'recipe dry run failed: ' + recipeDry.summary)
+  assert.equal(recipeDry.dryRun, true)
+  assert.equal(recipeDry.ready, true, 'recipe should be ready: ' + JSON.stringify(recipeDry.steps))
+  assert.equal(await exists(path.join(projectDir, 'review-recipe.json')), false, 'recipe dry_run must not write review-recipe.json')
+  assert.equal(JSON.parse(await readFile(path.join(projectDir, 'project.json'), 'utf8')).timeline.length, recipeTimelineBefore, 'recipe dry_run must not append timeline events')
+  const recipeRun = await call('blender_anything_review', { action: 'recipe', project_dir: projectDir, recipe: reviewRecipe })
+  assert.equal(recipeRun.ok, true, 'recipe run failed: ' + recipeRun.summary)
+  assert.equal(recipeRun.saved, true)
+  assert.deepEqual(recipeRun.steps.map((step) => step.action), ['build', 'compare', 'export'])
+  assert.equal(recipeRun.steps.every((step) => step.ok), true)
+  assert.ok(await exists(path.join(projectDir, 'review-recipe.json')), 'review-recipe.json missing')
+  const stateAfterRecipe = JSON.parse(await readFile(path.join(projectDir, 'project.json'), 'utf8'))
+  assert.equal(stateAfterRecipe.iteration, 2, 'recipe build should create iteration 2')
+  assert.equal(stateAfterRecipe.timeline.length, recipeTimelineBefore + 3)
+  assert.deepEqual(stateAfterRecipe.timeline.slice(-3).map((event) => event.kind), ['build', 'compare', 'export'])
+  assert.equal(stateAfterRecipe.deliverables.slug, 'e2e-recipe')
+  const statusAfterRecipe = await call('blender_anything_review', { action: 'status', project_dir: projectDir })
+  assert.equal(statusAfterRecipe.acceptance.ok, true, 'acceptance after recipe: ' + statusAfterRecipe.acceptance.missing.join(', '))
+  log('   review recipe: dry_run zero writes; run built iteration 2, compared and exported')
 
   console.log('\nE2E PASS: ingest → plan → build → compare → export, all assertions passed.')
   console.log(`Project directory: ${projectDir}`)

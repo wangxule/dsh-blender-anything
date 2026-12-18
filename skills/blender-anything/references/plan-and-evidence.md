@@ -11,6 +11,7 @@ The plan is a small JSON document written by `blender_anything_plan` `{action: "
 | `scale` | yes | `{status: "known" | "estimated" | "unknown", basis: string, unit?: "m"}`. `basis` says which object or supplied dimension sets the scale. |
 | `evidence` | yes, at least one | `[{id, source, observation, confidence}]`. IDs are unique and must be referenced by parts. `source` should be a reference id, frame id, detail crop id, or relative path from `references/reference.json`. |
 | `parts` | yes, at least one | `[{id, name, confidence, evidence: [ids], dimensions_m?, position_m?, rotation_deg?, notes?, ...}]`. Dimensions are `[x, y, z]` metres; positions are metres; rotations are degrees around X, Y, Z. |
+| `camera` | no | Reference camera for the perspective `refcam` view: `{position_m: [x,y,z], look_at_m: [x,y,z], focal_length_mm, sensor_width_mm?, confidence, source, notes?}`. `source` and `confidence` are required. |
 | `assumptions` | no | Array of strings for things you assumed deliberately. |
 
 Extra fields are preserved. One useful extra is `material` or `notes` on a part, or a short `design` object. Keep the required fields honest rather than polishing extra ones.
@@ -32,6 +33,24 @@ If the scale is unknown, keep `scale.status: "unknown"` and say the dimensions a
 - Count repeated elements (slats, buttons, tiles, legs) explicitly in `observation`. Counts are high-value, low-ambiguity evidence.
 - With a video, say which frame id and time you used. Moving around an object gives depth; a single orbit can reveal whether a part is flat or curved.
 - Do not copy pixels as measurements. If you cannot defend a number, mark it `estimated` or `guessed`.
+
+## Reference camera (optional)
+
+Add a top-level `camera` block only when a reference view gives enough framing evidence to estimate a real camera. It unlocks `views: ["refcam"]`, a perspective render at the given position/look-at/focal length. Without it all orthographic QA views and bbox-normalized silhouette diagnostics still work. The camera is an explicit estimate, never solved or calibrated automatically; do not call `refcam` a same-camera match or use it as ground truth for pixel accuracy.
+
+```json
+"camera": {
+  "position_m": [0.42, -0.88, 0.4],
+  "look_at_m": [0.0, 0.0, 0.18],
+  "focal_length_mm": 55,
+  "sensor_width_mm": 36,
+  "confidence": "estimated",
+  "source": "Manual estimate from the hero frame; not calibrated",
+  "notes": "Framing aid only; no solved pose."
+}
+```
+
+Validation requires three finite numbers for `position_m` and `look_at_m`, a focal length 8–300 mm, optional sensor width 4–100 mm, a `confidence` label and a non-empty `source`. If you read a 35 mm-equivalent focal length from EXIF, call it `estimated` unless you verified the sensor and pose; mark `measured` only for a calibrated or measured camera. `refcam` also records the camera metadata in its view entry and the render report.
 
 ## Worked example
 

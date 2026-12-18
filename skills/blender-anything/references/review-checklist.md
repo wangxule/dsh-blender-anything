@@ -21,7 +21,8 @@ Good pair choices:
 - overall silhouette: best-matching reference view ↔ `iso` or `front`;
 - height/width proportion: an image showing the full object from the front ↔ `front`;
 - a distinctive side or detail: a detail-crop id (`image-01-detail-01`) ↔ the view where it is visible;
-- a video frame that shows depth from another angle (`video-01-frame-05`) ↔ `right`, `back` or `iso_back`.
+- a video frame that shows depth from another angle (`video-01-frame-05`) ↔ `right`, `back` or `iso_back`;
+- if `plan.camera` is present (an explicit estimate), `render: "refcam"` gives a perspective view from it — useful for framing, never proof of same-camera accuracy.
 
 A sheet accepts at most six pairs. More than one call is fine. Inspect `sheetPath` with `read_image`. Also open the individual renders if the sheet is too small.
 

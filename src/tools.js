@@ -10,6 +10,7 @@ import { compareAction, statusAction } from './review.js'
 import { recordTimelineEvent } from './journal.js'
 import { validateReviewPreset, saveReviewPreset, planReviewPreset, presetPath, executeReviewPreset, PRESET_SCHEMA_VERSION } from './preset.js'
 import { recordIterationLedgerEntry, readIterationLedger } from './iteration-ledger.js'
+import { validateRecipe, planRecipe, saveRecipe, recipePath, RECIPE_SCHEMA_VERSION } from './recipe.js'
 
 const RESULT_SCHEMA = {
   type: 'object',
@@ -147,9 +148,10 @@ function renderReview(_args, value) {
     if (value.nextSteps?.length) lines.push('', ...listBlock('Next steps', value.nextSteps))
     return [{ type: 'text', text: lines.join('\n') }]
   }
-  if (value.action === 'preset') {
-    const lines = [value.summary || 'Review preset finished.']
+  if (value.action === 'preset' || value.action === 'recipe') {
+    const lines = [value.summary || (value.action === 'recipe' ? 'Review recipe finished.' : 'Review preset finished.')]
     if (value.presetPath) lines.push(`Preset: ${value.presetPath}`)
+    if (value.recipePath) lines.push(`Recipe: ${value.recipePath}`)
     if (value.dryRun) lines.push('Dry run: no files were written and no timeline event was appended.')
     if (Array.isArray(value.steps)) {
       lines.push('', 'Steps:')
@@ -242,6 +244,57 @@ async function withTimeline(projectDir, kind, run) {
   }
 }
 
+
+/** Validate/save/plan/execute a copyable project-local review recipe (optional build step). */
+async function reviewRecipeAction(args, projectDir, config, signal) {
+  const fromFile = args.recipe === undefined || args.recipe === null
+  const raw = fromFile ? await readJsonFile(recipePath(projectDir)) : args.recipe
+  if (fromFile && raw === null) throw new Error('No review-recipe.json found in ' + projectDir + '. Pass a recipe object to save one, or copy review-recipe.json into the project first.')
+  const validation = validateRecipe(raw)
+  if (!validation.ok) throw new Error('Review recipe validation failed:\n- ' + validation.errors.join('\n- '))
+  const recipe = raw
+  const plan = await planRecipe({ projectDir, recipe, config })
+  const dryRun = args.dry_run === true
+  const stopOnError = args.stop_on_error === undefined ? recipe.stopOnError !== false : args.stop_on_error === true
+  const base = { action: 'recipe', projectDir, dryRun, recipePath: recipePath(projectDir), schemaVersion: RECIPE_SCHEMA_VERSION, recipeName: recipe.name || null, stopOnError }
+  if (dryRun) {
+    const missing = plan.steps.flatMap((step) => step.missing.map((item) => step.index + ': ' + item))
+    return {
+      ...base, ok: true, ready: plan.ready, steps: plan.steps, warnings: plan.warnings,
+      summary: 'Dry run of review recipe ' + (recipe.name ? '"' + recipe.name + '" ' : '') + ': ' + (plan.ready ? 'all ' + plan.steps.length + ' step(s) are ready.' : 'prerequisites are missing for ' + plan.steps.filter((step) => !step.ready).length + ' step(s).'),
+      nextSteps: plan.ready ? ['Copy review-recipe.json to another project or call action=recipe without dry_run to execute it.'] : ['Fix the missing prerequisites listed in steps, then dry_run again.', ...missing.slice(0, 6)],
+    }
+  }
+  if (!plan.ready) {
+    return {
+      ...base, ok: false, code: 'RECIPE_NOT_READY', ready: false, steps: plan.steps, warnings: plan.warnings,
+      summary: 'Review recipe not started: prerequisites are missing.',
+      nextSteps: ['Fix the missing prerequisites listed in steps, then call action=recipe again.'],
+    }
+  }
+  const savedPath = fromFile ? recipePath(projectDir) : await saveRecipe(projectDir, recipe)
+  const executed = await executeReviewPreset({
+    preset: recipe, stopOnError,
+    runStep: async (step) => {
+      if (step.action === 'build') return await withTimeline(projectDir, 'build', () => buildAction({ rawProjectDir: projectDir, script: step.script, autoRender: step.auto_render !== false, views: step.views, size: step.size, engine: step.engine, lookdev: step.lookdev, timeoutMs: step.timeout_ms, config, signal }))
+      if (step.action === 'compare') return await withTimeline(projectDir, 'compare', () => compareAction({ rawProjectDir: projectDir, pairs: step.pairs, config, signal }))
+      if (step.action === 'render_views') return await withTimeline(projectDir, 'render', () => renderAction({ rawProjectDir: projectDir, views: step.views, size: step.size, engine: step.engine, lookdev: step.lookdev, config, signal }))
+      if (step.action === 'export') return await withTimeline(projectDir, 'export', () => exportAction({ rawProjectDir: projectDir, basename: step.basename, config, signal }))
+      throw new Error('Unsupported recipe step: ' + String(step.action))
+    },
+  })
+  const failed = executed.steps.find((step) => !step.ok)
+  return {
+    ...base, ok: executed.ok, ready: true, saved: !fromFile, steps: executed.steps, executed: executed.executed, stoppedAt: executed.stoppedAt, warnings: plan.warnings,
+    summary: executed.ok
+      ? 'Review recipe ' + (recipe.name ? '"' + recipe.name + '" ' : '') + 'completed ' + executed.steps.length + ' step(s).'
+      : 'Review recipe stopped at step ' + (executed.stoppedAt || '?') + (failed?.summary ? ': ' + failed.summary : '.'),
+    nextSteps: executed.ok
+      ? ['Inspect the updated review/renders/deliverables, then call blender_anything_review action=status for acceptance checks.']
+      : ['Fix the failed step, then call blender_anything_review action=recipe again.'],
+    ...(executed.ok ? {} : { code: 'RECIPE_STEP_FAILED' }),
+  }
+}
 
 /** Record one iteration's P0-P3 defect ledger and return stop advice. */
 async function reviewLedgerAction(args, projectDir) {
@@ -343,7 +396,7 @@ export function createTools(config) {
 
   const planTool = defineTool({
     name: 'blender_anything_plan',
-    description: 'Save or read the evidence-backed modeling plan before writing geometry. The plan is a JSON object: {title, summary, scale:{status:"known"|"estimated"|"unknown", basis, unit?}, evidence:[{id, source, observation, confidence:"measured"|"estimated"|"guessed"}], parts:[{id, name, confidence, evidence:[evidence ids], dimensions_m?:[x,y,z], position_m?:[x,y,z], rotation_deg?:[x,y,z], notes?}], assumptions?:[string]}. action=save validates evidence references and writes plan.json + plan.md; action=get returns the current plan. Add extra design fields if useful. The plan records evidence and intent; it is not executable geometry.',
+    description: 'Save or read the evidence-backed modeling plan before writing geometry. The plan is a JSON object: {title, summary, scale:{status:"known"|"estimated"|"unknown", basis, unit?}, evidence:[{id, source, observation, confidence:"measured"|"estimated"|"guessed"}], parts:[{id, name, confidence, evidence:[evidence ids], dimensions_m?:[x,y,z], position_m?:[x,y,z], rotation_deg?:[x,y,z], notes?}], camera?:{position_m:[x,y,z], look_at_m:[x,y,z], focal_length_mm, sensor_width_mm?, confidence:"measured"|"estimated"|"guessed", source, notes?}, assumptions?:[string]}. A plan camera lets render views=["refcam"] use a perspective camera instead of the auto-framed orthographic QA views; it needs explicit source and confidence, and is never calibrated automatically. action=save validates evidence references and writes plan.json + plan.md; action=get returns the current plan. Add extra design fields if useful. The plan records evidence and intent; it is not executable geometry.',
     parameters: {
       project_dir: { type: 'string', required: true, description: 'Absolute project directory created by blender_anything_ingest.' },
       action: { type: 'string', enum: ['save', 'get'], required: true, description: 'save writes and validates the supplied plan; get reads the saved plan.' },
@@ -397,7 +450,7 @@ export function createTools(config) {
       project_dir: { type: 'string', description: 'Absolute project directory. Required for build, render and export; optional for doctor.' },
       script: { type: 'string', description: 'build only: project-relative build script path. Default build.py.' },
       auto_render: { type: 'boolean', description: 'build only: render preview views after a successful build. Default true.' },
-      views: { type: 'array', items: { type: 'string', enum: [...VIEWS] }, description: 'Preview views: front, right, back, left, top, iso, iso_back. Default comes from plugin config (front, right, back, iso).' },
+      views: { type: 'array', items: { type: 'string', enum: [...VIEWS] }, description: 'Preview views: front, right, back, left, top, iso, iso_back, refcam. refcam is a perspective view from plan.camera (position_m, look_at_m, focal_length_mm, source, confidence); it fails clearly if the plan has no camera. Default comes from plugin config (front, right, back, iso).' },
       size: { type: 'integer', description: 'Render resolution in pixels (square, 256-2048). Default from plugin config (800).' },
       engine: { type: 'string', enum: [...RENDER_ENGINES], description: 'build and render only: preview render engine. workbench (default) shades material viewport colours; eevee renders scene materials, textures, world and lights and adds a temporary world and/or key, fill and rim sun lights only when the scene lacks them. Default from plugin config (workbench).' },
       lookdev: { type: 'boolean', description: 'build and render only: use the temporary lookdev studio rig instead of the scene lighting — three area lights scaled to the object, a neutral studio world and a ground plane, rendered with EEVEE/AgX. The scene lights/world are hidden during the render only; nothing is saved. Default from plugin config (false).' },
@@ -425,14 +478,15 @@ export function createTools(config) {
 
   const reviewTool = defineTool({
     name: 'blender_anything_review',
-    description: 'Review a project. action=status reports the checklist (including meshAudit), acceptance checks and next missing step. action=compare builds a side-by-side reference-vs-render JPG from pairs [{reference, render, label?}] and returns its path plus heuristic pixel metrics; read the sheet with read_image. reference is a reference id (image-01, a frame id, a detail-crop id) or an image path; render is a latest view name (front, iso, …) or an image path. Omit pairs to get a contact sheet of the latest renders only. action=preset validates or saves a project-local review-preset.json (compare / render_views / export steps), supports dry_run planning and stop_on_error, and executes the steps in order. action=ledger records a P0-P3 defect ledger for one iteration (each defect needs observation + evidence) to reviews/iterations.json and returns a heuristic stop recommendation.',
+    description: 'Review a project. action=status reports the checklist (including meshAudit), acceptance checks and next missing step. action=compare builds a side-by-side reference-vs-render JPG from pairs [{reference, render, label?}] and returns its path plus heuristic pixel metrics; read the sheet with read_image. reference is a reference id (image-01, a frame id, a detail-crop id) or an image path; render is a latest view name (front, iso, …) or an image path. Omit pairs to get a contact sheet of the latest renders only. action=preset validates or saves a project-local review-preset.json (compare / render_views / export steps), supports dry_run planning and stop_on_error, and executes the steps in order. action=recipe validates/saves/executes a copyable project-local review-recipe.json (optional build + compare/render_views/export) with the same dry_run/stopOnError semantics. action=ledger records a P0-P3 defect ledger for one iteration (each defect needs observation + evidence) to reviews/iterations.json and returns a heuristic stop recommendation.',
     parameters: {
-      action: { type: 'string', enum: ['compare', 'status', 'preset', 'ledger'], required: true, description: 'compare makes a review sheet; status summarizes acceptance and the project; preset dry-runs or executes review-preset.json; ledger records one iteration of P0-P3 defects.' },
+      action: { type: 'string', enum: ['compare', 'status', 'preset', 'recipe', 'ledger'], required: true, description: 'compare makes a review sheet; status summarizes acceptance and the project; preset dry-runs or executes review-preset.json; recipe dry-runs or executes a copyable review-recipe.json (optional build); ledger records one iteration of P0-P3 defects.' },
       project_dir: { type: 'string', required: true, description: 'Absolute project directory.' },
       pairs: { type: 'array', items: { type: 'json' }, description: 'compare only: up to 6 objects {reference: string, render: string, label?: string}. Reference ids come from references/reference.json; render names come from the latest rendered views.' },
       preset: { type: 'json', description: 'preset only: optional review preset object. Without dry_run it is validated and written to review-preset.json before execution; omit it to load the existing file. Schema: {schemaVersion:1, name?, description?, stopOnError?, steps:[{action:"compare", pairs:[...]}|{action:"render_views", views?, size?, engine?, lookdev?}|{action:"export", basename?}]}.' },
-      dry_run: { type: 'boolean', description: 'preset only: validate and plan without writing files, changing the timeline, or executing any step. Default false.' },
-      stop_on_error: { type: 'boolean', description: 'preset only: stop at the first failed step (default from preset.stopOnError, which defaults to true).' },
+      recipe: { type: 'json', description: 'recipe only: optional copyable review recipe object (schemaVersion 1). Same fields as preset but steps may be build/compare/render_views/export; a build step accepts script?, auto_render?, views?, size?, engine?, lookdev?, timeout_ms?. Without dry_run it is written to review-recipe.json before execution; omit it to load the existing file.' },
+      dry_run: { type: 'boolean', description: 'preset/recipe only: validate and plan without writing files, changing the timeline, or executing any step. Default false.' },
+      stop_on_error: { type: 'boolean', description: 'preset/recipe only: stop at the first failed step (default from preset.stopOnError / recipe.stopOnError, which defaults to true).' },
       defects: { type: 'array', items: { type: 'json' }, description: 'ledger only: array of {priority:"P0"|"P1"|"P2"|"P3", observation:string, evidence:string|string[], area?, id?, status?:"open"|"fixed"|"accepted"}. Empty allowed for a clean round. Each defect must cite evidence.' },
       iteration: { type: 'integer', description: 'ledger only: build iteration to record (defaults to the latest build iteration, or last ledger iteration + 1).' },
       summary: { type: 'string', description: 'ledger only: optional one-line summary of the round (max 500 chars).' },
@@ -443,6 +497,7 @@ export function createTools(config) {
       if (args.action === 'status') return await statusAction({ rawProjectDir: projectDir, config })
       if (args.action === 'ledger') return await withTimeline(projectDir, 'ledger', () => reviewLedgerAction(args, projectDir))
       if (args.action === 'preset') return await reviewPresetAction(args, projectDir, config, exec.signal)
+      if (args.action === 'recipe') return await reviewRecipeAction(args, projectDir, config, exec.signal)
       return await withTimeline(projectDir, 'compare', () => compareAction({ rawProjectDir: projectDir, pairs: args.pairs, config, signal: exec.signal }))
     },
   })

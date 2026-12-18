@@ -34,7 +34,7 @@ from mathutils import Vector
 
 BA_RESULT_PREFIX = "BA_RESULT "
 
-VALID_VIEWS = ("front", "right", "back", "left", "top", "iso", "iso_back")
+VALID_VIEWS = ("front", "right", "back", "left", "top", "iso", "iso_back", "refcam")
 
 # Direction from the scene center towards the camera for each QA view. The
 # camera looks back along the negated vector.
@@ -102,6 +102,7 @@ def _build_parser():
     render.add_argument("--size", type=int, default=800, help="Square output size in pixels")
     render.add_argument("--engine", default="workbench", help="Render engine: workbench (default) or eevee")
     render.add_argument("--lookdev", action="store_true", help="Use the temporary studio lookdev rig (implies EEVEE; scene lights/world are bypassed for this render)")
+    render.add_argument("--refcam-json", default=None, help="Optional JSON camera block for the refcam perspective view (position_m, look_at_m, focal_length_mm, sensor_width_mm?)")
     render.add_argument("--prefix", default="", help="Filename prefix for rendered views")
 
     export = sub.add_parser("export", help="Export the scene as a self-contained GLB")
@@ -745,6 +746,58 @@ def _parse_views(raw):
     return ordered
 
 
+def _parse_refcam(raw):
+    """Parse and validate the plan.camera JSON passed for the refcam view."""
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except Exception as exc:
+        raise CliError("--refcam-json is not valid JSON: %s" % exc) from None
+    if not isinstance(data, dict):
+        raise CliError("--refcam-json must be a JSON object")
+
+    def _vec3(name):
+        value = data.get(name)
+        if not isinstance(value, list) or len(value) != 3:
+            raise CliError("--refcam-json %s must be [x, y, z]" % name)
+        numbers = []
+        for item in value:
+            if isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(float(item)):
+                raise CliError("--refcam-json %s must be three finite numbers" % name)
+            numbers.append(float(item))
+        return numbers
+
+    position = _vec3("position_m")
+    look_at = _vec3("look_at_m")
+    try:
+        focal = float(data.get("focal_length_mm"))
+    except Exception:
+        raise CliError("--refcam-json focal_length_mm must be a number") from None
+    if not math.isfinite(focal) or focal < 8.0 or focal > 300.0:
+        raise CliError("--refcam-json focal_length_mm must be between 8 and 300")
+    sensor = 36.0
+    if data.get("sensor_width_mm") is not None:
+        try:
+            sensor = float(data.get("sensor_width_mm"))
+        except Exception:
+            raise CliError("--refcam-json sensor_width_mm must be a number") from None
+        if not math.isfinite(sensor) or sensor < 4.0 or sensor > 100.0:
+            raise CliError("--refcam-json sensor_width_mm must be between 4 and 100")
+    if math.dist(position, look_at) < 1e-9:
+        raise CliError("--refcam-json position_m and look_at_m must differ")
+    camera = {
+        "position_m": position,
+        "look_at_m": look_at,
+        "focal_length_mm": focal,
+        "sensor_width_mm": sensor,
+    }
+    for key in ("source", "confidence", "notes"):
+        if isinstance(data.get(key), str):
+            camera[key] = data[key]
+    return camera
+
+
 def _apply_preview_colors(warnings):
     """Copy clearly non-default Principled Base Color into mat.diffuse_color.
 
@@ -1178,6 +1231,9 @@ def action_render(args, started):
         engine_id = "BLENDER_EEVEE"
 
     requested_views = _parse_views(args.views)
+    refcam = _parse_refcam(getattr(args, "refcam_json", None))
+    if "refcam" in requested_views and refcam is None:
+        raise CliError("views includes 'refcam' but no plan.camera was supplied; add plan.camera and save the plan first")
     prefix = args.prefix or ""
     os.makedirs(outdir, exist_ok=True)
 
@@ -1238,28 +1294,64 @@ def action_render(args, started):
 
         distance = half_diag * 4.0 + 5.0
         for view in requested_views:
-            offset = Vector(VIEW_OFFSETS[view]).normalized()
-            rotation = (-offset).to_track_quat("-Z", "Y").to_euler()
-            basis = rotation.to_matrix()
-            right = basis.col[0]
-            up = basis.col[1]
-            back = basis.col[2]
+            if view == "refcam":
+                camera_data.type = "PERSP"
+                position = Vector(refcam["position_m"])
+                look_at = Vector(refcam["look_at_m"])
+                direction = look_at - position
+                rotation = direction.to_track_quat("-Z", "Y").to_euler()
+                camera_obj.location = position
+                camera_obj.rotation_euler = rotation
+                camera_data.lens = float(refcam["focal_length_mm"])
+                camera_data.sensor_width = float(refcam["sensor_width_mm"])
+                camera_data.clip_start = max(0.001, direction.length * 0.005)
+                camera_data.clip_end = max(100.0, direction.length + half_diag * 20.0 + 50.0)
+                basis = rotation.to_matrix()
+                if lookdev_rig is not None:
+                    _place_lookdev_lights(lookdev_rig["lights"], center, basis.col[0], basis.col[1], basis.col[2], half_diag)
+                scene.camera = camera_obj
+                view_camera = {
+                    "type": "PERSP",
+                    "location": _round_list(camera_obj.location),
+                    "rotationEuler": _round_list(camera_obj.rotation_euler),
+                    "lens": round(float(camera_data.lens), 4),
+                    "sensorWidth": round(float(camera_data.sensor_width), 4),
+                    "lookAt": _round_list(look_at),
+                    "source": refcam.get("source"),
+                    "confidence": refcam.get("confidence"),
+                }
+            else:
+                camera_data.type = "ORTHO"
+                camera_data.clip_start = 0.001
+                camera_data.clip_end = max(100.0, half_diag * 10.0 + 50.0)
+                offset = Vector(VIEW_OFFSETS[view]).normalized()
+                rotation = (-offset).to_track_quat("-Z", "Y").to_euler()
+                basis = rotation.to_matrix()
+                right = basis.col[0]
+                up = basis.col[1]
+                back = basis.col[2]
 
-            if lookdev_rig is not None:
-                _place_lookdev_lights(lookdev_rig["lights"], center, right, up, back, half_diag)
+                if lookdev_rig is not None:
+                    _place_lookdev_lights(lookdev_rig["lights"], center, right, up, back, half_diag)
 
-            us = [(corner - center).dot(right) for corner in corners]
-            vs = [(corner - center).dot(up) for corner in corners]
-            width = max(us) - min(us)
-            height = max(vs) - min(vs)
-            ortho_scale = max(width, height) * 1.12
-            if ortho_scale < 1e-4:
-                ortho_scale = 1.0
+                us = [(corner - center).dot(right) for corner in corners]
+                vs = [(corner - center).dot(up) for corner in corners]
+                width = max(us) - min(us)
+                height = max(vs) - min(vs)
+                ortho_scale = max(width, height) * 1.12
+                if ortho_scale < 1e-4:
+                    ortho_scale = 1.0
 
-            camera_obj.location = center + back * distance
-            camera_obj.rotation_euler = rotation
-            camera_data.ortho_scale = ortho_scale
-            scene.camera = camera_obj
+                camera_obj.location = center + back * distance
+                camera_obj.rotation_euler = rotation
+                camera_data.ortho_scale = ortho_scale
+                scene.camera = camera_obj
+                view_camera = {
+                    "type": "ORTHO",
+                    "location": _round_list(camera_obj.location),
+                    "orthoScale": round(float(ortho_scale), 6),
+                    "rotationEuler": _round_list(camera_obj.rotation_euler),
+                }
 
             view_path = os.path.join(outdir, prefix + view + ".png")
             view_parent = os.path.dirname(view_path)
@@ -1287,11 +1379,7 @@ def action_render(args, started):
                     "path": view_path,
                     "width": width_px,
                     "height": height_px,
-                    "camera": {
-                        "location": _round_list(camera_obj.location),
-                        "orthoScale": round(float(ortho_scale), 6),
-                        "rotationEuler": _round_list(camera_obj.rotation_euler),
-                    },
+                    "camera": view_camera,
                 }
             )
     finally:
@@ -1365,6 +1453,8 @@ def action_render(args, started):
     }
     if lighting is not None:
         report["lighting"] = lighting
+    if refcam is not None:
+        report["refcam"] = refcam
     report_path = os.path.join(outdir, "report.json")
     _write_json(report_path, report)
 
@@ -1375,6 +1465,7 @@ def action_render(args, started):
         "stats": stats,
         "engine": engine_id,
         "lookdev": lookdev_enabled,
+        "refcam": refcam,
         "durationMs": duration_ms,
         "warnings": warnings,
     }

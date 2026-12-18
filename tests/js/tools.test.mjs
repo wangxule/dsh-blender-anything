@@ -23,6 +23,12 @@ test('tool schemas expose max_video_frames and the engine enum', () => {
   assert.match(run.parameters.properties.lookdev.description, /lookdev studio rig/i)
   assert.match(run.parameters.properties.lookdev.description, /EEVEE/)
   assert.match(run.description, /lookdev/i)
+  assert.equal(run.parameters.properties.views.items.enum.includes('refcam'), true)
+  assert.match(run.parameters.properties.views.description, /refcam/i)
+  const review = byName.get('blender_anything_review')
+  assert.equal(review.parameters.properties.action.enum.includes('recipe'), true)
+  assert.equal(review.parameters.properties.action.enum.includes('ledger'), true)
+  assert.equal(review.parameters.properties.action.enum.includes('preset'), true)
 })
 
 test('validateMaxVideoFrames falls back to config and rejects out-of-range overrides', () => {
