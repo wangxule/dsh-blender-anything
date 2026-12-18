@@ -77,6 +77,8 @@ The bundle manifest, `cordis.patch.yml`, `locale/en.json`, `locale/zh.json`, `do
 - GitHub Actions CI on `main` passed for **both** `ubuntu-latest` and `windows-latest` (Python 3.12) at commit `52a385d` (run <https://github.com/wangxule/dsh-blender-anything/actions/runs/50227343040>). The first Windows run exposed a short-vs-long temp path comparison in one test; the assertion was fixed and the rerun passed. Blender tests skip in CI because Blender is not installed on the GitHub runners; they ran locally on Windows and are recorded above.
 - `main` also contains the market submission draft with the release tarball URL (`market/awesome-dsh-plugin-entry.yml`) and the refreshed [market submission notes](market-submission.md).
 
+- Market submission: [awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) opened on 2026-12-18, one file (`data/plugins/wangxule__dsh-blender-anything.yml`). The repository is younger than 24 h at submission; the submission age gate is expected to re-run automatically after 2026-12-19 04:34:27 UTC. Merge is an external review decision and is not claimed here.
+
 ## Artifacts retained
 
 Working-tree screenshots from the E2E run are committed under `assets/screenshots/` (`01-reference-overview.jpg`, `02-compare-sheet.jpg`, `03-renders.jpg`). The temporary projects under `.test-tmp/` and `D:\Temp\blender-anything-e2e-*` are test evidence only and are not part of the release. The example's reference pack, truth scene and solution live under [`examples/desk-lamp`](../examples/desk-lamp/README.md).

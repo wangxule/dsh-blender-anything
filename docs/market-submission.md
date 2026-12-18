@@ -4,7 +4,7 @@
 >
 > 范围：只说明怎样让 dsh-blender-anything 被收录、怎样在 dsh-market 与 DSH 插件页上正确展示；不修改任何外部仓库。
 >
-> **发布状态（最近更新：2026-12-18 12:49 +08:00）**：GitHub 仓库已 public 并推送 `main`（HEAD `52a385d`），topics、Release v0.1.0、tarball、README/locale/screenshots/验证记录均已发布；**唯一等待项是仓库满 1 天，2026-12-19 04:34:27 UTC（12:34:27 +08:00）后可提 PR**。PR 尚未创建。详见 §6–§8。
+> **发布状态（最近更新：2026-12-18 13:00 +08:00）**：GitHub 仓库已 public 并推送 `main`（HEAD `aeace09`），topics、Release v0.1.0、tarball、README/locale/screenshots/验证记录均已发布。**已向 awesome-dsh-plugin 提交 PR [#24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)**（fork 分支 `wangxule:add-dsh-blender-anything`，单文件 commit `cbd7fde`）。仓库创建于 2026-12-18 04:34:27 UTC，提交时不足 1 天，因此 Submission gate 的年龄检查需要等到 2026-12-19 04:34:27 UTC（12:34:27 +08:00）之后自动重跑；PR 正文已如实注明。详见 §6–§8。
 
 **一句话**：向 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 提一个只新增 `data/plugins/wangxule__dsh-blender-anything.yml` 的 PR（内容＝本仓库 [`market/awesome-dsh-plugin-entry.yml`](../market/awesome-dsh-plugin-entry.yml)）。合并后 dsh-market 自动读取同一份目录，**不要**向 dsh-market 提插件条目。
 
@@ -17,7 +17,7 @@
 | 分类建议 | `tools`；备选 `skill`、`workflow`（理由见 §4） |
 | 必须满足 | `dsh.bundle`；仓库创建满 1 天；`dsh-plugin` topic；描述与代码一致；只动自己这一条 |
 | 发布状态 | ✅ 已发布：public repo `wangxule/dsh-blender-anything`（`created_at` = 2026-12-18 04:34:27 UTC，`main` HEAD `52a385d`）；README/locale/screenshots/验证记录已推；topics 已设 7 个（含 `dsh-plugin`）；Release `v0.1.0` 与 tarball 已发；icon raw URL 200（16,617 B） |
-| 唯一等待项 | ⏳ 仓库满 1 天：**2026-12-19 04:34:27 UTC（12:34:27 +08:00）之后**才能提 PR；PR 尚未创建（见 §7） |
+| 提交 PR | ✅ 已开 [awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（单文件 `data/plugins/wangxule__dsh-blender-anything.yml`；fork commit `cbd7fde`），mergeable；仅仓库年龄项待 2026-12-19 04:34:27 UTC 后 gate 自动重跑 |
 | 草稿 | `market/awesome-dsh-plugin-entry.yml`：`url` / `name` / `category` / `icon` / `description.en` / `description.zh` / `tarball`，无注释；含 tarball，**已随 `main`（`52a385d`）推送** |
 | 可选未做 | npm 发布（2026-12-18 12:49 +08:00 registry 404）；不影响收录与 `tarball` 安装 |
 
@@ -230,7 +230,7 @@ tarball: https://github.com/wangxule/dsh-blender-anything/releases/download/v0.1
 | `dsh-plugin` topic 等 | ✅ | 7 个 topic：`dsh-plugin`、`blender`、`deepseek-harness`、`ai-agent`、`3d-modeling`、`image-to-3d`、`video-to-3d` |
 | 提交 | ✅ | `main` 已推：`d3a746e` → `fea3fc8` → `2b1555e` → `52a385d`（后两笔：清 Python 缓存、修 Windows 测试路径并写入 tarball）；本地工作树只剩本文件被修改 |
 | GitHub Release / tarball | ✅ | Release **v0.1.0**（2026-12-18 04:44:34 UTC），asset `dsh-blender-anything-0.1.0.tgz`，9,282,626 bytes，sha256 `d746ca82…c07dea7`；草稿已含 pinned-tag tarball URL |
-| 仓库年龄 | ⏳ | `created_at` + 24h = **2026-12-19 04:34:27 UTC（12:34:27 +08:00）**；截至 12:49 +08:00 还差约 23h45m |
+| 仓库年龄 | ⏳ | `created_at` + 24h = **2026-12-19 04:34:27 UTC（12:34:27 +08:00）**；PR #24208 在到期前已提交，Submission gate 的年龄检查等待自动重跑（不推空提交、不重开 PR） |
 | npm 发布 | — | 可选，未做（2026-12-18 12:49 +08:00 registry 404）；不影响本次收录 |
 | awesome-dsh-plugin PR | ⏳ | **尚未创建**；到点后按 §8 提一个文件 |
 
@@ -268,7 +268,7 @@ tarball: https://github.com/wangxule/dsh-blender-anything/releases/download/v0.1
 
 - [x] 已提交并推送到 public 的 `wangxule/dsh-blender-anything`（`main` HEAD `52a385d`；`origin` 已设）。`market/awesome-dsh-plugin-entry.yml` 的 tarball 行已随 `52a385d` 推送；本地工作树当前仅本文件被修改。
 
-- [ ] 仓库 `created_at` 已满 24 小时（**待 2026-12-19 04:34:27 UTC / 12:34:27 +08:00**）；`dsh-plugin` topic 已加 ✅。
+- [ ] 仓库 `created_at` 已满 24 小时（**待 2026-12-19 04:34:27 UTC / 12:34:27 +08:00**；PR #24208 已提前提交并如实注明，等 gate 自动重跑）；`dsh-plugin` topic 已加 ✅。
 - [x] README.md / README.zh.md 存在，写清安装、依赖、四个工具、`blender-anything` skill 与限制。
 - [x] `dsh.bundle.patch` 指向的 `cordis.patch.yml` 在 `files` 里；`locale`、`docs`、`assets` 也在。
 - [x] `locale/en.json`、`locale/zh.json` 的 `meta` 与 `meta.detail` 正确；`docs/DETAIL*.md` 与 `docs/preview.svg` 存在。
