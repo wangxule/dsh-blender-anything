@@ -1,0 +1,44 @@
+name: Sync to Gitee
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-to-gitee-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync main and tags to Gitee
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check Gitee token
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$GITEE_TOKEN"
+
+      - name: Push to Gitee
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          set -euo pipefail
+          remote="https://xulewang:${GITEE_TOKEN}@gitee.com/xulewang/${GITHUB_REPOSITORY#*/}.git"
+          if [ "${GITHUB_REF_TYPE}" = "branch" ]; then
+            git push "$remote" "HEAD:refs/heads/${GITHUB_REF_NAME}"
+          fi
+          git push "$remote" --tags
+          echo "Synced ${GITHUB_SHA} to https://gitee.com/xulewang/${GITHUB_REPOSITORY#*/}"
