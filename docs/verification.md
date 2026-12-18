@@ -1,4 +1,4 @@
-# Verification record — 0.1.0 / 0.2.0 / 0.2.1 / 0.3.0 / 0.3.1 / 0.3.2
+# Verification record — 0.1.0 / 0.2.0 / 0.2.1 / 0.3.0 / 0.3.1 / 0.3.2 / 0.3.3
 
 Date: 2026-12-18 (Asia/Shanghai). This is the record of what was actually run and observed on the development machine before the first public release. It is not a promise that every environment behaves the same; reproduce with the commands in [testing.md](testing.md).
 
@@ -41,6 +41,23 @@ New Python tests cover EEVEE with scene lights + missing world (`test_04b`), no 
 The 0.2.0 features came directly from building [Shuyou Taishan](https://github.com/wangxule/shuyou-taishan) — a 512×512 SRTM terrain draped with satellite imagery and a 26-stop Hongmen route diorama — through the plugin workflow. The terrain scene's first build exposed negative zero in the report, and its Workbench previews could not show the satellite texture or PBR materials; the long reference video also wanted more than 12 keyframes. The case study in `docs/case-study-shuyou-taishan.md` records the exact project paths, measurements and limits.
 
 **Not re-verified for 0.2.0:** a fresh live DSH Desktop session after the schema change; the new parameters were exercised through the e2e harness against the real tool definitions. The linked plugin in the running Desktop session picks up the source files, but the session's tool schema was established at session start. Reload/re-enable the bundle before using `engine` or `max_video_frames` live.
+
+## 0.3.3 addendum — optional lookdev studio rig and post-export GLB readback (2026-12-18)
+
+### New in 0.3.3
+
+- Optional **lookdev studio rig** via per-call lookdev: true (config default renderLookdev: false). It implies EEVEE/AgX and temporarily uses three AREA lights (key/fill/rim) scaled to the model half-diagonal and aimed from the current view basis, a neutral world and a ground plane. Scene light objects are hidden and the scene world is swapped only for that render; all temporary lights/floor/world are removed and the saved scene stays byte-identical. report.json adds lookdev and lighting.lookdev (enabled, backdrop, bypass counts, light list); results and latestBuild carry lookdev and the timeline records it. Default Workbench and existing EEVEE behaviour are unchanged.
+- **GLB readback** after export via dependency-free src/glb.js: header + JSON/BIN chunk parse into glbReadback (ok, glTF version, generator, sceneCount, defaultScene, nodeCount, meshCount, primitiveCount, indexed triangleCount, materialCount, textureCount, imageCount, accessorCount, bufferViewCount, binBytes, warnings). Stored in export result, manifest, delivery report (section "GLB readback") and project.deliverables; readback failure or mesh/triangle counts below build stats create warnings, not export failure.
+- Tests: 2 GLB reader tests (valid container summary; invalid header/JSON/BIN cases), renderLookdev config / validateLookdev / schema tests, Blender lookdev test (test_04d: EEVEE override from explicit workbench, bypass metadata, 3 lookdev lights + backdrop, scene untouched), and E2E lookdev/GLB assertions. E2E verifies the lookdev scene hash is unchanged and readback fields/manifest/report consistency.
+- Docs updated: README/README.zh, usage (lookdev + GLB readback + config), architecture, testing, tool-reference, review checklist, SKILL, development-plan and NOTICE (lookdev lighting methodology attribution).
+
+### Commands observed
+
+| Command | Result |
+| --- | --- |
+| npm test (ffmpeg 9.0.2 + ffprobe 4.0.2 via env) | Node **36 tests** across 11 files, 36 pass; Python **56 tests** in 53.233 s, OK — 28 media-ingest, 12 compare, 16 real-Blender. |
+| npm run validate | 128 passed, 0 failed. |
+| npm run test:e2e | **PASS**; 14 objects / 61,676 triangles; Mesh QA clean; GLB readback: version 2, 1 scene, 14 nodes, 13 meshes, 13 primitives, 74,760 indexed triangles, 6 materials, 1,434,056 BIN bytes; lookdev render: EEVEE override, 3 area lights + backdrop, scene.blend byte-identical; prior silhouette/timeline/EEVEE assertions pass. |
 
 ## 0.3.2 addendum — read-only Mesh QA and weak plan/bounds reconciliation (2026-12-18)
 

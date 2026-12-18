@@ -23,10 +23,10 @@ Run `doctor` after changing any of these settings.
 
 ### From a GitHub release tarball
 
-Download the `dsh-blender-anything-0.3.2.tgz` asset from the [latest release](https://github.com/wangxule/dsh-blender-anything/releases) and install it through DSH's Plugins page, or in a terminal:
+Download the `dsh-blender-anything-0.3.3.tgz` asset from the [latest release](https://github.com/wangxule/dsh-blender-anything/releases) and install it through DSH's Plugins page, or in a terminal:
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.3.2/dsh-blender-anything-0.3.2.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.3.3/dsh-blender-anything-0.3.3.tgz
 ```
 
 The tarball is prebuilt (the plugin is plain ESM JavaScript) and has no install scripts.
@@ -92,6 +92,7 @@ The plugin row accepts these fields in the profile's cordis patch row or through
 | `renderSize` | `800` | Square preview size in pixels (256–2048). |
 | `renderViews` | `[front, right, back, iso]` | Default preview views; valid names: `front`, `right`, `back`, `left`, `top`, `iso`, `iso_back`. |
 | `renderEngine` | `workbench` | Preview engine for build/render: `workbench` (material viewport colours) or `eevee` (scene materials, textures, world and lights; temporary world/lights are added when missing). |
+| `renderLookdev` | `false` | Default the optional lookdev studio rig on: three temporary area lights, neutral world/floor, EEVEE/AgX. Per-call `lookdev` overrides it. |
 
 Example profile config row:
 
@@ -105,7 +106,7 @@ Example profile config row:
 
 Environment overrides used when config is empty: `BLENDER_ANYTHING_BLENDER` or `BLENDER_PATH` for Blender; `BLENDER_ANYTHING_PYTHON` or `PYTHON` for the interpreter; `FFMPEG_PATH` or `BLENDER_ANYTHING_FFMPEG` for ffmpeg; `FFPROBE_PATH` or `BLENDER_ANYTHING_FFPROBE` for ffprobe. Auto-discovery also checks PATH, a project's `.venv`, common Windows install folders, and standard macOS/Linux locations. A configured path that does not exist fails loudly in `doctor` and ingest.
 
-`renderEngine` sets the default preview engine; `blender_anything_run` accepts `engine` on `build` or `render` for a one-call override. `blender_anything_ingest` accepts `max_video_frames` (1–60) and `video_sample_fps` (0.1–30) to override `maxVideoFrames` and `videoSampleFps` for one call, for example to sample a long video more densely or a short clip at 4 frames per second. `videoBackend` picks the decoder for all videos in a call; each video source records the backend that was actually used as `videoBackend` in `reference.json`. Mutating actions append compact events to `project.json.timeline`; `review action=status` shows recent events and the build-script hash status.
+`renderEngine` sets the default preview engine; `blender_anything_run` accepts `engine` on `build` or `render` for a one-call override. `renderLookdev` defaults the lookdev studio rig; pass `lookdev: true/false` on `build` or `render` to override it (lookdev implies EEVEE and temporarily bypasses scene lights/world). `blender_anything_ingest` accepts `max_video_frames` (1–60) and `video_sample_fps` (0.1–30) to override `maxVideoFrames` and `videoSampleFps` for one call, for example to sample a long video more densely or a short clip at 4 frames per second. `videoBackend` picks the decoder for all videos in a call; each video source records the backend that was actually used as `videoBackend` in `reference.json`. Mutating actions append compact events to `project.json.timeline`; `review action=status` shows recent events and the build-script hash status.
 
 ## 6. How the workflow behaves
 
@@ -135,6 +136,14 @@ The validation rules are in the skill's `references/plan-and-evidence.md`; the s
 
 `views`, `size` and `engine` override the config for one call. The default preview is Workbench with material viewport colours (synced from Principled BSDF Base Color where possible), auto-framed orthographic cameras, and a neutral background. Pass `engine: "eevee"` (or set `renderEngine: "eevee"`) to render the scene's own materials and textures with EEVEE instead. EEVEE previews use AgX with the Medium High Contrast look, a 24 fps 8-bit RGB PNG output and 32 samples. The scene's own world and light objects are preserved: a scene without a world gets a temporary dark blue-grey world, and a scene without light objects gets temporary key, fill and rim sun lights. Temporary helpers are removed after rendering and never saved to the `.blend`; `report.json` records `engine`, `engineRequested`, and a `lighting` summary (`sceneWorld`, `sceneLightCount`, `temporaryWorld`, `temporaryLights`). It is a QA preview; add lights, world or cameras in `build.py` when you need controlled lighting or your own final renders. EEVEE needs a working GPU/OpenGL context for Blender's background render; if the machine cannot provide one, fall back to Workbench. The exporter excludes cameras and lights.
 
+### Lookdev studio rig (optional)
+
+Pass `lookdev: true` to `build` or `render` (or set `renderLookdev: true` in config) for a temporary studio look: **three area lights scaled to the object** (key, fill, rim), a neutral dark world and a large ground plane, rendered with EEVEE and AgX Medium High Contrast. Lookdev implies EEVEE and overrides the call's `engine` choice; it is meant for a beauty check after the QA rounds, not as reference-matching evidence.
+
+- While the lookdev render runs, existing scene light objects are hidden and the scene world is swapped for the studio world. Everything is restored after the render; temp lights, floor mesh/material and world are removed and `scene.blend` is never saved from a render. `report.json` records `lookdev: true`, `lighting.lookdev.enabled`, `bypassedSceneLightCount`, `bypassedSceneWorld`, the light list, and `temporaryLights`.
+- The rig is temporary and not stored in the blend. If you want it for real, copy the idea (not the transient objects) into your `build.py` lights/world. For the scene's own lighting, use `engine: "eevee"` without `lookdev`.
+- `report.json` also records `lookdev` as a boolean. The render result and build result include `lookdev`; timeline entries carry `lookdev: true`.
+
 ### Mesh QA and plan/bounds check
 
 Every build/inspect report includes `meshAudit`: a read-only bmesh audit over each evaluated mesh (modifiers included, scene not rewritten). Per mesh it records `boundaryEdges`, `nonManifoldEdges`, `degenerateFaces` (area below 1e-10 m²), `looseVertices`, `nonFiniteVertices`, `negativeVolume` (closed manifold meshes only), `negativeScale`, `materialSlots` and `emptyMaterialSlots`; the summary has `ok`, `topologyOk`, `checkedMeshObjects`, `counts`, `objects` and `warnings`.
@@ -158,6 +167,8 @@ Every build/inspect report includes `meshAudit`: a read-only bmesh audit over ea
 
 Export always produces `<slug>.blend`, `<slug>.glb`, `manifest.json`, and `REPORT.md` under `deliverables/`. `slug` defaults to a slug of the project title (or the folder name); pass `basename` to choose one. The manifest records stats, reference metadata, plan summary and warnings. Export does not fake evidence: a missing plan or review is recorded as a warning. It does not stop you from exporting a quick draft.
 
+After the exporter finishes, the plugin reads the .glb container back (no new dependency) and records `glbReadback` in the export result, manifest, delivery report (`## GLB readback`) and `project.deliverables`. Fields: `ok`, glTF `version`, `generator`, `sceneCount`, `defaultScene`, `nodeCount`, `meshCount`, `primitiveCount`, `triangleCount`, `materialCount`, `textureCount`, `imageCount`, `accessorCount`, `bufferViewCount`, `binBytes` and warnings. A readback failure or a count clearly below build stats (`meshCount`, `triangleCount`) is a warning, not a hard export failure. It is a structural readback, not a full glTF validator.
+
 ## 7. Recovering from common problems
 
 | Symptom | What to do |
@@ -173,6 +184,8 @@ Export always produces `<slug>.blend`, `<slug>.glb`, `manifest.json`, and `REPOR
 | Silhouette comparison is unavailable | The image border is not a uniform background (or foreground separation is ambiguous). Compare still succeeds. Use a plain-background reference, or judge shape from the side-by-side sheet; silhouette is a shape diagnostic, not a requirement. |
 | Build output has wrong scale | Check `plan.scale` and the dimensions in `build.py`; remember the preview is in metres. Update the plan if the scale assumption changed. |
 | `export` warns that the plan or review is missing | Save the plan / make a comparison sheet first if the deliverable needs traceability; or accept a draft export. |
+| Lookdev render is too dark/bright or ignores my scene lights | Lookdev intentionally **hides** scene lights and swaps the world for a fixed temporary studio rig. Use `engine: "eevee"` without `lookdev` to render with the scene's own lights. The rig is not tunable yet; it is a look check, not a final beauty config. |
+| GLB readback warning says meshCount or triangleCount is below build stats | Something visible may not have exported (e.g. hidden object, unsupported data, exporter issue). Read the export log and inspect the GLB; the file is still written. Unused build materials can legitimately be absent from the GLB. |
 | Mesh QA warns about degenerate faces or non-manifold edges | These are real topology defects from duplicate/collapsed faces, open edges or faces sharing an edge with three or more faces. Inspect the named object, remove duplicates/overlaps, close the mesh or use a boolean/remesh cleanup, then rebuild. `meshAudit.objects` lists counts per object. |
 | Mesh QA warns that a closed mesh has negative volume | Its face normals point inward. Recalculate normals outside (`bmesh.ops.recalc_face_normals`) or reverse the faces, then rebuild. |
 | `planReconciliation` is `partial` | Not an error: the plan lacks dimensions or positions for some parts. Add missing `dimensions_m` / `position_m` only when you have evidence; the maximum-dimension ratio is still shown. `check` means the complete declared envelope differs from build bounds (per-axis ratio outside 0.67–1.5). |

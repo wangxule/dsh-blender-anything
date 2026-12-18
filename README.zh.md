@@ -13,7 +13,7 @@
 
 [English](README.md) | 简体中文
 
-> **状态：** 0.3.2 — 新增只读 Mesh QA（non-manifold、退化面、孤立顶点、材质、负缩放、闭合网格内翻法线），`status` 增加 `meshAudit` 检查项和弱 plan↔bounds 对账；沿用 0.3.1 轮廓诊断与 0.3.0 的采样控制、运行期 ffmpeg 回退、工程时间线和 build 脚本快照。在 26 站泰山场景中实战验证。已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。已向社区目录提交：[awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（待评审）。
+> **状态：** 0.3.3 — 新增可选 lookdev 影棚灯光预览与导出后 GLB 回读校验；沿用 0.3.2 的只读 Mesh QA 与弱 plan↔bounds 对账、0.3.1 轮廓诊断与 0.3.0 的采样控制、运行期 ffmpeg 回退、工程时间线和 build 脚本快照。在 26 站泰山场景中实战验证。已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。已向社区目录提交：[awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（待评审）。
 
 ## 你得到什么
 
@@ -23,9 +23,10 @@
 | **先于几何的证据化计划** | 记录看到了什么、真实比例从何而来、哪些部件是 `measured` / `estimated` / `guessed`；校验让证据引用与米制向量保持诚实。 |
 | **可复现的 Blender 构建** | DSH agent 写 `build.py`；插件在后台 Blender 中从空场景执行，保存 `scene.blend`，统计场景并自动取景渲染预览。不需要 GUI 桥接或 Blender addon。 |
 | **先过 Mesh QA 再谈美观** | 每次 build 用 bmesh 对求值后的网格做只读体检：non-manifold 边、退化面、孤立顶点、非有限坐标、负缩放、缺失/空材质槽、闭合网格法线内翻。开口曲面的边界边只记录、不判失败。`status` 增加 `meshAudit` 检查项和弱 plan↔bounds 对账。 |
+| **模型就绪后的 Lookdev** | 给 `build`/`render` 传 `lookdev: true`（或设 `renderLookdev`）得到临时影棚预览：按物体尺寸缩放的 3 盏面光源、中性地面与世界、EEVEE + AgX。只在本次渲染中隐藏场景灯光/世界，所有临时对象渲染后移除，`scene.blend` 不被改写。请在 QA 循环后使用——这是观感预览，不是证据。 |
 | **可复现的操作轨迹** | 每个会改状态的工具调用会追加到 `project.json.timeline`；每次 build 保留 `runs/<runId>/build.py` 与 SHA-256；`build.py` 在最近一次成功构建后被改动时，`status` 会给出过期警告。 |
 | **对比，而不是凭感觉** | 用参考 id、编号配对与像素诊断生成并排的参考/渲染对比图。当图像边框是均匀背景时，还会给出 bbox 归一化轮廓 IoU、边界距离与绿/粉缺多叠图（仅形状诊断，不是准确率）。历史迭代与对比图都会保留。 |
-| **明确写出局限的交付物** | 导出 `<slug>.blend`、`<slug>.glb`、`manifest.json` 与 `REPORT.md`，其中包含计划、场景统计、警告与不确定项。 |
+| **明确写出局限的交付物** | 导出 `<slug>.blend`、`<slug>.glb`、`manifest.json` 与 `REPORT.md`，其中包含计划、场景统计、警告与不确定项。导出后回读 GLB 结构（glTF 版本、scene/node/mesh/primitive、索引三角形、材质与二进制负载）；数量与 build stats 不符时会警告。 |
 
 ```mermaid
 flowchart LR
@@ -64,7 +65,7 @@ python -m pip install opencv-python-headless
 在 DSH 的 **Plugins → Add plugin** 中安装 GitHub Release 预构建 tarball，或在 CLI/Web profile 运行：
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.3.2/dsh-blender-anything-0.3.2.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.3.3/dsh-blender-anything-0.3.3.tgz
 ```
 
 也可以直接从仓库源码安装（插件是纯 ESM JavaScript，无构建步骤）：

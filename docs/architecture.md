@@ -34,14 +34,15 @@ Every loop goes back through the model: tools prepare evidence and run determini
 | `src/plan.js` | Validates the evidence plan and renders `plan.md`. |
 | `src/project.js` | Project directory layout and durable `project.json` state. |
 | `src/journal.js` | Compact project timeline (`project.json.timeline`) and build-script SHA-256 / snapshot state helpers. |
-| `src/blender.js` | Discovers Blender/Python; runs doctor, build, inspect/render and export; snapshots the build script and writes run logs and delivery files. |
+| `src/blender.js` | Discovers Blender/Python; runs doctor, build, inspect/render (incl. optional lookdev rig) and export with GLB readback; snapshots the build script and writes run logs and delivery files. |
 | `src/review.js` | Resolves reference/render pairs, calls `ba_compare.py`, updates review state, implements status (including the meshAudit checklist item and plan bounds fields). |
 | `src/audit.js` | Weak plan-dimensions-vs-build-bounds reconciliation used by status (`consistent` / `partial` / `check` / `unavailable`). |
+| `src/glb.js` | Dependency-free GLB container readback after export (header/chunks, scene/node/mesh/primitive/triangle/material counts). |
 | `src/runtime.js` | Cross-platform executable discovery (Blender, Python, ffmpeg, ffprobe) and environment probing, including the effective video backend. |
 | `src/process.js` | Spawn helper with timeout, abort signal propagation, output capture and log writing. |
 | `src/skill.js` | Reads the bundled `SKILL.md` and registers a DSH 0.3 skill provider. |
 | `scripts/ba_media.py` | Pillow/NumPy media ingest with ffmpeg-first video decoding (ffprobe metadata when available; OpenCV fallback): probe, videoSampleFps sampling, metadata, contact sheets, 2×2 high-resolution crops, dHash duplicate groups, `reference.json` + `EVIDENCE.md`. |
-| `scripts/ba_blender.py` | Runs inside Blender: clean `build`, scene inspection incl. bmesh Mesh QA, auto-framed Workbench or EEVEE previews, GLB export. |
+| `scripts/ba_blender.py` | Runs inside Blender: clean `build`, scene inspection incl. bmesh Mesh QA, auto-framed Workbench or EEVEE previews (optional temporary lookdev studio rig), GLB export. |
 | `scripts/ba_compare.py` | Pillow/NumPy/OpenCV comparison sheets and render galleries with heuristic pixel diagnostics and conservative bbox-normalized silhouette metrics/overlays. |
 
 ## DSH integration
@@ -98,6 +99,14 @@ Mesh QA warnings are appended to `stats.warnings`, so `build` reports them and `
 A pairs comparison also attempts a conservative foreground mask when each image's border reads as a uniform background. The first pass is the complement of border-connected near-background pixels; if its foreground is fragmented (largest component < 65% of the foreground), a border-seeded GrabCut pass is tried and reported as `maskSource: "grabcut-border-seeded"`. If neither pass is reliable, `available` is false. A valid mask is cropped to its bounding box, scaled uniformly into a 256×256 canvas and centred. The report adds `pairs[].silhouette` (`available`, `alignment: "bbox-normalized"`, `maskSource`, `iou`, `boundaryMeanPx`, `areaRatio`, `aspectDelta`, `referenceAspect`, `renderAspect`, `canvas`, and nested reference/render mask info). If the border is not uniform, `available` is false with a reason and no overlay is written.
 
 With `--overlay-dir` (supplied by `review action=compare`), an overlay PNG is written for each available pair as `<sheet-stem>-silhouette-NN.png`: **grey = overlap, green = reference only, pink = render only**. The compare result exposes `silhouetteOverlays`, `silhouetteAvailablePairs` and a `silhouetteNote`. These are bbox-normalized shape diagnostics only — not same-camera alignment, not an accuracy score, and no threshold is applied. Gallery mode does not compute silhouettes.
+
+## Lookdev studio rig (0.3.3)
+
+`build` and `render` accept an optional `lookdev` boolean (config default `renderLookdev: false`). When true the render uses EEVEE + AgX with a temporary studio set-up: three **AREA** lights positioned from the current view's camera basis (key/fill/rim, energies and sizes scaled to the scene half-diagonal), a neutral flat world, and a large ground plane just below the visible bounds. Existing scene light objects are hidden and the scene world is swapped only while rendering; `_place_lookdev_lights` re-aims the three lights for every view. Cleanup restores the hidden scene lights, previous world and removes every temporary light, floor mesh/material and world; `scene.blend` is never saved from render. `report.json` adds `lookdev: true` and `lighting.lookdev` (bypassed scene light count/world, light list, backdrop); the render/build result and latestBuild carry `lookdev`; timeline events record it. Lookdev is a look preview, not reference-matched evidence and not persisted in the .blend.
+
+## GLB readback (0.3.3)
+
+After the glTF exporter writes the GLB, `exportAction` reads the container with `readGlbReadback` (header + JSON/BIN chunks) and stores a structural summary as `glbReadback` in the export result, manifest, delivery report (`## GLB readback`) and `project.deliverables`: glTF version, generator, scene/defaultScene, node/mesh/primitive counts, indexed triangle estimate, materials/textures/images, accessors/bufferViews and binary payload bytes. Readback failure or counts clearly below build stats (`meshCount`, `triangleCount`) produce warnings but do not fail export. It is a structural check, not a full glTF validator.
 
 ## Build, render and export mechanics
 

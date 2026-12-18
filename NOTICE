@@ -26,7 +26,7 @@ This project is original code, not a fork. Its design was informed by the follow
 4. EL4CTEO/blender-skills
    Repository: https://github.com/EL4CTEO/blender-skills
    License: MIT
-   Ideas adopted: the Mesh QA defect categories (non-manifold and boundary edges, degenerate faces, loose vertices, negative scale, material slots, inward normals) and the idea of optional GLB re-import checks. No source code is copied; this project's bmesh audit, plan reconciliation and GLB handling are original implementations.
+   Ideas adopted: the Mesh QA defect categories (non-manifold and boundary edges, degenerate faces, loose vertices, negative scale, material slots, inward normals), the idea of optional GLB re-import checks and the use of three-point area-light lookdev lighting for preview renders. No source code is copied; this project's bmesh audit, plan reconciliation, lookdev rig and GLB handling are original implementations.
 
 Blender is a trademark of the Blender Foundation. This project is not affiliated with or endorsed by the Blender Foundation.
 

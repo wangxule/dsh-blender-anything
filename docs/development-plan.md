@@ -8,7 +8,7 @@
 2. **`dsh-blender-studio` 值得借的是工程账本、build 脚本快照、确定性验收与（以后）项目本地的验收预设；不值得整套搬。** 它的约 4.4 万行里大部分是 Workbench UI、模板/范例生成器、Live Bridge 和资产库，与本工程“host-only、`project_dir` 即边界、无 UI、无网络、模型写 `build.py`”的定位冲突。
 3. **写实度最该先补的是可测性：轮廓对比 → Mesh QA → Lookdev 预设 → 迭代协议/参考相机。** 不需要引入 PyTorch；Pillow + NumPy + Blender 自带 bmesh 就能做出可操作的版本。外部生态仅作为方法论来源（并注意 GPL 只借思路、不拷代码）。
 
-本轮已经落地（0.3.0）的视频与工作流改进见 §2.1 和 §3.3；0.3.1 落地了 §4 第一项 P0 的轮廓对比 v1；0.3.2 落地了 §4 第二项 P0 的 Mesh QA v1 与 plan↔bounds 弱对账（GLB 回读可选，尚未做）；其余按 §5 的路线图推进。
+本轮已经落地（0.3.0）的视频与工作流改进见 §2.1 和 §3.3；0.3.1 落地了 §4 第一项 P0 的轮廓对比 v1；0.3.2 落地了 §4 第二项 P0 的 Mesh QA v1 与 plan↔bounds 弱对账；0.3.3 落地了 §4 第三项 P0 的 lookdev 预设 v1 与 Mesh QA 的导出后 GLB 回读。PBR 取值表、clay/wire QA 分轨、迭代协议与参考相机仍待做；其余按 §5 的路线图推进。
 
 ## 1. 许可与引用边界
 
@@ -98,6 +98,8 @@ studio 是含 Workbench UI、项目全局库、8 模板 + 5 个 Pro Exemplar 大
 
 ### 4.1 推荐顺序
 
+> **0.3.3 已落地 P0 第三项 v1：** `lookdev: true` / `renderLookdev` 临时影棚（3 盏按尺寸缩放 area light、world、ground plane、EEVEE/AgX、渲染后全清理），以及导出后的 GLB 回读结构校验（`glbReadback` 进入 manifest/report/result）。PBR 取值表、clay/wire 分轨、可选 HDRI 仍待做。
+>
 > **0.3.1 已落地 P0 第一项 v1：** 自动 border-background mask（border 需近均匀，容差 36，支持浅色棚拍渐变），碎片化时回退 border-seeded GrabCut（`grabcut-border-seeded`）、256×256 bbox 归一化、IoU / boundaryMeanPx / areaRatio / aspectDelta 与三色 overlay；mask 不可用时明确 `available:false`。仍待做：显式 mask 输入、同机位相机比较、更多真实案例阈值校准。
 
 | 优先级 | 建议 | 我们缺什么 | 最小可实现版本 | 外部依据（许可） |
@@ -133,8 +135,8 @@ studio 是含 Workbench UI、项目全局库、8 模板 + 5 个 Pro Exemplar 大
 | --- | --- | --- |
 | **0.3.0（已完成）** | `videoSampleFps` / `video_sample_fps`；时序 ramp 测试；stream duration 优先、尾帧容错；运行期 auto 回退；时间/色彩/rotation 元数据与 HDR warning；project timeline；build.py 快照 + SHA-256；stale build.py warning；本计划。 | 已实施：Node 29 / Python 51，validate 128，E2E 通过；详见 `docs/verification.md`。 |
 | **0.3.1（已完成）** | 轮廓对比 v1：自动 border-background 前景 mask、bbox-normalized IoU / 边界距离 / areaRatio / aspectDelta、`compare-NN-silhouette-NN.png`（灰重叠 / 绿 reference-only / 粉 render-only）、`silhouetteOverlays`/`silhouetteAvailablePairs`/`silhouetteNote`；review checklist 与 skill 更新。 | 已实施：新增 compare 测试与 fixture（可用/不可用 mask、颜色通道、命名）；无新依赖；既有 compare 字段与布局保持兼容；E2E 验证 per-pair `silhouette.available` 与 overlay 存在。 |
-| **0.3.2（已完成）** | Mesh QA v1（bmesh 非破坏检查）：non-manifold / boundary / 退化面 / 松散顶点 / 非有限坐标 / 负缩放 / 空材质槽 / 闭合网格负体积；`meshAudit` 进入 build stats/warnings 与 status checklist；`planReconciliation` 弱对账（consistent/check/partial/unavailable）；修复 desk-lamp 示例 `base` 的重复 lathe 点导致的 128 个退化面。 | 已实施：baseline + 注入缺陷 fixture、JS 对账测试、E2E 均通过；desk-lamp Mesh QA clean。GLB 回读尚未做，留后续。 |
-| 0.4.0 | Lookdev 预设 + `lookdev` 文档：三点 area light、AgX、中性背景、PBR 表；clay/wire QA 与 beauty 分轨。 | 不改变默认 Workbench；EEVEE/beauty 可复现；测试只做结构断言。 |
+| **0.3.2（已完成）** | Mesh QA v1（bmesh 非破坏检查）：non-manifold / boundary / 退化面 / 松散顶点 / 非有限坐标 / 负缩放 / 空材质槽 / 闭合网格负体积；`meshAudit` 进入 build stats/warnings 与 status checklist；`planReconciliation` 弱对账（consistent/check/partial/unavailable）；修复 desk-lamp 示例 `base` 的重复 lathe 点导致的 128 个退化面。 | 已实施：baseline + 注入缺陷 fixture、JS 对账测试、E2E 均通过；desk-lamp Mesh QA clean。GLB 回读在 0.3.3 补上。 |
+| **0.3.3（已完成 v1）** | Optional `lookdev` studio rig：按 half-diagonal 缩放的 3 盏 AREA 灯（逐视图按相机基向量摆位）、中性 world、接地平面、EEVEE + AgX；临时隐藏场景灯/换 world 并在渲染后清理，不写回 blend。导出的 GLB 回读：结构摘要进入 manifest/report/project，计数低于 build stats 时 warning。 | 已实施：Blender 测试 + E2E（3 灯/backdrop、EEVEE override、scene.blend 字节不变）+ `src/glb.js` 单测。PBR 取值表、clay/wire QA 分轨仍待做；默认 Workbench/EEVEE 行为未变。 |
 | 0.4.x | 迭代协议（rubric / defect ledger / 独立 critic）与 `review-preset.json` + dryRun；`build.lock`。 | 预设 round-trip；dryRun 零写入；并发 build 第二次明确失败。 |
 | 0.5.0 | 项目本地 recipe 导入导出 / 受限回放（compare / views / export / 可选 build）；参考相机块与 `refcam`（如时间允许）。 | 不写全局目录；跨项目同一 recipe dry-run 计划一致；相机需明确 source/confidence。 |
 | 以后 | 可选 ML grader；重建输入（TRELLIS 等）；contact sheet 分页、单遍 ffmpeg、真实 PTS。 | 独立 optional 脚本/依赖；失败 soft-skip。 |

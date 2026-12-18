@@ -21,6 +21,8 @@ const RESULT_SCHEMA = {
     warnings: { type: 'array', items: { type: 'string' } },
     engine: { type: 'string' },
     engineId: { type: 'string' },
+    lookdev: { type: 'boolean' },
+    glbReadback: { type: 'object', additionalProperties: true },
   },
 }
 
@@ -90,6 +92,7 @@ function renderRun(_args, value) {
   if (value.script) lines.push(`Script: ${value.script}`)
   if (value.iteration) lines.push(`Iteration: ${value.iteration}`)
   if (value.engine) lines.push(`Engine: ${value.engine}${value.engineId ? ` (${value.engineId})` : ''}`)
+  if (value.lookdev) lines.push('Lookdev: on (temporary studio rig; not saved into the scene)')
   if (value.scenePath) lines.push(`Scene: ${value.scenePath}`)
   if (Array.isArray(value.renders) && value.renders.length > 0) {
     lines.push('', 'Renders:', ...value.renders.map((file) => `- ${file}`))
@@ -101,6 +104,7 @@ function renderRun(_args, value) {
     for (const [key, file] of Object.entries(value.deliverables)) lines.push(`- ${key}: ${file}`)
   }
   if (value.stats) lines.push('', `Scene: ${value.stats.objectCount ?? '?'} objects, ${value.stats.meshCount ?? '?'} meshes, ${value.stats.vertexCount ?? '?'} vertices, ${value.stats.triangleCount ?? '?'} triangles, ${value.stats.materialCount ?? '?'} materials.`)
+  if (value.glbReadback?.ok) lines.push(`GLB readback: glTF ${value.glbReadback.version}; ${value.glbReadback.sceneCount} scene(s), ${value.glbReadback.nodeCount} node(s), ${value.glbReadback.meshCount} mesh(es), ${value.glbReadback.primitiveCount} primitive(s), ${value.glbReadback.triangleCount} triangles, ${value.glbReadback.materialCount} material(s).`)
   if (value.warnings?.length) lines.push('', ...listBlock('Warnings', value.warnings))
   if (value.logPath) lines.push(`Log: ${value.logPath}`)
   if (value.logTail && value.ok === false) lines.push('', 'Log tail:', '```', String(value.logTail).trim(), '```')
@@ -146,6 +150,7 @@ function timelineDataFor(kind, result) {
   if (kind === 'build' || kind === 'render') {
     if (result.engine) data.engine = result.engine
     if (result.engineId) data.engineId = result.engineId
+    if (result.lookdev === true) data.lookdev = true
     if (Array.isArray(result.renders)) data.viewCount = result.renders.length
     if (isRecord(result.stats)) {
       if (result.stats.objectCount !== undefined) data.objectCount = result.stats.objectCount
@@ -161,6 +166,7 @@ function timelineDataFor(kind, result) {
   if (kind === 'export' && isRecord(result.deliverables)) {
     data.glb = result.deliverables.glb
     data.report = result.deliverables.report
+    if (result.glbReadback?.ok === true) data.glbReadbackOk = true
   }
   return Object.keys(data).length > 0 ? data : undefined
 }
@@ -265,7 +271,7 @@ export function createTools(config) {
 
   const runTool = defineTool({
     name: 'blender_anything_run',
-    description: 'Run the Blender toolchain for a project. doctor checks Blender, Python, Pillow, NumPy, ffmpeg/ffprobe (preferred video decoder), OpenCV fallback, and bundled scripts. build runs build.py headlessly in Blender from an empty scene, saves scene.blend, then inspects and renders preview views. render re-renders the saved scene. export writes <slug>.blend, <slug>.glb, manifest.json and REPORT.md to deliverables/. build and render accept engine: workbench (default; material viewport colours) or eevee (scene materials, textures, world and lights; a temporary world is added when the scene has no world, and temporary key/fill/rim sun lights when it has no light objects). Build failures are returned as ok:false with the log path and tail, not as thrown tool errors.',
+    description: 'Run the Blender toolchain for a project. doctor checks Blender, Python, Pillow, NumPy, ffmpeg/ffprobe (preferred video decoder), OpenCV fallback, and bundled scripts. build runs build.py headlessly in Blender from an empty scene, saves scene.blend, then inspects and renders preview views. render re-renders the saved scene. export writes <slug>.blend, <slug>.glb, manifest.json and REPORT.md to deliverables/. build and render accept engine: workbench (default; material viewport colours) or eevee (scene materials, textures, world and lights; a temporary world is added when the scene has no world, and temporary key/fill/rim sun lights when it has no light objects). Pass lookdev: true for a temporary studio lookdev rig (three area lights scaled to the object, neutral world/floor, EEVEE/AgX; scene lights and world are hidden for that render only). Build failures are returned as ok:false with the log path and tail, not as thrown tool errors.',
     parameters: {
       action: { type: 'string', enum: ['doctor', 'build', 'render', 'export'], required: true, description: 'Which operation to run.' },
       project_dir: { type: 'string', description: 'Absolute project directory. Required for build, render and export; optional for doctor.' },
@@ -274,6 +280,7 @@ export function createTools(config) {
       views: { type: 'array', items: { type: 'string', enum: [...VIEWS] }, description: 'Preview views: front, right, back, left, top, iso, iso_back. Default comes from plugin config (front, right, back, iso).' },
       size: { type: 'integer', description: 'Render resolution in pixels (square, 256-2048). Default from plugin config (800).' },
       engine: { type: 'string', enum: [...RENDER_ENGINES], description: 'build and render only: preview render engine. workbench (default) shades material viewport colours; eevee renders scene materials, textures, world and lights and adds a temporary world and/or key, fill and rim sun lights only when the scene lacks them. Default from plugin config (workbench).' },
+      lookdev: { type: 'boolean', description: 'build and render only: use the temporary lookdev studio rig instead of the scene lighting — three area lights scaled to the object, a neutral studio world and a ground plane, rendered with EEVEE/AgX. The scene lights/world are hidden during the render only; nothing is saved. Default from plugin config (false).' },
       timeout_ms: { type: 'integer', description: 'build only: override the Blender timeout from plugin config (1000-3600000 ms).' },
       basename: { type: 'string', description: 'export only: output file basename without extension. Default derives from the project title.' },
     },
@@ -284,10 +291,10 @@ export function createTools(config) {
       }
       const projectDir = requireProjectDir(args)
       if (args.action === 'build') {
-        return await withTimeline(projectDir, 'build', () => buildAction({ rawProjectDir: projectDir, script: args.script, autoRender: args.auto_render !== false, views: args.views, size: args.size, engine: args.engine, timeoutMs: args.timeout_ms, config, signal: exec.signal }))
+        return await withTimeline(projectDir, 'build', () => buildAction({ rawProjectDir: projectDir, script: args.script, autoRender: args.auto_render !== false, views: args.views, size: args.size, engine: args.engine, lookdev: args.lookdev, timeoutMs: args.timeout_ms, config, signal: exec.signal }))
       }
       if (args.action === 'render') {
-        return await withTimeline(projectDir, 'render', () => renderAction({ rawProjectDir: projectDir, views: args.views, size: args.size, engine: args.engine, config, signal: exec.signal }))
+        return await withTimeline(projectDir, 'render', () => renderAction({ rawProjectDir: projectDir, views: args.views, size: args.size, engine: args.engine, lookdev: args.lookdev, config, signal: exec.signal }))
       }
       if (args.action === 'export') {
         return await withTimeline(projectDir, 'export', () => exportAction({ rawProjectDir: projectDir, basename: args.basename, config, signal: exec.signal }))

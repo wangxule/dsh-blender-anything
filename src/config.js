@@ -14,6 +14,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   renderSize: 800,
   renderViews: Object.freeze(['front', 'right', 'back', 'iso']),
   renderEngine: 'workbench',
+  renderLookdev: false,
 })
 
 function asRecord(value) {
@@ -43,6 +44,15 @@ function readNumber(input, key, fallback, min, max) {
   if (value === undefined) return fallback
   if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
     throw new Error(`Config ${key} must be a number between ${min} and ${max}; got ${JSON.stringify(value)}`)
+  }
+  return value
+}
+
+function readBoolean(input, key, fallback) {
+  const value = input[key]
+  if (value === undefined) return fallback
+  if (typeof value !== 'boolean') {
+    throw new Error(`Config ${key} must be a boolean; got ${JSON.stringify(value)}`)
   }
   return value
 }
@@ -86,5 +96,6 @@ export function normalizeConfig(raw) {
     renderSize: readInt(input, 'renderSize', DEFAULT_CONFIG.renderSize, 256, 2048),
     renderViews: [...new Set(renderViews)],
     renderEngine: readEnum(input, 'renderEngine', DEFAULT_CONFIG.renderEngine, RENDER_ENGINES),
+    renderLookdev: readBoolean(input, 'renderLookdev', DEFAULT_CONFIG.renderLookdev),
   }
 }

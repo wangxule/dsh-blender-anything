@@ -6,6 +6,7 @@ Use this after every build, not only at the end. The goal is to correct the most
 
 - `renders/iter-NN/` contains the views you asked for (default `front`, `right`, `back`, `iso`). Use `read_image` on each you need. Start with `iso` for overall form, then front/right for proportions.
 - The previews are orthographic and auto-framed: Workbench by default, or EEVEE with `engine: "eevee"`. They are not the reference camera and not a beauty render. Compare structure, proportions, count and colour — not camera perspective.
+- After the QA form is right, you can request a beauty check with `lookdev: true` on `render`: three temporary area lights, neutral world/floor, EEVEE + AgX. It is a look preview for surface/material reads, never evidence for geometry; scene lights/world are bypassed only for that render.
 - Check obvious defects first: missing objects, extra objects, floating parts, wrong ground contact, inverted orientation, wrong material colour, clipping.
 
 ## 2. Make a comparison sheet

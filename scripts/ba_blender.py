@@ -101,6 +101,7 @@ def _build_parser():
     render.add_argument("--views", default="front,right,back,iso", help="Comma-separated view names")
     render.add_argument("--size", type=int, default=800, help="Square output size in pixels")
     render.add_argument("--engine", default="workbench", help="Render engine: workbench (default) or eevee")
+    render.add_argument("--lookdev", action="store_true", help="Use the temporary studio lookdev rig (implies EEVEE; scene lights/world are bypassed for this render)")
     render.add_argument("--prefix", default="", help="Filename prefix for rendered views")
 
     export = sub.add_parser("export", help="Export the scene as a self-contained GLB")
@@ -938,6 +939,212 @@ def _prepare_eevee_lighting(scene, warnings):
     return temporary_world, temporary_lights, lighting
 
 
+
+
+# ---------------------------------------------------------------------------
+# Optional lookdev studio rig (temporary; never saved into the .blend)
+# ---------------------------------------------------------------------------
+
+LOOKDEV_REFERENCE_RADIUS = 0.23
+LOOKDEV_WORLD_COLOR = (0.035, 0.042, 0.055)
+LOOKDEV_WORLD_STRENGTH = 0.65
+LOOKDEV_FLOOR_COLOR = (0.08, 0.085, 0.095, 1.0)
+LOOKDEV_FLOOR_ROUGHNESS = 0.72
+# name, right, up, back offsets (in half-diagonal units), base energy W at the
+# reference radius, colour, light-size factor (also half-diagonal units).
+LOOKDEV_LIGHTS = (
+    ("_BA_Lookdev_Key", -1.5, 1.6, 2.4, 24.0, (1.0, 0.93, 0.84), 1.5),
+    ("_BA_Lookdev_Fill", 1.9, 0.6, 2.2, 7.0, (0.80, 0.88, 1.0), 1.8),
+    ("_BA_Lookdev_Rim", 0.9, 1.9, -2.2, 20.0, (1.0, 0.93, 0.84), 1.0),
+)
+
+
+def _configure_lookdev_world(world, warnings):
+    """Plain neutral studio world for the lookdev preset."""
+    try:
+        world.use_nodes = True
+        node_tree = getattr(world, "node_tree", None)
+        if node_tree is not None:
+            background = _find_shader_node(node_tree, "ShaderNodeBackground", "BACKGROUND")
+            if background is not None:
+                background.inputs[0].default_value = LOOKDEV_WORLD_COLOR + (1.0,)
+                background.inputs[1].default_value = LOOKDEV_WORLD_STRENGTH
+                return
+    except Exception as exc:
+        warnings.append("Could not configure the lookdev world: %s" % exc)
+    try:
+        world.color = LOOKDEV_WORLD_COLOR
+    except Exception:
+        pass
+
+
+def _create_lookdev_floor(scene, center, bounds, half_diag, warnings):
+    """Large neutral ground plane that receives the studio lights and shadows."""
+    try:
+        min_z = float(bounds["min"][2]) if bounds else float(center.z - half_diag)
+        z = min_z - max(0.0005, half_diag * 0.003)
+        extent = max(1.0, half_diag * 18.0)
+        mesh = bpy.data.meshes.new("_BA_Lookdev_FloorMesh")
+        mesh.from_pydata(
+            [
+                (center.x - extent, center.y - extent, z),
+                (center.x + extent, center.y - extent, z),
+                (center.x + extent, center.y + extent, z),
+                (center.x - extent, center.y + extent, z),
+            ],
+            [],
+            [(0, 1, 2, 3)],
+        )
+        mesh.update()
+        material = bpy.data.materials.new("_BA_Lookdev_FloorMat")
+        material.use_nodes = True
+        node_tree = getattr(material, "node_tree", None)
+        if node_tree is not None:
+            principled = _find_shader_node(node_tree, "ShaderNodeBsdfPrincipled", "BSDF_PRINCIPLED")
+            if principled is not None:
+                base = principled.inputs.get("Base Color")
+                if base is not None:
+                    base.default_value = LOOKDEV_FLOOR_COLOR
+                roughness = principled.inputs.get("Roughness")
+                if roughness is not None:
+                    roughness.default_value = LOOKDEV_FLOOR_ROUGHNESS
+        mesh.materials.append(material)
+        obj = bpy.data.objects.new("_BA_Lookdev_Floor", mesh)
+        scene.collection.objects.link(obj)
+        return obj, mesh, material
+    except Exception as exc:
+        warnings.append("Could not create the lookdev floor: %s" % exc)
+        return None, None, None
+
+
+def _prepare_lookdev_rig(scene, center, half_diag, bounds, warnings):
+    """Temporarily replace scene lighting with a neutral three-light studio rig.
+
+    Returns a dict with the temporary objects and a report; the caller restores
+    hidden scene lights and removes every temporary datablock after rendering.
+    The scene and its .blend are never saved from a render.
+    """
+    scene_light_count = 0
+    hidden_lights = []
+    for obj in scene.objects:
+        try:
+            if obj.type == "LIGHT" and not bool(obj.hide_render):
+                scene_light_count += 1
+                obj.hide_render = True
+                hidden_lights.append(obj)
+        except Exception:
+            continue
+    had_scene_world = scene.world is not None
+    world = bpy.data.worlds.new("_BA_Lookdev_World")
+    _configure_lookdev_world(world, warnings)
+    scene.world = world
+
+    scale = max(0.05, float(half_diag) / LOOKDEV_REFERENCE_RADIUS)
+    lights = []
+    light_report = []
+    for name, dx, dy, dz, base_energy, colour, size_factor in LOOKDEV_LIGHTS:
+        try:
+            light_data = bpy.data.lights.new(name, type="AREA")
+            light_data.energy = base_energy * (scale ** 2)
+            light_data.color = colour
+            light_data.size = max(0.02, float(half_diag) * size_factor)
+            try:
+                light_data.shape = "DISK"
+            except Exception:
+                pass
+            try:
+                light_data.use_shadow = True
+            except Exception:
+                pass
+            light_obj = bpy.data.objects.new(name, light_data)
+            scene.collection.objects.link(light_obj)
+            lights.append(light_obj)
+            light_report.append(
+                {
+                    "name": name,
+                    "energy": round(float(light_data.energy), 4),
+                    "size": round(float(light_data.size), 4),
+                    "color": list(colour),
+                }
+            )
+        except Exception as exc:
+            warnings.append("Could not create lookdev light %s: %s" % (name, exc))
+
+    floor_obj, floor_mesh, floor_material = _create_lookdev_floor(scene, center, bounds, half_diag, warnings)
+    lighting = {
+        "sceneWorld": had_scene_world,
+        "sceneLightCount": scene_light_count,
+        "temporaryWorld": True,
+        "temporaryLights": [obj.name for obj in lights],
+        "lookdev": {
+            "enabled": True,
+            "bypassedSceneWorld": had_scene_world,
+            "bypassedSceneLightCount": scene_light_count,
+            "worldColor": list(LOOKDEV_WORLD_COLOR),
+            "worldStrength": LOOKDEV_WORLD_STRENGTH,
+            "backdrop": floor_obj is not None,
+            "lights": light_report,
+        },
+    }
+    return {
+        "world": world,
+        "lights": lights,
+        "hiddenLights": hidden_lights,
+        "floor": (floor_obj, floor_mesh, floor_material),
+        "lighting": lighting,
+    }
+
+
+def _place_lookdev_lights(lights, center, right, up, back, half_diag):
+    """Aim the three area lights relative to the current view's camera basis."""
+    for light_obj, spec in zip(lights, LOOKDEV_LIGHTS):
+        _, dx, dy, dz, _energy, _colour, _size = spec
+        position = center + right * (dx * half_diag) + up * (dy * half_diag) + back * (dz * half_diag)
+        try:
+            light_obj.location = position
+            light_obj.rotation_euler = (center - position).to_track_quat("-Z", "Y").to_euler()
+        except Exception:
+            pass
+
+
+def _remove_lookdev_rig(rig, scene, previous_world):
+    """Restore scene lights/world and remove the temporary lookdev rig."""
+    if not rig:
+        return
+    try:
+        for obj in rig.get("hiddenLights", []):
+            try:
+                obj.hide_render = False
+            except Exception:
+                pass
+    except Exception:
+        pass
+    try:
+        scene.world = previous_world
+    except Exception:
+        pass
+    floor_obj, floor_mesh, floor_material = rig.get("floor", (None, None, None))
+    if floor_obj is not None:
+        try:
+            bpy.data.objects.remove(floor_obj, do_unlink=True)
+        except Exception:
+            pass
+    if floor_mesh is not None:
+        try:
+            bpy.data.meshes.remove(floor_mesh)
+        except Exception:
+            pass
+    if floor_material is not None:
+        try:
+            bpy.data.materials.remove(floor_material)
+        except Exception:
+            pass
+    try:
+        bpy.data.worlds.remove(rig["world"])
+    except Exception:
+        pass
+
+
 def _png_dimensions(path):
     """Read (width, height) from a PNG IHDR chunk without decoding pixels."""
     try:
@@ -965,6 +1172,10 @@ def action_render(args, started):
         engine_id = "BLENDER_EEVEE"
     else:
         raise CliError("Unsupported --engine %r. Supported: workbench, eevee" % args.engine)
+    lookdev_enabled = bool(getattr(args, "lookdev", False))
+    if lookdev_enabled:
+        engine_arg = "eevee"
+        engine_id = "BLENDER_EEVEE"
 
     requested_views = _parse_views(args.views)
     prefix = args.prefix or ""
@@ -1000,6 +1211,7 @@ def action_render(args, started):
     temporary_world = None
     temporary_lights = []
     lighting = None
+    lookdev_rig = None
     camera_data = None
     camera_obj = None
     views = []
@@ -1009,7 +1221,13 @@ def action_render(args, started):
             _apply_preview_colors(warnings)
         else:
             _configure_eevee(scene, size, warnings)
-            temporary_world, temporary_lights, lighting = _prepare_eevee_lighting(scene, warnings)
+            if lookdev_enabled:
+                lookdev_rig = _prepare_lookdev_rig(scene, center, half_diag, bounds, warnings)
+                temporary_world = lookdev_rig["world"]
+                temporary_lights = lookdev_rig["lights"]
+                lighting = lookdev_rig["lighting"]
+            else:
+                temporary_world, temporary_lights, lighting = _prepare_eevee_lighting(scene, warnings)
 
         camera_data = bpy.data.cameras.new("_BA_QA_Camera")
         camera_obj = bpy.data.objects.new("_BA_QA_Camera", camera_data)
@@ -1026,6 +1244,9 @@ def action_render(args, started):
             right = basis.col[0]
             up = basis.col[1]
             back = basis.col[2]
+
+            if lookdev_rig is not None:
+                _place_lookdev_lights(lookdev_rig["lights"], center, right, up, back, half_diag)
 
             us = [(corner - center).dot(right) for corner in corners]
             vs = [(corner - center).dot(up) for corner in corners]
@@ -1088,6 +1309,28 @@ def action_render(args, started):
                 bpy.data.cameras.remove(camera_data)
             except Exception:
                 pass
+        if lookdev_rig is not None:
+            for obj in lookdev_rig.get("hiddenLights", []):
+                try:
+                    obj.hide_render = False
+                except Exception:
+                    pass
+            floor_obj, floor_mesh, floor_material = lookdev_rig.get("floor", (None, None, None))
+            if floor_obj is not None:
+                try:
+                    bpy.data.objects.remove(floor_obj, do_unlink=True)
+                except Exception:
+                    pass
+            if floor_mesh is not None:
+                try:
+                    bpy.data.meshes.remove(floor_mesh)
+                except Exception:
+                    pass
+            if floor_material is not None:
+                try:
+                    bpy.data.materials.remove(floor_material)
+                except Exception:
+                    pass
         for light_obj in temporary_lights:
             try:
                 light_data = light_obj.data
@@ -1116,6 +1359,7 @@ def action_render(args, started):
         "size": size,
         "outdir": outdir,
         "prefix": prefix,
+        "lookdev": lookdev_enabled,
         "durationMs": duration_ms,
         "warnings": warnings,
     }
@@ -1130,6 +1374,7 @@ def action_render(args, started):
         "views": views,
         "stats": stats,
         "engine": engine_id,
+        "lookdev": lookdev_enabled,
         "durationMs": duration_ms,
         "warnings": warnings,
     }

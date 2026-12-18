@@ -36,6 +36,7 @@ export const Config = Schema
       renderSize: Schema.number().min(256).max(2048).default(DEFAULT_CONFIG.renderSize).description('Square preview render size in pixels.'),
       renderViews: Schema.array(Schema.string()).default([...DEFAULT_CONFIG.renderViews]).description(`Default preview views: ${VIEWS.join(', ')}.`),
       renderEngine: Schema.string().pattern(/^(workbench|eevee)$/).default(DEFAULT_CONFIG.renderEngine).description('Preview render engine: workbench (material viewport colours, default) or eevee (scene materials, textures, world and lights).'),
+      renderLookdev: Schema.boolean().default(DEFAULT_CONFIG.renderLookdev).description('Default lookdev studio rig: temporary three-point area lights, neutral world and floor; implies EEVEE for that render.'),
     })
   : undefined
 

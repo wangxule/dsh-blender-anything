@@ -1,6 +1,6 @@
 {
   "name": "dsh-blender-anything",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Reference-driven Blender modeling for DeepSeek Harness: turn videos, photos, and high-resolution stills into a reviewed scene plan, a Blender model, and comparison renders.",
   "license": "MIT",
   "author": "wangxule (https://github.com/wangxule)",

@@ -9,6 +9,7 @@ import { parseBaResult, tailText, formatDuration, nowIso, slugifyTitle, isRecord
 import { ensureProjectDir, loadProject, saveProject, readPlan, readReference, projectPaths, iterationLabel } from './project.js'
 import { requireRuntime, scriptPath, doctor as environmentDoctor } from './runtime.js'
 import { planStats, renderPlanMarkdown } from './plan.js'
+import { readGlbReadback } from './glb.js'
 
 function newRunId(prefix) {
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
@@ -49,6 +50,13 @@ export function validateEngine(engine, fallback) {
   return value
 }
 
+/** Resolve the optional lookdev override against config.renderLookdev. */
+export function validateLookdev(lookdev, fallback) {
+  const value = lookdev === undefined ? fallback : lookdev
+  if (typeof value !== 'boolean') throw new Error(`lookdev must be a boolean; got ${JSON.stringify(value)}`)
+  return value
+}
+
 function statsFromReport(report) {
   return isRecord(report?.stats) ? report.stats : null
 }
@@ -66,11 +74,12 @@ export async function doctorAction(config, options = {}) {
   return { ...result, action: 'doctor', ...(projectDir ? { projectDir } : {}) }
 }
 
-async function renderSceneInternal({ projectDir, project, blendFile, views, size, iteration, engine, config, signal, logPath }) {
+async function renderSceneInternal({ projectDir, project, blendFile, views, size, iteration, engine, lookdev = false, config, signal, logPath }) {
   const runtime = await requireRuntime(config, projectDir, signal)
   const renderDir = path.join(projectPaths(projectDir).rendersDir, iterationLabel(iteration))
   await mkdir(renderDir, { recursive: true })
   const args = ['-b', '--factory-startup', blendFile, '--python-exit-code', '1', '-P', scriptPath('ba_blender.py'), '--', 'render', '--outdir', renderDir, '--views', views.join(','), '--size', String(size), '--engine', engine]
+  if (lookdev) args.push('--lookdev')
   const started = Date.now()
   const proc = await runProcess({ command: runtime.blender, args, cwd: projectDir, env: { BA_PROJECT_DIR: projectDir }, timeoutMs: config.blenderTimeoutSeconds * 1000, signal, logPath })
   if (proc.aborted) throw signal?.reason ?? new Error('Aborted')
@@ -91,6 +100,7 @@ async function renderSceneInternal({ projectDir, project, blendFile, views, size
     renders: rendered,
     report,
     engineId: isRecord(report) ? (report.engine ?? null) : null,
+    lookdev: isRecord(report) ? report.lookdev === true : false,
     stats: statsFromReport(report),
     warnings,
     logPath,
@@ -103,7 +113,7 @@ async function renderSceneInternal({ projectDir, project, blendFile, views, size
 }
 
 export async function buildAction(options) {
-  const { rawProjectDir, script = 'build.py', autoRender = true, views, size, engine, timeoutMs, config, signal } = options
+  const { rawProjectDir, script = 'build.py', autoRender = true, views, size, engine, lookdev, timeoutMs, config, signal } = options
   const projectDir = await ensureProjectDir(rawProjectDir)
   const project = await loadProject(projectDir)
   if (!project) throw new Error(`No project.json in ${projectDir}. Call blender_anything_ingest first to create the project.`)
@@ -121,7 +131,9 @@ export async function buildAction(options) {
   const scriptSnapshot = path.relative(projectDir, scriptSnapshotPath).split(path.sep).join('/')
   const effectiveViews = validateViews(views, config.renderViews)
   const effectiveSize = validateSize(size, config.renderSize)
-  const effectiveEngine = validateEngine(engine, config.renderEngine)
+  const requestedEngine = validateEngine(engine, config.renderEngine)
+  const useLookdev = validateLookdev(lookdev, config.renderLookdev)
+  const effectiveEngine = useLookdev ? 'eevee' : requestedEngine
   const timeoutSeconds = timeoutMs === undefined ? config.blenderTimeoutSeconds : Math.ceil(timeoutMs / 1000)
   if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 3600) throw new Error('timeout_ms must be between 1000 and 3600000')
   const args = ['-b', '--factory-startup', '--python-exit-code', '1', '-P', scriptPath('ba_blender.py'), '--', 'build', '--script', scriptFile, '--scene', paths.sceneBlend, '--project-dir', projectDir]
@@ -135,7 +147,7 @@ export async function buildAction(options) {
   let renderResult = null
   if (buildOk && autoRender) {
     renderResult = await renderSceneInternal({
-      projectDir, project, blendFile: paths.sceneBlend, views: effectiveViews, size: effectiveSize, engine: effectiveEngine,
+      projectDir, project, blendFile: paths.sceneBlend, views: effectiveViews, size: effectiveSize, engine: effectiveEngine, lookdev: useLookdev,
       iteration: nextIteration, config, signal, logPath: path.join(runDir, 'render.log'),
     })
     warnings.push(...renderResult.warnings)
@@ -153,6 +165,7 @@ export async function buildAction(options) {
     stats,
     engine: effectiveEngine,
     engineId: renderResult?.engineId ?? null,
+    lookdev: useLookdev,
     warnings,
   }
   if (buildOk) {
@@ -171,13 +184,14 @@ export async function buildAction(options) {
       exitCode: proc.exitCode, timedOut: proc.timedOut, durationMs,
       logPath, logTail: tailText((proc.stdout || '') + '\n' + (proc.stderr || ''), 3500),
       scenePath: paths.sceneBlend, renderDir: null, reportPath: null, renders: [], stats: null, warnings,
-      engine: effectiveEngine, engineId: null,
+      engine: effectiveEngine, engineId: null, lookdev: useLookdev,
       nextSteps: [`Read the build log at ${logPath} for the traceback.`, 'Fix build.py, then call blender_anything_run action=build again.'],
     }
   }
   const statsText = stats ? ` ${stats.objectCount} objects, ${stats.triangleCount} triangles.` : ''
   const audit = stats && isRecord(stats.meshAudit) ? stats.meshAudit : null
   const auditText = audit ? (audit.ok ? ' Mesh QA clean.' : ` Mesh QA: ${Array.isArray(audit.warnings) ? audit.warnings.length : 0} warning(s).`) : ''
+  const lookdevText = useLookdev && renderResult?.ok ? ' Lookdev studio rig used (temporary).' : ''
   const renderText = renderResult && renderResult.ok ? ` Rendered ${renderResult.renders.length} view(s) to ${renderResult.renderDir}.` : (autoRender ? ' Preview render did not complete; see warnings.' : ' Automatic preview render was skipped.')
   const nextSteps = []
   if (audit && audit.ok === false) nextSteps.push('Review the meshAudit warnings (non-manifold edges, degenerate faces, loose vertices, materials, negative scale) and fix build.py before export.')
@@ -189,14 +203,14 @@ export async function buildAction(options) {
   }
   return {
     ok: true, action: 'build', projectDir, runId, iteration: nextIteration, script: scriptFile, scriptSha256, scriptSnapshot: scriptSnapshotPath,
-    summary: `Build iteration ${nextIteration} succeeded in ${formatDuration(durationMs)}.${statsText}${auditText}${renderText}`,
+    summary: `Build iteration ${nextIteration} succeeded in ${formatDuration(durationMs)}.${statsText}${auditText}${renderText}${lookdevText}`,
     exitCode: proc.exitCode, timedOut: false, durationMs, logPath,
     scenePath: paths.sceneBlend,
     renderDir: renderResult?.renderDir || null,
     reportPath: renderResult?.reportPath || null,
     renders: renderResult?.renders?.map((r) => r.path) || [],
     stats, warnings, nextSteps,
-    engine: effectiveEngine, engineId: renderResult?.engineId ?? null,
+    engine: effectiveEngine, engineId: renderResult?.engineId ?? null, lookdev: useLookdev,
   }
 }
 
@@ -210,19 +224,21 @@ async function writeTextJson(filePath, value) {
 }
 
 export async function renderAction(options) {
-  const { rawProjectDir, blend, views, size, iteration, engine, config, signal } = options
+  const { rawProjectDir, blend, views, size, iteration, engine, lookdev, config, signal } = options
   const projectDir = await ensureProjectDir(rawProjectDir)
   const project = await loadProject(projectDir)
   const paths = projectPaths(projectDir)
   const blendFile = resolveProjectFile(projectDir, blend, { fallback: 'scene.blend', mustExist: true })
   const effectiveViews = validateViews(views, config.renderViews)
   const effectiveSize = validateSize(size, config.renderSize)
-  const effectiveEngine = validateEngine(engine, config.renderEngine)
+  const requestedEngine = validateEngine(engine, config.renderEngine)
+  const useLookdev = validateLookdev(lookdev, config.renderLookdev)
+  const effectiveEngine = useLookdev ? 'eevee' : requestedEngine
   const chosenIteration = iteration === undefined ? Math.max(1, Number.isInteger(project?.iteration) ? project.iteration : 1) : iteration
   if (!Number.isInteger(chosenIteration) || chosenIteration < 1 || chosenIteration > 999) throw new Error('iteration must be an integer between 1 and 999')
   const runId = newRunId('render')
   const logPath = path.join(paths.runsDir, runId, 'render.log')
-  const result = await renderSceneInternal({ projectDir, project, blendFile, views: effectiveViews, size: effectiveSize, engine: effectiveEngine, iteration: chosenIteration, config, signal, logPath })
+  const result = await renderSceneInternal({ projectDir, project, blendFile, views: effectiveViews, size: effectiveSize, engine: effectiveEngine, lookdev: useLookdev, iteration: chosenIteration, config, signal, logPath })
   if (project && project.latestBuild && project.latestBuild.iteration === chosenIteration && result.ok) {
     project.latestBuild.renderDir = path.relative(projectDir, result.renderDir).split(path.sep).join('/')
     project.latestBuild.reportPath = path.relative(projectDir, result.reportPath).split(path.sep).join('/')
@@ -230,6 +246,7 @@ export async function renderAction(options) {
     if (result.stats) project.latestBuild.stats = result.stats
     project.latestBuild.engine = effectiveEngine
     project.latestBuild.engineId = result.engineId
+    project.latestBuild.lookdev = useLookdev
     await saveProject(projectDir, project)
   }
   await writeRunSummary(path.dirname(logPath), { action: 'render', ok: result.ok, runId, iteration: chosenIteration, at: nowIso(), engine: effectiveEngine, engineId: result.engineId, renders: result.renders.map((r) => r.path), logPath })
@@ -240,16 +257,16 @@ export async function renderAction(options) {
       exitCode: result.exitCode, timedOut: result.timedOut, durationMs: result.durationMs,
       renderDir: result.renderDir, reportPath: null, renders: [], stats: null, warnings: result.warnings,
       logTail: result.logTail, nextSteps: [`Read ${logPath} for details.`, 'Fix the scene and call blender_anything_run action=render again.'],
-      engine: effectiveEngine, engineId: null,
+      engine: effectiveEngine, engineId: null, lookdev: useLookdev,
     }
   }
   return {
     ok: true, action: 'render', projectDir, runId, iteration: chosenIteration, logPath,
-    summary: `Rendered ${result.renders.length} view(s) for iteration ${chosenIteration} in ${formatDuration(result.durationMs)} to ${result.renderDir}.`,
+    summary: `Rendered ${result.renders.length} view(s) for iteration ${chosenIteration} in ${formatDuration(result.durationMs)} to ${result.renderDir}.` + (useLookdev ? ' Lookdev studio rig used (temporary).' : ''),
     exitCode: result.exitCode, timedOut: false, durationMs: result.durationMs,
     renderDir: result.renderDir, reportPath: result.reportPath, renders: result.renders.map((r) => r.path), stats: result.stats,
     warnings: result.warnings,
-    engine: effectiveEngine, engineId: result.engineId,
+    engine: effectiveEngine, engineId: result.engineId, lookdev: useLookdev,
     nextSteps: [`Inspect the renders with read_image: ${result.renders.map((r) => r.path).join(', ')}`, 'Call blender_anything_review action=compare to compare them with the reference.'],
   }
 }
@@ -259,7 +276,7 @@ function evidenceSummary(plan) {
   return { ...planStats(plan), scale: { status: plan.scale?.status || 'unknown', basis: plan.scale?.basis || null } }
 }
 
-function buildDeliveryReport({ title, slug, blendName, glbName, stats, plan, reference, warnings }) {
+function buildDeliveryReport({ title, slug, blendName, glbName, stats, plan, reference, warnings, glbReadback }) {
   const lines = []
   lines.push(`# ${title}`)
   lines.push('')
@@ -286,6 +303,14 @@ function buildDeliveryReport({ title, slug, blendName, glbName, stats, plan, ref
     lines.push('Scene statistics were not available at export time.')
   }
   lines.push('')
+  if (glbReadback?.ok) {
+    lines.push('## GLB readback')
+    lines.push('')
+    lines.push(`- Container: glTF ${glbReadback.version}; generator: ${glbReadback.generator || 'unknown'}`)
+    lines.push(`- Scenes: ${glbReadback.sceneCount}; nodes: ${glbReadback.nodeCount}; meshes: ${glbReadback.meshCount}; primitives: ${glbReadback.primitiveCount}; indexed triangles: ${glbReadback.triangleCount}`)
+    lines.push(`- Materials: ${glbReadback.materialCount}; textures: ${glbReadback.textureCount}; images: ${glbReadback.imageCount}; binary payload: ${glbReadback.binBytes} bytes`)
+    lines.push('')
+  }
   if (reference) {
     const count = Array.isArray(reference.sources) ? reference.sources.length : 0
     lines.push(`## Reference inputs`)
@@ -344,6 +369,16 @@ export async function exportAction(options) {
   const glbBytes = (await stat(glbTarget)).size
   const blendBytes = (await stat(blendTarget)).size
   const stats = parsed?.stats || project.latestBuild?.stats || null
+  const glbReadback = readGlbReadback(await readFile(glbTarget))
+  if (!glbReadback.ok) {
+    warnings.push(`GLB readback failed: ${glbReadback.error}`)
+  } else {
+    for (const warning of glbReadback.warnings || []) warnings.push(`GLB readback: ${warning}`)
+    if (glbReadback.sceneCount < 1) warnings.push('GLB readback found no scene.')
+    if (glbReadback.meshCount < 1) warnings.push('GLB readback found no meshes.')
+    if (Number(stats?.meshCount) > 0 && glbReadback.meshCount < stats.meshCount) warnings.push(`GLB readback meshCount ${glbReadback.meshCount} is below build meshCount ${stats.meshCount}.`)
+    if (Number(stats?.triangleCount) > 0 && glbReadback.triangleCount < stats.triangleCount) warnings.push(`GLB readback triangleCount ${glbReadback.triangleCount} is below build triangleCount ${stats.triangleCount}.`)
+  }
   if (!plan) warnings.push('No saved plan.json was present at export time; evidence traceability is missing.')
   if (!project.latestReview) warnings.push('No comparison review sheet was saved for this project.')
   if (!project.latestBuild || project.latestBuild.ok !== true) warnings.push('No successful build is recorded in project.json.')
@@ -360,11 +395,12 @@ export async function exportAction(options) {
     scale: plan?.scale || null,
     evidenceSummary: evidenceSummary(plan),
     references: reference ? { sources: reference.sources?.map((s) => ({ id: s.id, type: s.type, name: s.name, width: s.width, height: s.height, ...(s.highResolution !== undefined ? { highResolution: s.highResolution } : {}), ...(s.durationSeconds !== undefined ? { durationSeconds: s.durationSeconds } : {}) })) || [], summary: reference.summary || null } : null,
+    glbReadback,
     warnings,
   }
   const { writeJsonFile, writeTextFile } = await import('./util.js')
   await writeJsonFile(manifestTarget, manifest)
-  await writeTextFile(reportTarget, buildDeliveryReport({ title: project.title, slug, blendName: `${slug}.blend`, glbName: `${slug}.glb`, stats, plan, reference, warnings }))
+  await writeTextFile(reportTarget, buildDeliveryReport({ title: project.title, slug, blendName: `${slug}.blend`, glbName: `${slug}.glb`, stats, plan, reference, warnings, glbReadback }))
   project.deliverables = {
     slug,
     blend: path.relative(projectDir, blendTarget).split(path.sep).join('/'),
@@ -374,6 +410,7 @@ export async function exportAction(options) {
     at: nowIso(),
     glbBytes,
     blendBytes,
+    glbReadback,
   }
   await saveProject(projectDir, project)
   await writeRunSummary(path.dirname(logPath), { action: 'export', ok: true, runId, at: nowIso(), glbPath: glbTarget, bytes: glbBytes, logPath })
@@ -383,7 +420,7 @@ export async function exportAction(options) {
     summary: `Exported ${slug}.glb (${sizeText}) and ${slug}.blend to ${paths.deliverablesDir}.`,
     durationMs: Date.now() - started, logPath,
     deliverables: { blend: blendTarget, glb: glbTarget, manifest: manifestTarget, report: reportTarget },
-    stats, warnings,
+    stats, glbReadback, warnings,
     nextSteps: [`Read ${reportTarget} for the evidence summary and limits.`, `The deliverables are ready in ${paths.deliverablesDir}.`],
   }
 }

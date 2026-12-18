@@ -842,6 +842,56 @@ class BlenderPipelineTests(unittest.TestCase):
         after = (dark_scene.stat().st_size, dark_scene.stat().st_mtime_ns)
         self.assertEqual(after, before, "EEVEE render modified the input .blend file")
 
+    def test_04d_lookdev_rig_bypasses_scene_lighting_and_restores_it(self):
+        outdir = self.tmp / "renders-lookdev"
+        proc = run_blender(
+            [
+                "-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "render",
+                "--outdir", str(outdir), "--views", "iso", "--size", "200",
+                "--engine", "workbench", "--lookdev",
+            ],
+            timeout=420,
+        )
+        result = self._expect_ok(proc, "render lookdev")
+        self.assertEqual(len(result_lines(proc.stdout)), 1, msg=diagnose(proc))
+        self.assertEqual(result["engine"], "BLENDER_EEVEE")
+        self.assertTrue(result["lookdev"])
+        report = json.loads((outdir / "report.json").read_text(encoding="utf-8"))
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["engine"], "BLENDER_EEVEE")
+        self.assertEqual(report["engineRequested"], "eevee")
+        self.assertTrue(report["lookdev"])
+        lighting = report["lighting"]
+        self.assertEqual(lighting["sceneLightCount"], 1)
+        self.assertFalse(lighting["sceneWorld"])
+        self.assertTrue(lighting["temporaryWorld"])
+        self.assertEqual(lighting["temporaryLights"], ["_BA_Lookdev_Key", "_BA_Lookdev_Fill", "_BA_Lookdev_Rim"])
+        lookdev = lighting["lookdev"]
+        self.assertTrue(lookdev["enabled"])
+        self.assertTrue(lookdev["backdrop"])
+        self.assertEqual(lookdev["bypassedSceneLightCount"], 1)
+        self.assertFalse(lookdev["bypassedSceneWorld"])
+        self.assertEqual(len(lookdev["lights"]), 3)
+        for light in lookdev["lights"]:
+            self.assertGreater(light["energy"], 0)
+            self.assertGreater(light["size"], 0)
+        self.assertEqual(len(result["views"]), 1)
+        image_path = Path(result["views"][0]["path"])
+        self.assertTrue(image_path.is_file())
+        self.assertGreater(image_path.stat().st_size, 1000)
+        image = analyze_png(image_path)
+        self.assertEqual((image["width"], image["height"]), (200, 200))
+        self.assertEqual(image["channels"], 3)
+        self.assertGreater(image["distinct_colors"], 30)
+        self.assertFalse(contains_negative_zero(result), "lookdev result must not contain -0.0")
+        self._assert_scene_untouched()
+        # The source scene keeps its own light/world state after the temporary rig.
+        inspect_proc = run_blender(["-b", str(self.scene_path), "-P", str(SCRIPT_PATH), "--", "inspect"])
+        inspect_result = self._expect_ok(inspect_proc, "inspect after lookdev render")
+        self.assertEqual(inspect_result["report"]["objectCount"], 4)
+        self.assertEqual([item["name"] for item in inspect_result["report"]["lights"]], ["FixtureLight"])
+        self.assertTrue(all(not item["name"].startswith("_BA_") for item in inspect_result["report"]["objects"]))
+
     def test_05_render_remaining_views_with_prefix(self):
         outdir = self.tmp / "renders-remaining"
         remaining = ["right", "back", "left", "top", "iso_back"]

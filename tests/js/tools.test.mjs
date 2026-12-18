@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createTools } from '../../src/tools.js'
 import { normalizeConfig } from '../../src/config.js'
 import { validateMaxVideoFrames, validateVideoSampleFps } from '../../src/media.js'
-import { validateEngine } from '../../src/blender.js'
+import { validateEngine, validateLookdev } from '../../src/blender.js'
 
 test('tool schemas expose max_video_frames and the engine enum', () => {
   const definitions = createTools(normalizeConfig({ renderEngine: 'eevee' }))
@@ -19,6 +19,10 @@ test('tool schemas expose max_video_frames and the engine enum', () => {
   assert.deepEqual(run.parameters.properties.engine.enum, ['workbench', 'eevee'])
   assert.match(run.description, /eevee/i)
   assert.match(run.parameters.properties.engine.description, /Default from plugin config/)
+  assert.equal(run.parameters.properties.lookdev.type, 'boolean')
+  assert.match(run.parameters.properties.lookdev.description, /lookdev studio rig/i)
+  assert.match(run.parameters.properties.lookdev.description, /EEVEE/)
+  assert.match(run.description, /lookdev/i)
 })
 
 test('validateMaxVideoFrames falls back to config and rejects out-of-range overrides', () => {
@@ -48,4 +52,13 @@ test('validateEngine resolves the engine override and falls back to config.rende
   assert.equal(validateEngine('workbench', 'eevee'), 'workbench')
   assert.throws(() => validateEngine('cycles', 'workbench'), /engine must be one of workbench, eevee/)
   assert.throws(() => validateEngine(null, 'workbench'), /engine must be one of/)
+})
+
+test('validateLookdev resolves the lookdev override and falls back to config.renderLookdev', () => {
+  assert.equal(validateLookdev(undefined, false), false)
+  assert.equal(validateLookdev(undefined, true), true)
+  assert.equal(validateLookdev(true, false), true)
+  assert.equal(validateLookdev(false, true), false)
+  assert.throws(() => validateLookdev('yes', false), /lookdev must be a boolean/)
+  assert.throws(() => validateLookdev(1, false), /lookdev must be a boolean/)
 })

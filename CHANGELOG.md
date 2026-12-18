@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.3] — 2026-12-18
+
+### Added
+
+- **Optional lookdev studio rig.** `build` / `render` accept `lookdev: true` (or config `renderLookdev: true`). The call switches to EEVEE + AgX and uses a temporary studio set-up: three AREA lights (key/fill/rim) scaled to the object and aimed from the current view, a neutral world and a large ground plane. Existing scene lights are hidden and the scene world is swapped only for that render; all temporaries are removed afterwards and `scene.blend` is never saved. `report.json` adds `lookdev` and `lighting.lookdev`; results and `latestBuild` carry `lookdev`; timeline records it. `lookdev` implies EEVEE and is a look preview, not evidence.
+- **Post-export GLB readback.** New dependency-free `src/glb.js` reads the GLB header and JSON/BIN chunks after export. `export` returns `glbReadback` (glTF version, generator, scene/node/mesh/primitive/triangle/material counts, accessors, bin bytes) and stores it in manifest, delivery report (`## GLB readback`) and `project.deliverables`. Readback failures or mesh/triangle counts below build stats become warnings, never export failures.
+- Tests: GLB reader (valid + invalid containers), `renderLookdev` config, `validateLookdev`, lookdev schema; a real-Blender lookdev test asserts the EEVEE override, bypass metadata, three temporary lights/backdrop and untouched scene; E2E checks the lookdev render (scene byte-identical) and GLB readback consistency.
+- Docs: README/usage/architecture/testing/tool reference/review checklist/SKILL/development-plan; `renderLookdev` config field; `glbReadback` and `lookdev` fields.
+
 ## [0.3.2] — 2026-12-18
 
 ### Added
@@ -93,6 +102,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - An original desk-lamp reference bundle (video, high-resolution stills, source `.blend`), an example plan and build, and a repeatable end-to-end test.
 - Bilingual README, architecture and usage guides, security policy, contribution guide, code of conduct, issue and PR templates, and CI.
 
+[0.3.3]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.3
 [0.3.2]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.2
 [0.3.1]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.1
 [0.3.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.0
