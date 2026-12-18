@@ -13,7 +13,7 @@
 
 English | [简体中文](README.zh.md)
 
-> **Status:** 0.2.1 — ffmpeg-first video ingestion (OpenCV fallback), building on 0.2.0's EEVEE textured previews and per-call long-video sampling. Field-tested on a 26-stop Mount Tai scene. Tested on Windows with DSH 0.3.0-rc.3, Blender 5.2.1 LTS and Python 3.12. The plugin is a DSH host bundle (four tools + one bundled skill) with no GUI panel and no network client. Submitted to the community catalog: [awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) (pending review).
+> **Status:** 0.3.0 — video sample-rate control with runtime ffmpeg fallback, verified frame timing, a project timeline and reproducible build-script snapshots. Builds on 0.2.1's ffmpeg-first ingestion and 0.2.0's EEVEE previews. Field-tested on a 26-stop Mount Tai scene. Tested on Windows with DSH 0.3.0-rc.3, Blender 5.2.1 LTS and Python 3.12. The plugin is a DSH host bundle (four tools + one bundled skill) with no GUI panel and no network client. Submitted to the community catalog: [awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) (pending review).
 
 ## What you get
 
@@ -22,6 +22,7 @@ English | [简体中文](README.zh.md)
 | **Reference ingest that respects resolution** | Extracts timecoded video frames and a contact sheet (ffmpeg first, OpenCV fallback), indexes every image, makes four overlapping detail crops for each high-resolution still, detects near-duplicate images, and writes a manifest and human-readable evidence ledger. |
 | **An evidence-backed plan before geometry** | Records what was observed, how the real-world scale is known, and which parts are `measured`, `estimated` or `guessed`. Validation keeps part references and metric vectors honest. |
 | **A reproducible Blender build** | Your DSH agent writes `build.py`; the plugin runs it in background Blender from an empty scene, saves `scene.blend`, computes stats, and renders auto-framed preview views. No GUI bridge or Blender addon is needed. |
+| **A reproducible trail** | Every mutating tool action appends to `project.json.timeline`; each build keeps `runs/<runId>/build.py` plus its SHA-256, and `status` warns when `build.py` changed since the last successful build. |
 | **Comparison, not vibes** | Builds side-by-side reference/render sheets with reference ids, numbered pairs and pixel diagnostics. Earlier iterations and sheets are kept. |
 | **Deliverables with limits stated** | Exports `<slug>.blend`, `<slug>.glb`, `manifest.json` and `REPORT.md` with the plan, scene statistics, warnings and what is uncertain. |
 
@@ -62,7 +63,7 @@ python -m pip install opencv-python-headless
 Install the prebuilt GitHub release tarball through **Plugins → Add plugin** in DSH, or on the command line for a CLI/Web profile:
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.2.1/dsh-blender-anything-0.2.1.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.3.0/dsh-blender-anything-0.3.0.tgz
 ```
 
 Or install the repository source (the plugin is plain ESM JavaScript and has no build step):
@@ -135,6 +136,7 @@ All fields are optional. They belong in the bundle's config row in your profile'
 | `ffmpegPath` | empty → auto | Explicit ffmpeg executable. Env: `FFMPEG_PATH` or `BLENDER_ANYTHING_FFMPEG`. |
 | `ffprobePath` | empty → auto | Explicit ffprobe executable; optional for ffmpeg metadata. Env: `FFPROBE_PATH` or `BLENDER_ANYTHING_FFPROBE`. |
 | `videoBackend` | `auto` | Video decoder: `auto` (ffmpeg first, OpenCV fallback), `ffmpeg`, or `opencv`. |
+| `videoSampleFps` | `1` | Target sampled video frames per second before `maxVideoFrames` caps the result (0.1–30). Raise it for denser short-video sampling. |
 | `maxVideoFrames` | `12` | Maximum video keyframes per video (1–60). |
 | `highResolutionMinEdge` | `1600` | Longest-side threshold for high-resolution treatment and detail crops. |
 | `blenderTimeoutSeconds` | `480` | One build or render timeout. |
@@ -151,7 +153,7 @@ All fields are optional. They belong in the bundle's config row in your profile'
 ```
 
 Invalid config values fail loudly when the bundle loads. Empty paths auto-discover from environment, PATH, a project `.venv`, and common Windows/macOS/Linux install locations; ffmpeg also follows `FFMPEG_PATH` / `FFPROBE_PATH`, and a configured path that is missing fails doctor/ingest.
-`renderEngine` sets the default for `build` and `render`; pass `engine` to `blender_anything_run` to override it for one call. `blender_anything_ingest` accepts `max_video_frames` (1–60) for a one-call override of `maxVideoFrames`. `videoBackend` chooses the video decoder; each video source records the one actually used in `reference.json`.
+`renderEngine` sets the default for `build` and `render`; pass `engine` to `blender_anything_run` to override it for one call. `blender_anything_ingest` accepts `max_video_frames` (1–60) and `video_sample_fps` (0.1–30) for one-call overrides of `maxVideoFrames` and `videoSampleFps`. `videoBackend` chooses the video decoder; each video source records the one actually used. Mutating actions append compact events to `project.json.timeline`; `review action=status` returns recent events and a build-script hash comparison.
 
 ## What it is not
 
@@ -170,7 +172,7 @@ Invalid config values fail loudly when the bundle loads. Empty paths auto-discov
   scene.blend         latest successful build
   renders/iter-NN/    preview PNGs + report.json
   reviews/            compare-NN.jpg/.json, render-sheet-NN.jpg/.json
-  runs/<runId>/       build/render/export logs + summary.json
+  runs/<runId>/       build/render/export logs + summary.json; build.py snapshot + script hash
   deliverables/       <slug>.blend, <slug>.glb, manifest.json, REPORT.md
 ```
 
@@ -178,6 +180,7 @@ Invalid config values fail loudly when the bundle loads. Empty paths auto-discov
 
 - [Usage guide](docs/usage.md) — install, config, full workflow, troubleshooting.
 - [Architecture](docs/architecture.md) — modules, DSH integration, data flow, safety boundaries.
+- [Development plan (0.3+)](docs/development-plan.md) — FFmpeg/`blender-anything` findings, `dsh-blender-studio` adopt/defer decisions and the roadmap for more lifelike modeling.
 - [Prior art](docs/prior-art.md) — what Blender Anything learned from blender-anything and dsh-blender-plugin.
 - [Market submission notes](docs/market-submission.md) — dsh-market / awesome-dsh-plugin listing checklist and PR text.
 - `skills/blender-anything/` — the bundled skill and references ([plan/evidence](skills/blender-anything/references/plan-and-evidence.md), [build guide](skills/blender-anything/references/build-guide.md), [review checklist](skills/blender-anything/references/review-checklist.md), [tool reference](skills/blender-anything/references/tool-reference.md)).
@@ -196,6 +199,6 @@ Node 24 is needed for development; runtime uses only DSH's host modules and Node
 
 ## Credits and license
 
-Blender Anything is MIT-licensed and is not a fork. Its workflow was informed by [blender-anything](https://github.com/TiElixir/blender-anything) (MIT) and by the DSH integration conventions of [dsh-blender-plugin](https://github.com/sixtysevenlf/dsh-blender-plugin) (BSD-3-Clause); no source code from either project is included. See [NOTICE](NOTICE) and [docs/prior-art.md](docs/prior-art.md).
+Blender Anything is MIT-licensed and is not a fork. Its workflow was informed by [blender-anything](https://github.com/TiElixir/blender-anything) (MIT), by the DSH integration conventions of [dsh-blender-plugin](https://github.com/sixtysevenlf/dsh-blender-plugin) (BSD-3-Clause), and by design ideas from [dsh-blender-studio](https://github.com/STARDUSTLC666/dsh-blender-studio) (MIT); no source code from these projects is included. See [NOTICE](NOTICE) and [docs/prior-art.md](docs/prior-art.md).
 
 Blender is a trademark of the Blender Foundation. This project is not affiliated with or endorsed by the Blender Foundation.

@@ -23,10 +23,10 @@ Run `doctor` after changing any of these settings.
 
 ### From a GitHub release tarball
 
-Download the `dsh-blender-anything-0.2.1.tgz` asset from the [latest release](https://github.com/wangxule/dsh-blender-anything/releases) and install it through DSH's Plugins page, or in a terminal:
+Download the `dsh-blender-anything-0.3.0.tgz` asset from the [latest release](https://github.com/wangxule/dsh-blender-anything/releases) and install it through DSH's Plugins page, or in a terminal:
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.2.1/dsh-blender-anything-0.2.1.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.3.0/dsh-blender-anything-0.3.0.tgz
 ```
 
 The tarball is prebuilt (the plugin is plain ESM JavaScript) and has no install scripts.
@@ -85,6 +85,7 @@ The plugin row accepts these fields in the profile's cordis patch row or through
 | `ffmpegPath` | empty | Explicit ffmpeg executable. Empty means auto-discover via `FFMPEG_PATH` / `BLENDER_ANYTHING_FFMPEG` and PATH. |
 | `ffprobePath` | empty | Explicit ffprobe executable. Empty means auto-discover via `FFPROBE_PATH` / `BLENDER_ANYTHING_FFPROBE` and PATH; optional when ffmpeg can supply metadata. |
 | `videoBackend` | `auto` | Video decoder: `auto` (ffmpeg first, OpenCV fallback), `ffmpeg` (require ffmpeg), or `opencv` (force the fallback). |
+| `videoSampleFps` | `1` | Target sampled frames per second before the `maxVideoFrames` cap (0.1–30). Raise it for denser sampling of short videos. |
 | `maxVideoFrames` | `12` | Maximum keyframes extracted from each video (1–60). |
 | `highResolutionMinEdge` | `1600` | Longest-side pixel threshold for marking a still high-resolution and producing detail crops (256–8192). |
 | `blenderTimeoutSeconds` | `480` | Per-build/render timeout (10–3600). |
@@ -104,16 +105,25 @@ Example profile config row:
 
 Environment overrides used when config is empty: `BLENDER_ANYTHING_BLENDER` or `BLENDER_PATH` for Blender; `BLENDER_ANYTHING_PYTHON` or `PYTHON` for the interpreter; `FFMPEG_PATH` or `BLENDER_ANYTHING_FFMPEG` for ffmpeg; `FFPROBE_PATH` or `BLENDER_ANYTHING_FFPROBE` for ffprobe. Auto-discovery also checks PATH, a project's `.venv`, common Windows install folders, and standard macOS/Linux locations. A configured path that does not exist fails loudly in `doctor` and ingest.
 
-`renderEngine` sets the default preview engine; `blender_anything_run` accepts `engine` on `build` or `render` for a one-call override. `blender_anything_ingest` accepts `max_video_frames` (1–60) to override `maxVideoFrames` for one call, for example to sample a long video more densely. `videoBackend` picks the decoder for all videos in a call; each video source records the backend that was actually used as `videoBackend` in `reference.json`.
+`renderEngine` sets the default preview engine; `blender_anything_run` accepts `engine` on `build` or `render` for a one-call override. `blender_anything_ingest` accepts `max_video_frames` (1–60) and `video_sample_fps` (0.1–30) to override `maxVideoFrames` and `videoSampleFps` for one call, for example to sample a long video more densely or a short clip at 4 frames per second. `videoBackend` picks the decoder for all videos in a call; each video source records the backend that was actually used as `videoBackend` in `reference.json`. Mutating actions append compact events to `project.json.timeline`; `review action=status` shows recent events and the build-script hash status.
 
 ## 6. How the workflow behaves
 
 ### Ingest
 
-- Video: `auto` uses ffmpeg when it is found (ffprobe for exact metadata), otherwise OpenCV; `ffmpeg` requires ffmpeg; `opencv` forces the fallback. ffprobe supplies fps, duration, frame count and rotation metadata; rotation of 90/270 swaps width and height. Without ffprobe, ffmpeg's metadata banner is used and estimated frame counts are called out in warnings. Frames are sampled at evenly spaced times up to `maxVideoFrames` (or the call's `max_video_frames` override), saved as JPEG; a contact sheet carries frame id and time. Frame ids look like `video-01-frame-03`. Each video source in `reference.json` and the ingest result includes `videoBackend` (`ffmpeg` or `opencv`), and `EVIDENCE.md` names the decoder.
+- Video: `auto` uses ffmpeg when it is found (ffprobe for exact metadata), otherwise OpenCV; `ffmpeg` requires ffmpeg; `opencv` forces the fallback. `auto` also falls back at runtime: an ffprobe failure tries ffmpeg's metadata banner; a probe or frame-extraction failure retries that file with OpenCV and records `videoBackend: opencv`, `fallbackFrom: ffmpeg` and a warning. Forced `ffmpeg` fails clearly instead. ffprobe supplies fps, duration, frame count and rotation metadata; rotation of 90/270 swaps width and height. Without ffprobe, ffmpeg's metadata banner is used and estimated frame counts are called out in warnings.
+- Sampling: `nFrames = min(maxVideoFrames, ceil(durationSeconds × videoSampleFps))`, capped by `maxVideoFrames` (default 12) or the call's `max_video_frames`; `videoSampleFps` defaults to 1 and can be overridden per call with `video_sample_fps`. With the default, this is one frame per second of video; set 2–4 for short clips and raise the frame cap to allow more frames. Samples are at the centred target times `(i + 0.5) × durationSeconds / nFrames`. `timeSeconds` is that target; a rare end-of-stream retry may record the slightly earlier time actually used. A 30 fps gradient-ramp regression test verifies sampled pixels land within one source frame of `timeSeconds`.
+- Boundary/metadata: the video stream's own duration wins over a longer container (for example an audio tail); the last target is clamped inside the stream and a missing tail frame retries 1–2 source frames back. Optional source fields include `creationTime`, `colorTransfer`, `colorPrimaries`, `colorSpace`, `pixelFormat`, `rotation` and `containerDurationSeconds`. HDR/HLG or 10-bit+ sources get an SDR-approximation warning (the JPEGs are 8-bit approximations; no tonemap is applied).
+- Frames are saved as JPEG; a contact sheet carries frame id and time. Frame ids look like `video-01-frame-03`. Each video source in `reference.json` and the ingest result includes `videoBackend` (`ffmpeg` or `opencv`), and `EVIDENCE.md` names the decoder.
 - Images: dimension probe; overview contact sheet; images at/above `highResolutionMinEdge` get four 2×2 overlapping detail crops with ids like `image-01-detail-01`; near-duplicate images are grouped by dHash (Hamming distance ≤ 6) and warned about.
 - `inputs` omitted reuses the inputs recorded in `references/reference.json`. `force: true` rebuilds IDs and derived files from scratch; without it existing rows keep IDs.
 - Only the `references/` tree is written by this step (plus project state update).
+
+### Timeline and build snapshots
+
+- Every mutating tool action appends a compact event to `project.json.timeline`: `id`, `seq`, `at`, `kind` (`ingest`, `plan`, `build`, `render`, `compare`, `export`), `ok`, `summary`, optional `runId` / `iteration` / `durationMs` and small `data`. The last 200 events are kept; legacy projects without a timeline read as empty. Read-only actions (`status`, `plan get`, `doctor`) do not append. A failed action records `ok: false`.
+- Each build copies the script that ran to `runs/<runId>/<script name>` (normally `build.py`) and records `scriptSha256` and `scriptSnapshot` in the result and `latestBuild`. The tool result's `scriptSnapshot` is an absolute path; the value in `project.json` is relative to the project directory.
+- `blender_anything_review` `action: "status"` returns the last 10 events in `timeline`, `state.timelineTotal`, and `state.buildScript` (`path`, `exists`, `sha256`, `latestBuildSha256`, `changed`). If `build.py` differs from the script of the latest successful build, a warning asks you to run `action: "build"` before exporting. This is a warning, not a hard block.
 
 ### Plan
 
@@ -140,6 +150,7 @@ Export always produces `<slug>.blend`, `<slug>.glb`, `manifest.json`, and `REPOR
 | `doctor` reports Blender or Python not found | Set `blenderPath` / `pythonPath` in config, or `BLENDER_ANYTHING_BLENDER` / `BLENDER_ANYTHING_PYTHON`; run `doctor` again. |
 | Video ingestion fails about ffmpeg or ffprobe | Install ffmpeg (with ffprobe) and put it on PATH, or set `ffmpegPath` / `ffprobePath` (or `FFMPEG_PATH` / `FFPROBE_PATH`), then run `doctor` again. Set `videoBackend: opencv` or leave `auto` to fall back to OpenCV if it is installed. `ffprobe` is optional; ffmpeg can parse its own metadata banner. |
 | Video ingestion fails about OpenCV | This happens with `videoBackend: opencv` or when no ffmpeg is found. Install `opencv-python-headless` for the selected Python or install/set ffmpeg. Images-only projects still work without either. |
+| Video looks washed out and the result has an HDR/HLG warning | Extracted JPEGs are an 8-bit SDR approximation. Use an SDR source or convert the reference to SDR before ingest for colour-critical work; `colorTransfer`, `pixelFormat` and other metadata are recorded on the video source. |
 | `build` returns `ok:false` | Read `logPath` / `logTail`, fix `build.py`, call `build` again. Common causes: wrong property name, operator used in an invalid context, missing object references. |
 | Preview render failed after a successful build | Calls with `auto_render` on return warnings; fix the warning then call `action: "render"`. If a mesh is too tiny/huge or the scene has no mesh, check bounds in the build report. |
 | EEVEE preview is dark or looks different from Workbench | EEVEE uses the scene's own world and lights. Scenes without lights get temporary key/fill/rim suns and scenes without a world get a temporary dark blue-grey world; check `lighting` in `report.json`. Add your own light objects or world in `build.py` for full control. |

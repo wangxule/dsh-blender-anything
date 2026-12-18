@@ -7,6 +7,7 @@ import { parseLastJsonObject, nowIso, isRecord } from './util.js'
 import { ensureProjectDir, loadProject, readPlan, readReference, projectPaths, iterationLabel } from './project.js'
 import { requireRuntime, scriptPath } from './runtime.js'
 import { validatePlan, planStats } from './plan.js'
+import { recentTimeline, timelineEvents, buildScriptState } from './journal.js'
 
 function toRel(projectDir, filePath) {
   return path.relative(projectDir, filePath).split(path.sep).join('/')
@@ -208,7 +209,11 @@ export async function statusAction(options) {
   const plan = await readPlan(projectDir)
   const planValidation = plan ? validatePlan(plan, reference) : null
   const latest = await collectLatestRenders(projectDir, project, config)
+  const timeline = recentTimeline(project, 10)
+  const timelineTotal = timelineEvents(project).length
+  const buildScript = await buildScriptState(projectDir, project)
   const warnings = []
+  if (buildScript.changed) warnings.push('build.py has changed since the latest successful build; run action=build before exporting so scene.blend matches the current script.')
   const checklist = []
   const sources = Array.isArray(reference?.sources) ? reference.sources : []
   const derived = reference?.derived || {}
@@ -260,7 +265,10 @@ export async function statusAction(options) {
       deliverables: deliverables || null,
       missing,
       readyForExport: buildOk && latest.files.length > 0,
+      timelineTotal,
+      buildScript,
     },
+    timeline,
     checklist,
     artifacts: {
       projectJson: artifact(paths.projectJson, projectDir),

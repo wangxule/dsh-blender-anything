@@ -52,6 +52,15 @@ function ingestSummaryText(result) {
   return `Indexed ${pieces.join(' and ')}${derived.length ? `; prepared ${derived.join(' and ')}` : ''}.`
 }
 
+/** Validate the per-call sampled-frames-per-second target; undefined keeps the configured default. */
+function validateVideoSampleFps(value, fallback) {
+  if (value === undefined) return fallback
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0.1 || value > 30) {
+    throw new Error(`video_sample_fps must be a number between 0.1 and 30; got ${JSON.stringify(value)}`)
+  }
+  return value
+}
+
 /** Validate the per-call video keyframe cap; undefined keeps the configured default. */
 function validateMaxVideoFrames(value, fallback) {
   if (value === undefined) return fallback
@@ -66,14 +75,15 @@ function validateMaxVideoFrames(value, fallback) {
  * Throws on validation or subprocess failure; otherwise returns the tool-facing result.
  */
 export async function ingestMedia(options) {
-  const { rawProjectDir, inputs, title, config, force = false, signal, maxVideoFrames } = options
+  const { rawProjectDir, inputs, title, config, force = false, signal, maxVideoFrames, videoSampleFps } = options
   const effectiveMaxVideoFrames = validateMaxVideoFrames(maxVideoFrames, config.maxVideoFrames)
+  const effectiveVideoSampleFps = validateVideoSampleFps(videoSampleFps, config.videoSampleFps)
   const projectDir = await ensureProjectDir(rawProjectDir)
   const existing = await loadProject(projectDir)
   const paths = projectPaths(projectDir)
   const normalizedInputs = await normalizeIngestInputs(inputs, projectDir)
   const runtime = await requireRuntime(config, projectDir, signal)
-  const args = [scriptPath('ba_media.py'), 'ingest', '--project-dir', projectDir, '--max-video-frames', String(effectiveMaxVideoFrames), '--high-res-min-edge', String(config.highResolutionMinEdge), '--video-backend', config.videoBackend]
+  const args = [scriptPath('ba_media.py'), 'ingest', '--project-dir', projectDir, '--max-video-frames', String(effectiveMaxVideoFrames), '--video-sample-fps', String(effectiveVideoSampleFps), '--high-res-min-edge', String(config.highResolutionMinEdge), '--video-backend', config.videoBackend]
   if (config.ffmpegPath) args.push('--ffmpeg', config.ffmpegPath)
   if (config.ffprobePath) args.push('--ffprobe', config.ffprobePath)
   const effectiveTitle = (typeof title === 'string' && title.trim()) || existing?.title || path.basename(projectDir)
@@ -147,4 +157,4 @@ export async function ingestMedia(options) {
 }
 
 export { relativeFromProject, absoluteFromProject }
-export { validateMaxVideoFrames }
+export { validateMaxVideoFrames, validateVideoSampleFps }

@@ -7,6 +7,7 @@ import { readPlan, readReference, loadProject, saveProject, projectPaths } from 
 import { writeJsonFile, writeTextFile, nowIso, isRecord } from './util.js'
 import { doctorAction, buildAction, renderAction, exportAction } from './blender.js'
 import { compareAction, statusAction } from './review.js'
+import { recordTimelineEvent } from './journal.js'
 
 const RESULT_SCHEMA = {
   type: 'object',
@@ -133,6 +134,64 @@ function requireProjectDir(args) {
   return args.project_dir
 }
 
+function timelineDataFor(kind, result) {
+  if (!isRecord(result)) return undefined
+  const data = {}
+  if (kind === 'ingest' || kind === 'plan') {
+    if (isRecord(result.counts)) data.counts = result.counts
+    if (kind === 'ingest' && Array.isArray(result.sources)) {
+      data.videoBackends = [...new Set(result.sources.map((source) => source?.videoBackend).filter(Boolean))]
+    }
+  }
+  if (kind === 'build' || kind === 'render') {
+    if (result.engine) data.engine = result.engine
+    if (result.engineId) data.engineId = result.engineId
+    if (Array.isArray(result.renders)) data.viewCount = result.renders.length
+    if (isRecord(result.stats)) {
+      if (result.stats.objectCount !== undefined) data.objectCount = result.stats.objectCount
+      if (result.stats.triangleCount !== undefined) data.triangleCount = result.stats.triangleCount
+    }
+    if (result.scriptSha256) data.scriptSha256 = result.scriptSha256
+  }
+  if (kind === 'compare') {
+    if (result.mode) data.mode = result.mode
+    if (result.sheetPath) data.sheetPath = result.sheetPath
+    if (Array.isArray(result.pairs)) data.pairCount = result.pairs.length
+  }
+  if (kind === 'export' && isRecord(result.deliverables)) {
+    data.glb = result.deliverables.glb
+    data.report = result.deliverables.report
+  }
+  return Object.keys(data).length > 0 ? data : undefined
+}
+
+/** Run one mutating tool action and append a compact timeline event (best-effort). */
+async function withTimeline(projectDir, kind, run) {
+  const started = Date.now()
+  try {
+    const result = await run()
+    const ok = result?.ok !== false
+    await recordTimelineEvent(projectDir, {
+      kind,
+      ok,
+      summary: result?.summary || `${kind} ${ok ? 'completed' : 'failed'}`,
+      runId: result?.runId,
+      iteration: result?.iteration,
+      durationMs: Number.isFinite(result?.durationMs) ? result.durationMs : Date.now() - started,
+      data: timelineDataFor(kind, result),
+    })
+    return result
+  } catch (error) {
+    await recordTimelineEvent(projectDir, {
+      kind,
+      ok: false,
+      summary: error instanceof Error ? error.message : String(error),
+      durationMs: Date.now() - started,
+    })
+    throw error
+  }
+}
+
 /**
  * Build the four DSH tool definitions for one normalized plugin config.
  * All tools are thin adapters: they validate tool arguments, call the workflow module,
@@ -148,10 +207,11 @@ export function createTools(config) {
       title: { type: 'string', description: 'Optional project title; defaults to the existing title or folder name.' },
       force: { type: 'boolean', description: 'Rebuild all derived reference files and IDs. Default false.' },
       max_video_frames: { type: 'integer', description: 'Optional per-video keyframe cap for this call (1-60). Overrides config.maxVideoFrames; default from plugin config (12).' },
+      video_sample_fps: { type: 'number', description: 'Optional target sampled frames per second before the keyframe cap (0.1-30; default from plugin config 1). Raise it for denser sampling of short videos; combine with max_video_frames to allow more frames.' },
     },
     output: { schema: RESULT_SCHEMA, render: renderIngest },
     async execute(args, exec) {
-      return await ingestMedia({ rawProjectDir: args.project_dir, inputs: args.inputs, title: args.title, force: args.force === true, maxVideoFrames: args.max_video_frames, config, signal: exec.signal })
+      return await withTimeline(args.project_dir, 'ingest', () => ingestMedia({ rawProjectDir: args.project_dir, inputs: args.inputs, title: args.title, force: args.force === true, maxVideoFrames: args.max_video_frames, videoSampleFps: args.video_sample_fps, config, signal: exec.signal }))
     },
   })
 
@@ -180,24 +240,26 @@ export function createTools(config) {
           nextSteps: validation.ok ? ['Update build.py to match the plan and call blender_anything_run action=build.'] : ['Fix the plan validation errors with action=save.'],
         }
       }
-      if (!isRecord(args.plan)) throw new Error('action=save requires plan to be a JSON object. Read the tool description for the plan fields.')
-      const reference = await readReference(projectDir)
-      const validation = validatePlan(args.plan, reference)
-      if (!validation.ok) throw new Error('Plan validation failed:\n- ' + validation.errors.join('\n- '))
-      const plan = normalizePlan(args.plan)
-      const stats = planStats(plan)
-      await writeJsonFile(paths.planJson, plan)
-      await writeTextFile(paths.planMd, renderPlanMarkdown(plan))
-      const project = await loadProject(projectDir, { create: true, title: plan.title })
-      project.title = plan.title
-      project.plan = { savedAt: nowIso(), title: plan.title, parts: stats.parts, evidence: stats.evidence, byConfidence: stats.byConfidence, scaleStatus: plan.scale.status }
-      await saveProject(projectDir, project)
-      return {
-        ok: true, action: 'save', projectDir, plan, planPath: paths.planJson, markdownPath: paths.planMd,
-        summary: `Saved plan "${plan.title}": ${stats.parts} part(s) (${stats.byConfidence.measured} measured, ${stats.byConfidence.estimated} estimated, ${stats.byConfidence.guessed} guessed), ${stats.evidence} evidence item(s).`,
-        counts: stats, warnings: validation.warnings,
-        nextSteps: ['Implement build.py from the measured dimensions first, then add estimated and guessed details.', 'Call blender_anything_run action=build. After the previews render, inspect them and compare with the references.'],
-      }
+      return await withTimeline(projectDir, 'plan', async () => {
+        if (!isRecord(args.plan)) throw new Error('action=save requires plan to be a JSON object. Read the tool description for the plan fields.')
+        const reference = await readReference(projectDir)
+        const validation = validatePlan(args.plan, reference)
+        if (!validation.ok) throw new Error('Plan validation failed:\n- ' + validation.errors.join('\n- '))
+        const plan = normalizePlan(args.plan)
+        const stats = planStats(plan)
+        await writeJsonFile(paths.planJson, plan)
+        await writeTextFile(paths.planMd, renderPlanMarkdown(plan))
+        const project = await loadProject(projectDir, { create: true, title: plan.title })
+        project.title = plan.title
+        project.plan = { savedAt: nowIso(), title: plan.title, parts: stats.parts, evidence: stats.evidence, byConfidence: stats.byConfidence, scaleStatus: plan.scale.status }
+        await saveProject(projectDir, project)
+        return {
+          ok: true, action: 'save', projectDir, plan, planPath: paths.planJson, markdownPath: paths.planMd,
+          summary: `Saved plan "${plan.title}": ${stats.parts} part(s) (${stats.byConfidence.measured} measured, ${stats.byConfidence.estimated} estimated, ${stats.byConfidence.guessed} guessed), ${stats.evidence} evidence item(s).`,
+          counts: stats, warnings: validation.warnings,
+          nextSteps: ['Implement build.py from the measured dimensions first, then add estimated and guessed details.', 'Call blender_anything_run action=build. After the previews render, inspect them and compare with the references.'],
+        }
+      })
     },
   })
 
@@ -222,13 +284,13 @@ export function createTools(config) {
       }
       const projectDir = requireProjectDir(args)
       if (args.action === 'build') {
-        return await buildAction({ rawProjectDir: projectDir, script: args.script, autoRender: args.auto_render !== false, views: args.views, size: args.size, engine: args.engine, timeoutMs: args.timeout_ms, config, signal: exec.signal })
+        return await withTimeline(projectDir, 'build', () => buildAction({ rawProjectDir: projectDir, script: args.script, autoRender: args.auto_render !== false, views: args.views, size: args.size, engine: args.engine, timeoutMs: args.timeout_ms, config, signal: exec.signal }))
       }
       if (args.action === 'render') {
-        return await renderAction({ rawProjectDir: projectDir, views: args.views, size: args.size, engine: args.engine, config, signal: exec.signal })
+        return await withTimeline(projectDir, 'render', () => renderAction({ rawProjectDir: projectDir, views: args.views, size: args.size, engine: args.engine, config, signal: exec.signal }))
       }
       if (args.action === 'export') {
-        return await exportAction({ rawProjectDir: projectDir, basename: args.basename, config, signal: exec.signal })
+        return await withTimeline(projectDir, 'export', () => exportAction({ rawProjectDir: projectDir, basename: args.basename, config, signal: exec.signal }))
       }
       throw new Error(`Unsupported action: ${String(args.action)}`)
     },
@@ -246,7 +308,7 @@ export function createTools(config) {
     async execute(args, exec) {
       const projectDir = requireProjectDir(args)
       if (args.action === 'status') return await statusAction({ rawProjectDir: projectDir, config })
-      return await compareAction({ rawProjectDir: projectDir, pairs: args.pairs, config, signal: exec.signal })
+      return await withTimeline(projectDir, 'compare', () => compareAction({ rawProjectDir: projectDir, pairs: args.pairs, config, signal: exec.signal }))
     },
   })
 

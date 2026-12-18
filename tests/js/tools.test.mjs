@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createTools } from '../../src/tools.js'
 import { normalizeConfig } from '../../src/config.js'
-import { validateMaxVideoFrames } from '../../src/media.js'
+import { validateMaxVideoFrames, validateVideoSampleFps } from '../../src/media.js'
 import { validateEngine } from '../../src/blender.js'
 
 test('tool schemas expose max_video_frames and the engine enum', () => {
@@ -12,6 +12,9 @@ test('tool schemas expose max_video_frames and the engine enum', () => {
   assert.equal(ingest.parameters.properties.max_video_frames.type, 'integer')
   assert.match(ingest.description, /max_video_frames/)
   assert.match(ingest.parameters.properties.max_video_frames.description, /1-60/)
+  assert.equal(ingest.parameters.properties.video_sample_fps.type, 'number')
+  assert.match(ingest.parameters.properties.video_sample_fps.description, /0.1-30/)
+  assert.match(ingest.parameters.properties.video_sample_fps.description, /max_video_frames/)
   const run = byName.get('blender_anything_run')
   assert.deepEqual(run.parameters.properties.engine.enum, ['workbench', 'eevee'])
   assert.match(run.description, /eevee/i)
@@ -26,6 +29,16 @@ test('validateMaxVideoFrames falls back to config and rejects out-of-range overr
   assert.throws(() => validateMaxVideoFrames(61, 12), /max_video_frames/)
   assert.throws(() => validateMaxVideoFrames(2.5, 12), /max_video_frames/)
   assert.throws(() => validateMaxVideoFrames('3', 12), /max_video_frames/)
+})
+
+test('validateVideoSampleFps falls back to config and rejects out-of-range overrides', () => {
+  assert.equal(validateVideoSampleFps(undefined, 1), 1)
+  assert.equal(validateVideoSampleFps(0.5, 1), 0.5)
+  assert.equal(validateVideoSampleFps(30, 1), 30)
+  assert.throws(() => validateVideoSampleFps(0, 1), /video_sample_fps/)
+  assert.throws(() => validateVideoSampleFps(31, 1), /video_sample_fps/)
+  assert.throws(() => validateVideoSampleFps(Number.NaN, 1), /video_sample_fps/)
+  assert.throws(() => validateVideoSampleFps('2', 1), /video_sample_fps/)
 })
 
 test('validateEngine resolves the engine override and falls back to config.renderEngine', () => {

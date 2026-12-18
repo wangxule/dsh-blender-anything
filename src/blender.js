@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { VIEWS, RENDER_ENGINES, PLUGIN_VERSION } from './constants.js'
 import { runProcess, describeProcessFailure } from './process.js'
-import { parseBaResult, tailText, formatDuration, nowIso, slugifyTitle, isRecord, readJsonFile } from './util.js'
+import { parseBaResult, tailText, formatDuration, nowIso, slugifyTitle, isRecord, readJsonFile, sha256File } from './util.js'
 import { ensureProjectDir, loadProject, saveProject, readPlan, readReference, projectPaths, iterationLabel } from './project.js'
 import { requireRuntime, scriptPath, doctor as environmentDoctor } from './runtime.js'
 import { planStats, renderPlanMarkdown } from './plan.js'
@@ -115,6 +115,10 @@ export async function buildAction(options) {
   const runDir = path.join(paths.runsDir, runId)
   const logPath = path.join(runDir, 'build.log')
   await mkdir(runDir, { recursive: true })
+  const scriptSnapshotPath = path.join(runDir, path.basename(scriptFile))
+  await copyFile(scriptFile, scriptSnapshotPath)
+  const scriptSha256 = await sha256File(scriptSnapshotPath)
+  const scriptSnapshot = path.relative(projectDir, scriptSnapshotPath).split(path.sep).join('/')
   const effectiveViews = validateViews(views, config.renderViews)
   const effectiveSize = validateSize(size, config.renderSize)
   const effectiveEngine = validateEngine(engine, config.renderEngine)
@@ -139,6 +143,7 @@ export async function buildAction(options) {
   const durationMs = Date.now() - started
   const buildSummary = {
     runId, iteration: nextIteration, script: path.relative(projectDir, scriptFile).split(path.sep).join('/'),
+    scriptSha256, scriptSnapshot,
     ok: buildOk, exitCode: proc.exitCode, timedOut: proc.timedOut, at: nowIso(),
     durationMs, logPath: path.relative(projectDir, logPath).split(path.sep).join('/'),
     renderDir: renderResult ? path.relative(projectDir, renderResult.renderDir).split(path.sep).join('/') : null,
@@ -160,7 +165,7 @@ export async function buildAction(options) {
   if (!buildOk) {
     const reason = proc.timedOut ? `timed out after ${timeoutSeconds} s` : readResultError(parsed, proc)
     return {
-      ok: false, action: 'build', projectDir, runId, iteration: nextIteration, script: scriptFile,
+      ok: false, action: 'build', projectDir, runId, iteration: nextIteration, script: scriptFile, scriptSha256, scriptSnapshot: scriptSnapshotPath,
       summary: `Build iteration ${nextIteration} failed: ${reason}. No new renders were saved.`,
       exitCode: proc.exitCode, timedOut: proc.timedOut, durationMs,
       logPath, logTail: tailText((proc.stdout || '') + '\n' + (proc.stderr || ''), 3500),
@@ -179,7 +184,7 @@ export async function buildAction(options) {
     nextSteps.push('Call blender_anything_run action=render after fixing the render problem, or inspect the log.')
   }
   return {
-    ok: true, action: 'build', projectDir, runId, iteration: nextIteration, script: scriptFile,
+    ok: true, action: 'build', projectDir, runId, iteration: nextIteration, script: scriptFile, scriptSha256, scriptSnapshot: scriptSnapshotPath,
     summary: `Build iteration ${nextIteration} succeeded in ${formatDuration(durationMs)}.${statsText}${renderText}`,
     exitCode: proc.exitCode, timedOut: false, durationMs, logPath,
     scenePath: paths.sceneBlend,

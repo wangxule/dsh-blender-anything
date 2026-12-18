@@ -1,6 +1,7 @@
 /** End-to-end pipeline through the four DSH tool definitions on the desk-lamp example. */
 import assert from 'node:assert/strict'
-import { copyFile, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { copyFile, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -72,6 +73,10 @@ async function main() {
   assert.equal(reference.sources.find((source) => source.type === 'video').videoBackend, doctor.video.effective)
   assert.equal(reference.summary.closeups, 16)
   log(`   ${ingest.counts.videoFrames} frames; 16 detail crops; sheets and manifest verified`)
+  let projectState = JSON.parse(await readFile(path.join(projectDir, 'project.json'), 'utf8'))
+  assert.deepEqual(projectState.timeline.map((event) => event.kind), ['ingest'], 'timeline should start with ingest')
+  assert.equal(projectState.timeline[0].ok, true)
+  assert.equal(projectState.timeline[0].seq, 1)
 
   bold('3. Save and validate the evidence plan')
   const planInput = JSON.parse(await readFile(path.join(solutionDir, 'plan.json'), 'utf8'))
@@ -87,6 +92,8 @@ async function main() {
   const planGet = await call('blender_anything_plan', { project_dir: projectDir, action: 'get' })
   assert.equal(planGet.ok, true)
   assert.equal(planGet.plan.parts.length, planInput.parts.length)
+  projectState = JSON.parse(await readFile(path.join(projectDir, 'project.json'), 'utf8'))
+  assert.deepEqual(projectState.timeline.map((event) => event.kind), ['ingest', 'plan'], 'plan save (not get) should append one timeline event')
 
   bold('4. Build in headless Blender and render previews')
   await copyFile(path.join(solutionDir, 'build.py'), path.join(projectDir, 'build.py'))
@@ -104,7 +111,14 @@ async function main() {
   const projectAfterBuild = JSON.parse(await readFile(path.join(projectDir, 'project.json'), 'utf8'))
   assert.equal(projectAfterBuild.iteration, 1)
   assert.equal(projectAfterBuild.latestBuild.ok, true)
-  log(`   iteration 1: ${build.stats.objectCount} objects, ${build.stats.triangleCount} triangles`)
+  const buildBytes = await readFile(path.join(projectDir, 'build.py'))
+  const buildHash = createHash('sha256').update(buildBytes).digest('hex')
+  assert.equal(build.scriptSha256, buildHash, 'build result should report the build.py hash')
+  assert.ok(build.scriptSnapshot && await exists(build.scriptSnapshot), 'build.py snapshot missing from the run directory')
+  assert.deepEqual(await readFile(build.scriptSnapshot), buildBytes, 'snapshot should equal the build.py that ran')
+  assert.equal(projectAfterBuild.latestBuild.scriptSha256, buildHash)
+  assert.deepEqual(projectAfterBuild.timeline.map((event) => event.kind), ['ingest', 'plan', 'build'])
+  log(`   iteration 1: ${build.stats.objectCount} objects, ${build.stats.triangleCount} triangles; script snapshot saved`)
 
   bold('5. Compare references with renders')
   const compare = await call('blender_anything_review', {
@@ -126,6 +140,8 @@ async function main() {
   assert.ok((await stat(compare.sheetPath)).size > 20_000, 'comparison sheet is unexpectedly small')
   const projectAfterReview = JSON.parse(await readFile(path.join(projectDir, 'project.json'), 'utf8'))
   assert.equal(projectAfterReview.latestReview.pairs, 3)
+  assert.equal(projectAfterReview.timeline.at(-1).kind, 'compare')
+  assert.equal(projectAfterReview.timeline.at(-1).data.pairCount, 3)
   const statusBeforeExport = await call('blender_anything_review', { action: 'status', project_dir: projectDir })
   const beforeById = Object.fromEntries(statusBeforeExport.checklist.map((item) => [item.id, item.ok]))
   assert.equal(beforeById.references, true)
@@ -157,12 +173,29 @@ async function main() {
   assert.match(reportText, /## Scene statistics/)
   assert.match(reportText, /## Limits/)
   assert.equal(manifest.warnings.length, 0, 'clean E2E export should have no warnings: ' + manifest.warnings.join('; '))
+  projectState = JSON.parse(await readFile(path.join(projectDir, 'project.json'), 'utf8'))
+  assert.deepEqual(projectState.timeline.map((event) => event.kind), ['ingest', 'plan', 'build', 'compare', 'export'])
+  assert.equal(projectState.timeline.every((event) => event.ok === true), true)
+  assert.equal(projectState.timeline.at(-1).data.glb, exported.deliverables.glb)
 
   bold('7. Final status')
   const status = await call('blender_anything_review', { action: 'status', project_dir: projectDir })
   assert.equal(status.ok, true)
   assert.deepEqual(status.checklist.map((item) => item.ok), [true, true, true, true, true, true])
   assert.equal(status.state.readyForExport, true)
+  assert.equal(status.timeline.length, 5)
+  assert.equal(status.state.timelineTotal, 5)
+  assert.equal(status.state.buildScript.changed, false)
+
+  // Editing build.py without rebuilding must surface as a stale-script warning.
+  const buildScriptPath = path.join(projectDir, 'build.py')
+  const originalBuild = await readFile(buildScriptPath)
+  await writeFile(buildScriptPath, Buffer.concat([originalBuild, Buffer.from('\n# e2e stale edit\n')]))
+  const staleStatus = await call('blender_anything_review', { action: 'status', project_dir: projectDir })
+  assert.equal(staleStatus.state.buildScript.changed, true)
+  assert.ok(staleStatus.warnings.some((warning) => warning.includes('build.py has changed')))
+  await writeFile(buildScriptPath, originalBuild)
+  log('   timeline has ingest→plan→build→compare→export; stale build.py warning verified')
 
   bold('8. EEVEE preview render')
   const eevee = await call('blender_anything_run', { action: 'render', project_dir: projectDir, engine: 'eevee', views: ['iso'], size: 320 })

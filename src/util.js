@@ -1,7 +1,7 @@
 /** Small shared helpers: UTF-8 JSON files, paths, timing and output parsing. */
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 
 export function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -9,6 +9,11 @@ export function isRecord(value) {
 
 export function nowIso() {
   return new Date().toISOString()
+}
+
+/** Hex SHA-256 of a file's bytes (used for reproducible build-script snapshots). */
+export async function sha256File(filePath) {
+  return createHash('sha256').update(await readFile(filePath)).digest('hex')
 }
 
 export async function readJsonFile(filePath) {

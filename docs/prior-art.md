@@ -340,3 +340,12 @@ DSH host
 - Blender：<https://www.blender.org/>
 
 本文涉及的参考项目元数据（stars、forks、许可证）来自 2026-12-18 的 GitHub API 读数；计数与行数来自同日的本地快照；dsh-blender-anything 的验证状态来自 `docs/verification.md`（发布前更新）。
+
+
+## 7. 2026-12-18 第二轮调研：FFmpeg、Studio 与写实建模
+
+第二轮只读调研的对象是 [blender-anything](https://github.com/TiElixir/blender-anything)（MIT，视频处理）与 [dsh-blender-studio](https://github.com/STARDUSTLC666/dsh-blender-studio)（MIT，v0.6.2），并检索了写实建模的外部资料。结论与路线见 [development-plan.md](development-plan.md)；许可边界也已补入 [NOTICE](../NOTICE)。
+
+- 从 blender-anything 的 `frames.py` 学到的是「抽帧时间必须可验证」：用灰度 ramp 回归测试证明 frame k 的时间，再据此记录 `creation_time` / `color_transfer`。我们把它改写成我们自己的 ffmpeg 时间测试与元数据字段（没有复制其代码）。
+- 从 dsh-blender-studio 只借了项目 timeline、build.py 快照/hash、stale 警告与「确定性验收预设」的设计方向。它的 UI、Live Bridge、模板/exemplar、DSH_KIT 与全局 recipe 库不进入本工程。
+- 写实度按「先可测、再美化」排序：轮廓对比、Mesh QA、Lookdev 预设，之后是迭代协议与可选参考相机；外链与许可见 development-plan.md §4。GPL 工具（fSpy、mcp-for-blender、PyMeshLab 等）只作链接，不复制代码。

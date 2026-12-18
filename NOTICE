@@ -18,6 +18,11 @@ This project is original code, not a fork. Its design was informed by the follow
    Ideas adopted: DSH bundle and bundled-skill integration patterns; tool design conventions for DSH 0.3; and the separation between low-level Blender operations and a higher-level workflow.
    dsh-blender-plugin is a complementary, optional GUI-oriented Blender bridge. This project does not bundle, depend on, or include its code.
 
+3. dsh-blender-studio
+   Repository: https://github.com/STARDUSTLC666/dsh-blender-studio
+   License: MIT (Copyright (c) 2026 stardustlc)
+   Ideas adopted: a compact project timeline/journal; reproducible build-script snapshots with hashes; deterministic acceptance presets and conservative quality warnings. No source code or assets from dsh-blender-studio are copied; this project's implementation is original and does not include its UI, bridge, templates or exemplars.
+
 Blender is a trademark of the Blender Foundation. This project is not affiliated with or endorsed by the Blender Foundation.
 
 Arrow, checkbox, film and cube symbols in the bundled artwork are original geometric SVG drawings by this project.

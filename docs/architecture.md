@@ -33,12 +33,13 @@ Every loop goes back through the model: tools prepare evidence and run determini
 | `src/media.js` | Calls `scripts/ba_media.py`, normalizes paths/counts, updates `project.json`. |
 | `src/plan.js` | Validates the evidence plan and renders `plan.md`. |
 | `src/project.js` | Project directory layout and durable `project.json` state. |
-| `src/blender.js` | Discovers Blender/Python; runs doctor, build, inspect/render and export; writes run logs and delivery files. |
+| `src/journal.js` | Compact project timeline (`project.json.timeline`) and build-script SHA-256 / snapshot state helpers. |
+| `src/blender.js` | Discovers Blender/Python; runs doctor, build, inspect/render and export; snapshots the build script and writes run logs and delivery files. |
 | `src/review.js` | Resolves reference/render pairs, calls `ba_compare.py`, updates review state, implements status. |
 | `src/runtime.js` | Cross-platform executable discovery (Blender, Python, ffmpeg, ffprobe) and environment probing, including the effective video backend. |
 | `src/process.js` | Spawn helper with timeout, abort signal propagation, output capture and log writing. |
 | `src/skill.js` | Reads the bundled `SKILL.md` and registers a DSH 0.3 skill provider. |
-| `scripts/ba_media.py` | Pillow/NumPy media ingest with ffmpeg-first video decoding (ffprobe metadata when available; OpenCV fallback): probe, sample frames, contact sheets, 2×2 high-resolution crops, dHash duplicate groups, `reference.json` + `EVIDENCE.md`. |
+| `scripts/ba_media.py` | Pillow/NumPy media ingest with ffmpeg-first video decoding (ffprobe metadata when available; OpenCV fallback): probe, videoSampleFps sampling, metadata, contact sheets, 2×2 high-resolution crops, dHash duplicate groups, `reference.json` + `EVIDENCE.md`. |
 | `scripts/ba_blender.py` | Runs inside Blender: clean `build`, scene inspection, auto-framed Workbench or EEVEE previews, GLB export. |
 | `scripts/ba_compare.py` | Pillow/NumPy/OpenCV comparison sheets and render galleries with heuristic pixel diagnostics. |
 
@@ -50,7 +51,7 @@ Every loop goes back through the model: tools prepare evidence and run determini
 - **Bundled skill:** `registerBundledSkill` uses `ctx.inject(['skills'], ...)` and registers a provider (`name: dsh-blender-anything`, rank 601) whose only skill is `blender-anything`. The skill has a directory `resourceBase` so its reference files resolve. If the skill registry is absent, tools still register.
 - **Tool definitions:** all four tools have typed parameters and a shared result schema (`ok`, `summary`, optional `nextSteps`/`warnings`, plus `additionalProperties: true` for tool-specific data). They use `exec.signal` for cancellation. Expected workflow failures return an `ok: false` canonical result; malformed inputs throw, so DSH shows an error result.
 - **PTC and native:** DSH's PTC root exposes the same tools as `await tools.blender_anything_*(...)`; in native mode the output renderers produce readable text with the same paths. No specialized client card is provided, so DSH's generic tool row is used.
-- **Video decoder selection:** `videoBackend` is `auto` by default. `auto` uses ffmpeg when found (plus ffprobe for fps, duration, frame count and rotation metadata), otherwise the OpenCV fallback. `ffmpeg` and `opencv` force one path; a forced ffmpeg that is missing fails with a clear message. ffmpeg takes frames at the requested times; with no ffprobe, its metadata banner supplies the values and estimated frame counts are warned about. Each video source records the decoder actually used as `videoBackend`.
+- **Video decoder selection:** `videoBackend` is `auto` by default. `auto` uses ffmpeg when found (plus ffprobe for fps, duration, frame count and rotation metadata), otherwise the OpenCV fallback. `ffmpeg` and `opencv` force one path; a forced ffmpeg that is missing fails with a clear message. In `auto`, a failed ffprobe tries ffmpeg's metadata banner and a failed ffmpeg probe/extraction retries the file with OpenCV (recording `fallbackFrom` + a warning). Sampling uses `nFrames = min(maxVideoFrames, ceil(durationSeconds × videoSampleFps))`; the stream duration beats a longer container duration, and a missing tail frame retries a couple of source frames back. Each video source records the decoder actually used as `videoBackend` plus optional time/colour metadata.
 - **No extra dependencies:** runtime uses Node built-ins and the host-provided `@deepseek-ai/dsh-tools`; no npm packages are installed at runtime.
 
 ## Project directory
@@ -59,7 +60,7 @@ Every loop goes back through the model: tools prepare evidence and run determini
 
 ```text
 <project_dir>/
-  project.json                 # title, iteration, latest build/review/deliverables (durable state)
+  project.json                 # title, iteration, latest build/review/deliverables, timeline (durable state)
   references/
     reference.json             # source ids, frame ids, detail crops, videoBackend, counts, warnings
     EVIDENCE.md                # human-readable evidence ledger
@@ -73,11 +74,17 @@ Every loop goes back through the model: tools prepare evidence and run determini
   scene.blend                  # result of the latest successful build
   renders/iter-01/{front,right,back,iso}.png + report.json
   reviews/compare-01.jpg + .json | render-sheet-01.jpg + .json
-  runs/<runId>/*.log + summary.json
+  runs/<runId>/*.log + summary.json + build.py snapshot
   deliverables/<slug>.blend, <slug>.glb, manifest.json, REPORT.md
 ```
 
 `references/reference.json` keeps absolute source paths so a project can be resumed. Reference PNG/JPG/video files are not copied; derived frames and sheets live in the project and survive independently. The plugin never writes outside the project directory except reading the inputs and running the configured executables.
+
+## Timeline and build-script snapshots
+
+- `project.json.timeline` is a compact append-only journal (last 200 events). Mutating tool actions record `id`, `seq`, `at`, `kind`, `ok`, `summary`, optional `runId` / `iteration` / `durationMs` and a small `data` payload. Kinds are `ingest`, `plan`, `build`, `render`, `compare`, `export`. Failed actions record `ok: false`; read-only `status`, `plan get` and `doctor` calls do not append. Legacy projects without a timeline are read as empty. `recordTimelineEvent` is best-effort: a journal write failure never changes the action result.
+- Every build copies the script that ran to `runs/<runId>/<script name>` (normally `build.py`) before Blender starts and stores `scriptSha256` and `scriptSnapshot` in `latestBuild` and the build result (the result's `scriptSnapshot` is absolute; the persisted one is project-relative).
+- `review action=status` includes the last 10 events (`timeline`), `state.timelineTotal` and `state.buildScript` (`exists`, `sha256`, `latestBuildSha256`, `changed`). If `build.py` changed since the latest successful build, it adds a stale-script warning; it does not block export.
 
 ## Build, render and export mechanics
 

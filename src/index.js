@@ -29,6 +29,7 @@ export const Config = Schema
       ffmpegPath: Schema.string().default('').description('ffmpeg executable path. Empty means auto-discover (FFMPEG_PATH, PATH).'),
       ffprobePath: Schema.string().default('').description('ffprobe executable path. Optional; empty means auto-discover (FFPROBE_PATH, PATH).'),
       videoBackend: Schema.string().pattern(/^(auto|ffmpeg|opencv)$/).default(DEFAULT_CONFIG.videoBackend).description('Video decoder preference: auto (ffmpeg then OpenCV), ffmpeg (require ffmpeg), or opencv.'),
+      videoSampleFps: Schema.number().min(0.1).max(30).default(DEFAULT_CONFIG.videoSampleFps).description('Target sampled video frames per second before the maxVideoFrames cap (default 1; raise for denser short-video sampling).'),
       maxVideoFrames: Schema.number().min(1).max(60).default(DEFAULT_CONFIG.maxVideoFrames).description('Maximum number of keyframes to extract per video.'),
       highResolutionMinEdge: Schema.number().min(256).max(8192).default(DEFAULT_CONFIG.highResolutionMinEdge).description('Longest-side threshold in pixels for a high-resolution still.'),
       blenderTimeoutSeconds: Schema.number().min(10).max(3600).default(DEFAULT_CONFIG.blenderTimeoutSeconds).description('Timeout in seconds for one Blender build or render.'),

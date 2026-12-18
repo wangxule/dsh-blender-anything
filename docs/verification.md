@@ -1,4 +1,4 @@
-# Verification record — 0.1.0 / 0.2.0 / 0.2.1
+# Verification record — 0.1.0 / 0.2.0 / 0.2.1 / 0.3.0
 
 Date: 2026-12-18 (Asia/Shanghai). This is the record of what was actually run and observed on the development machine before the first public release. It is not a promise that every environment behaves the same; reproduce with the commands in [testing.md](testing.md).
 
@@ -41,6 +41,28 @@ New Python tests cover EEVEE with scene lights + missing world (`test_04b`), no 
 The 0.2.0 features came directly from building [Shuyou Taishan](https://github.com/wangxule/shuyou-taishan) — a 512×512 SRTM terrain draped with satellite imagery and a 26-stop Hongmen route diorama — through the plugin workflow. The terrain scene's first build exposed negative zero in the report, and its Workbench previews could not show the satellite texture or PBR materials; the long reference video also wanted more than 12 keyframes. The case study in `docs/case-study-shuyou-taishan.md` records the exact project paths, measurements and limits.
 
 **Not re-verified for 0.2.0:** a fresh live DSH Desktop session after the schema change; the new parameters were exercised through the e2e harness against the real tool definitions. The linked plugin in the running Desktop session picks up the source files, but the session's tool schema was established at session start. Reload/re-enable the bundle before using `engine` or `max_video_frames` live.
+
+## 0.3.0 addendum — sampling control, runtime fallback, timeline and snapshots (2026-12-18)
+
+### New in 0.3.0
+
+- `videoSampleFps` config (default 1, 0.1–30) and per-call `video_sample_fps`: `nFrames = min(maxVideoFrames, ceil(duration × videoSampleFps))`; default behaviour is unchanged. Tests cover denser sampling and validation.
+- Timing and boundaries: a 30 fps grayscale-ramp test (inspired by blender-anything's timing test) checks sampled pixels correspond to `timeSeconds` within one source frame; the 2 s video + 4 s silent audio fixture proves the video stream duration wins over the container duration; the last target is clamped inside the stream and a missing tail frame retries up to two source frames back.
+- Runtime `auto` fallback: ffprobe failure tries ffmpeg's metadata banner; ffmpeg probe/extraction failure retries the file with OpenCV and records `videoBackend: opencv` + `fallbackFrom: ffmpeg` + warning. Forced `ffmpeg` still fails clearly.
+- Video metadata fields (creation time, colour transfer/primaries/space, pixel format, rotation, container duration) and HDR/HLG SDR-approximation warnings; 270° rotation is covered alongside 90°.
+- `project.json.timeline` (max 200): successful and failed mutating tool actions are recorded with seq/kind/ok/summary/runId/iteration/duration/data. `review status` returns the most recent 10 events, `state.timelineTotal`, and `state.buildScript` with hash comparison and a stale-script warning.
+- Every build snapshots its script to `runs/<runId>/<script>` and records `scriptSha256` + `scriptSnapshot`; E2E checks the snapshot is byte-identical to build.py.
+- New research-based plan: `docs/development-plan.md`; NOTICE credits dsh-blender-studio for design ideas.
+
+### Commands observed
+
+| Command | Result |
+| --- | --- |
+| `npm test` (ffmpeg 9.0.2 + ffprobe 4.0.2 via `FFMPEG_PATH` / `FFPROBE_PATH`) | Node **29 tests** across 9 files, 29 pass, 0 fail; Python **51 tests** in 81.119 s, OK — 28 media-ingest, 9 compare, 14 real-Blender. |
+| `npm run validate` | 128 passed, 0 failed. |
+| `npm run test:e2e` (same env) | **PASS**. Doctor: video backend ffmpeg (+ ffprobe metadata); 4 high-resolution images, 1 video, 3 frames, 16 detail crops; build iteration 1: 14 objects, 62,188 triangles, script snapshot saved; timeline exactly ingest→plan→build→compare→export (all ok); stale build.py warning verified; EEVEE and config-default EEVEE renders still pass. |
+
+New Python cases: sample FPS density/validation, gradient-ramp timing, stream-duration priority with a longer audio track, 270° rotation metadata, runtime auto fallback, and forced-ffmpeg failure. New Node tests: timeline sequencing/cap/legacy handling, build-script hash/state, plus videoSampleFps config/schema validation and E2E timeline/snapshot/stale assertions. A fresh live DSH Desktop session after the schema change was not re-opened; the fields were verified through the Node tool harness.
 
 ## 0.2.1 addendum — ffmpeg-first video ingestion (2026-12-18)
 

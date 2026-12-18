@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] — 2026-12-18
+
+### Added
+
+- `videoSampleFps` config (default `1`, range 0.1–30) and per-call `video_sample_fps`: `nFrames = min(maxVideoFrames, ceil(duration × videoSampleFps))`. Raise it for denser sampling of short videos without changing the default cap behaviour.
+- Video timing and boundary coverage: a 30 fps gradient-ramp test proves sampled frames land within one source frame of their `timeSeconds`; video-stream duration now takes precedence over a longer container/audio duration; target times are clamped inside the stream and a missing tail frame retries 1–2 source frames back instead of failing the whole ingest.
+- `auto` now really falls back at runtime: an ffprobe failure tries the ffmpeg metadata banner, and an ffmpeg probe/extraction failure retries the file with OpenCV, records `videoBackend: opencv` plus `fallbackFrom: ffmpeg` and a warning. Forced `ffmpeg` still fails explicitly.
+- Video metadata: `creationTime`, `colorTransfer`, `colorPrimaries`, `colorSpace`, `pixelFormat`, `rotation` and `containerDurationSeconds` on video sources where available; HDR/HLG or 10-bit+ sources get an SDR-approximation warning. 270° rotation is covered and source/frame dimensions are checked.
+- A compact `project.json.timeline` (max 200 events) records successful and failed mutating tool actions (`ingest`, `plan`, `build`, `render`, `compare`, `export`) with seq, kind, ok, summary, runId/iteration/duration and small `data`. `review action=status` returns the 10 most recent events and `state.timelineTotal`.
+- Every build copies `build.py` to `runs/<runId>/build.py` and records `scriptSha256` + `scriptSnapshot` in the result and `latestBuild`. `status` reports `state.buildScript` and warns when the current script no longer matches the latest successful build.
+- `docs/development-plan.md`: a researched 0.3+ roadmap covering the FFmpeg/`blender-anything` comparison, `dsh-blender-studio` adopt/defer/reject decisions, and external realism priorities (silhouette compare, mesh QA, lookdev, iteration protocol, optional reference camera). NOTICE now credits dsh-blender-studio for design ideas.
+- Tests: video `videoSampleFps` density and validation, gradient timing, long-audio duration boundary, runtime auto fallback, forced ffmpeg failure, rotation metadata, timeline sequencing/cap/legacy handling, build-script hash/staleness, and E2E timeline + snapshot + stale-script assertions.
+
+### Changed
+
+- `videoBackend` source records may carry optional metadata fields; `durationSeconds` now represents the video stream duration rather than the container duration. Existing source fields and default sampling are unchanged.
+- README, usage, architecture, testing, verification, bundled tool reference and the skill environment step document sampling control, metadata, timeline and snapshots.
+
 ## [0.2.1] — 2026-12-18
 
 ### Added
@@ -49,6 +67,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - An original desk-lamp reference bundle (video, high-resolution stills, source `.blend`), an example plan and build, and a repeatable end-to-end test.
 - Bilingual README, architecture and usage guides, security policy, contribution guide, code of conduct, issue and PR templates, and CI.
 
+[0.3.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.0
 [0.2.1]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.2.1
 [0.2.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.2.0
 [0.1.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.1.0

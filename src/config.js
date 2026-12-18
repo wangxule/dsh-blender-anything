@@ -7,6 +7,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   ffmpegPath: '',
   ffprobePath: '',
   videoBackend: 'auto',
+  videoSampleFps: 1,
   maxVideoFrames: 12,
   highResolutionMinEdge: 1600,
   blenderTimeoutSeconds: 480,
@@ -35,6 +36,15 @@ function readPath(input, key) {
     throw new Error(`Config ${key} must be a string path (empty means auto-discover)`)
   }
   return value.trim()
+}
+
+function readNumber(input, key, fallback, min, max) {
+  const value = input[key]
+  if (value === undefined) return fallback
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+    throw new Error(`Config ${key} must be a number between ${min} and ${max}; got ${JSON.stringify(value)}`)
+  }
+  return value
 }
 
 function readEnum(input, key, fallback, allowed) {
@@ -69,6 +79,7 @@ export function normalizeConfig(raw) {
     ffmpegPath: readPath(input, 'ffmpegPath'),
     ffprobePath: readPath(input, 'ffprobePath'),
     videoBackend: readEnum(input, 'videoBackend', DEFAULT_CONFIG.videoBackend, VIDEO_BACKENDS),
+    videoSampleFps: readNumber(input, 'videoSampleFps', DEFAULT_CONFIG.videoSampleFps, 0.1, 30),
     maxVideoFrames: readInt(input, 'maxVideoFrames', DEFAULT_CONFIG.maxVideoFrames, 1, 60),
     highResolutionMinEdge: readInt(input, 'highResolutionMinEdge', DEFAULT_CONFIG.highResolutionMinEdge, 256, 8192),
     blenderTimeoutSeconds: readInt(input, 'blenderTimeoutSeconds', DEFAULT_CONFIG.blenderTimeoutSeconds, 10, 3600),

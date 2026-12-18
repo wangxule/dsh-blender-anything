@@ -13,7 +13,7 @@
 
 [English](README.md) | 简体中文
 
-> **状态：** 0.2.1 — 视频摄取改为 ffmpeg 优先（OpenCV 兜底），并保留 0.2.0 的 EEVEE 纹理预览与按次长视频抽样；在 26 站泰山场景中实战验证。已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。已向社区目录提交：[awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（待评审）。
+> **状态：** 0.3.0 — 视频采样率控制与运行期 ffmpeg 回退、可验证的帧时间、工程时间线（timeline）和可复现 build 脚本快照；在 0.2.1 的 ffmpeg 优先摄取与 0.2.0 的 EEVEE 纹理预览基础上继续改进。在 26 站泰山场景中实战验证。已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。已向社区目录提交：[awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（待评审）。
 
 ## 你得到什么
 
@@ -22,6 +22,7 @@
 | **尊重分辨率的参考摄取** | 抽取带时间码的视频帧与联系表（ffmpeg 优先，OpenCV 兜底），索引所有图片；每张高清静态图生成四张重叠细节裁切；检测近似重复图片；写出 manifest 与可读的证据台账。 |
 | **先于几何的证据化计划** | 记录看到了什么、真实比例从何而来、哪些部件是 `measured` / `estimated` / `guessed`；校验让证据引用与米制向量保持诚实。 |
 | **可复现的 Blender 构建** | DSH agent 写 `build.py`；插件在后台 Blender 中从空场景执行，保存 `scene.blend`，统计场景并自动取景渲染预览。不需要 GUI 桥接或 Blender addon。 |
+| **可复现的操作轨迹** | 每个会改状态的工具调用会追加到 `project.json.timeline`；每次 build 保留 `runs/<runId>/build.py` 与 SHA-256；`build.py` 在最近一次成功构建后被改动时，`status` 会给出过期警告。 |
 | **对比，而不是凭感觉** | 用参考 id、编号配对与像素诊断生成并排的参考/渲染对比图；历史迭代与对比图都会保留。 |
 | **明确写出局限的交付物** | 导出 `<slug>.blend`、`<slug>.glb`、`manifest.json` 与 `REPORT.md`，其中包含计划、场景统计、警告与不确定项。 |
 
@@ -62,7 +63,7 @@ python -m pip install opencv-python-headless
 在 DSH 的 **Plugins → Add plugin** 中安装 GitHub Release 预构建 tarball，或在 CLI/Web profile 运行：
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.2.1/dsh-blender-anything-0.2.1.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.3.0/dsh-blender-anything-0.3.0.tgz
 ```
 
 也可以直接从仓库源码安装（插件是纯 ESM JavaScript，无构建步骤）：
@@ -135,6 +136,7 @@ npm run test:e2e
 | `ffmpegPath` | 空 → 自动 | 显式 ffmpeg 可执行文件。环境变量：`FFMPEG_PATH` 或 `BLENDER_ANYTHING_FFMPEG`。 |
 | `ffprobePath` | 空 → 自动 | 显式 ffprobe 可执行文件；ffmpeg 元数据回退时可选。环境变量：`FFPROBE_PATH` 或 `BLENDER_ANYTHING_FFPROBE`。 |
 | `videoBackend` | `auto` | 视频解码器：`auto`（ffmpeg 优先，OpenCV 兜底）、`ffmpeg` 或 `opencv`。 |
+| `videoSampleFps` | `1` | `maxVideoFrames` 封顶前的每秒目标采样帧数（0.1–30）；短片可调高以增加采样密度。 |
 | `maxVideoFrames` | `12` | 每个视频最多抽取的关键帧数（1–60）。 |
 | `highResolutionMinEdge` | `1600` | 判定高清并生成细节裁切的长边像素阈值。 |
 | `blenderTimeoutSeconds` | `480` | 单次构建或渲染超时。 |
@@ -151,7 +153,7 @@ npm run test:e2e
 ```
 
 非法配置会在 bundle 加载时明确报错。空路径按环境变量、PATH、项目 `.venv` 与常见 Windows/macOS/Linux 安装位置自动发现；ffmpeg 还遵循 `FFMPEG_PATH` / `FFPROBE_PATH`，配置了不存在的路径会在 doctor/ingest 明确报错。
-`renderEngine` 是 `build` 与 `render` 的默认引擎；给 `blender_anything_run` 传 `engine` 可对单次调用覆盖。`blender_anything_ingest` 可用 `max_video_frames`（1–60）单次覆盖 `maxVideoFrames`。`videoBackend` 选择视频解码器；每个视频源会在 `reference.json` 中记录实际使用的后端。
+`renderEngine` 是 `build` 与 `render` 的默认引擎；给 `blender_anything_run` 传 `engine` 可对单次调用覆盖。`blender_anything_ingest` 可用 `max_video_frames`（1–60）与 `video_sample_fps`（0.1–30）单次覆盖 `maxVideoFrames` 与 `videoSampleFps`。`videoBackend` 选择视频解码器；每个视频源记录实际使用的后端。会改状态的操作会写入 `project.json.timeline`；`review action=status` 返回最近事件与 build 脚本 hash 对比。
 
 ## 它不是
 
@@ -170,7 +172,7 @@ npm run test:e2e
   scene.blend         最近一次成功构建
   renders/iter-NN/    预览 PNG + report.json
   reviews/            compare-NN.jpg/.json, render-sheet-NN.jpg/.json
-  runs/<runId>/       build/render/export 日志 + summary.json
+  runs/<runId>/       build/render/export 日志 + summary.json；build.py 快照 + 脚本 hash
   deliverables/       <slug>.blend, <slug>.glb, manifest.json, REPORT.md
 ```
 
@@ -178,6 +180,7 @@ npm run test:e2e
 
 - [使用指南](docs/usage.md) — 安装、配置、完整流程、排障。
 - [架构](docs/architecture.md) — 模块、DSH 集成、数据流、安全边界。
+- [后续开发计划（0.3+）](docs/development-plan.md) — FFmpeg/`blender-anything` 对照、`dsh-blender-studio` 采纳/暂缓判断，以及更写实建模的路线图。
 - [先行研究](docs/prior-art.md) — 从 blender-anything 与 dsh-blender-plugin 学到的机制与教训。
 - [市场投稿说明](docs/market-submission.md) — dsh-market / awesome-dsh-plugin 收录清单与 PR 文案。
 - `skills/blender-anything/` — 随包 skill 与参考（[计划/证据](skills/blender-anything/references/plan-and-evidence.md)、[构建指南](skills/blender-anything/references/build-guide.md)、[复查清单](skills/blender-anything/references/review-checklist.md)、[工具参考](skills/blender-anything/references/tool-reference.md)）。
@@ -196,6 +199,6 @@ npm run validate   # 校验包 manifest、bundle patch、locale、详情图、�
 
 ## 致谢与许可证
 
-Blender Anything 使用 MIT 许可证，不是 fork。工作流受到 [blender-anything](https://github.com/TiElixir/blender-anything)（MIT）与 [dsh-blender-plugin](https://github.com/sixtysevenlf/dsh-blender-plugin)（BSD-3-Clause）的 DSH 集成实践启发；未包含两者的源代码。详见 [NOTICE](NOTICE) 与 [docs/prior-art.md](docs/prior-art.md)。
+Blender Anything 使用 MIT 许可证，不是 fork。工作流受到 [blender-anything](https://github.com/TiElixir/blender-anything)（MIT）、[dsh-blender-plugin](https://github.com/sixtysevenlf/dsh-blender-plugin)（BSD-3-Clause）的 DSH 集成实践，以及 [dsh-blender-studio](https://github.com/STARDUSTLC666/dsh-blender-studio)（MIT）的设计思路启发；未包含这些项目的源代码。详见 [NOTICE](NOTICE) 与 [docs/prior-art.md](docs/prior-art.md)。
 
 Blender 是 Blender Foundation 的商标。本项目与 Blender Foundation 无关联，也未获其背书。

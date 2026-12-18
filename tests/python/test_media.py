@@ -137,6 +137,34 @@ def _write_step_video(path):
         writer.release()
 
 
+def _write_gradient_video(path, rate=30, seconds=3):
+    """A 64x64 clip whose brightness rises by 2 per source frame (timing contract fixture)."""
+    count = int(rate * seconds)
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), float(rate), (64, 64))
+    if not writer.isOpened():
+        raise RuntimeError("cv2.VideoWriter could not open %s" % path)
+    try:
+        for index in range(count):
+            writer.write(np.full((64, 64, 3), 20 + 2 * index, dtype=np.uint8))
+    finally:
+        writer.release()
+
+
+def _write_long_audio_video(video, output):
+    """Remux video with a 4 s silent audio track so the container outlives the video stream."""
+    subprocess.run(
+        [
+            FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-i", str(video),
+            "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+            "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "32k",
+            "-t", "4", str(output),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=120,
+    )
+
+
 class MediaIngestTests(unittest.TestCase):
     maxDiff = None
 
@@ -158,6 +186,8 @@ class MediaIngestTests(unittest.TestCase):
         cls.clip = cls.media / "clip.mp4"
         cls.short_clip = cls.media / "short.mp4"
         cls.steps = cls.media / "steps.mp4"
+        cls.gradient = cls.media / "gradient.mp4"
+        cls.long_audio = cls.media / "long-audio.mp4"
 
         _scene(1600, 1200, 1).save(cls.highres)
         dupe = _scene(800, 600, 2)
@@ -173,6 +203,9 @@ class MediaIngestTests(unittest.TestCase):
         _write_video(cls.clip, 640, 360, 30.0, 60)
         _write_video(cls.short_clip, 480, 270, 30.0, 10)
         _write_step_video(cls.steps)
+        _write_gradient_video(cls.gradient)
+        if FFMPEG and FFPROBE:
+            _write_long_audio_video(cls.clip, cls.long_audio)
 
     # -- helpers ---------------------------------------------------------
 
@@ -306,9 +339,15 @@ class MediaIngestTests(unittest.TestCase):
         video1 = sources[4]
         video2 = sources[5]
         self.assertEqual(
-            list(video1.keys()),
+            list(video1.keys())[:10],
             ["id", "type", "path", "name", "width", "height", "fps", "durationSeconds", "frameCount", "videoBackend"],
         )
+        if FFMPEG:
+            self.assertEqual(list(video1.keys())[10:], ["pixelFormat", "containerDurationSeconds"])
+            self.assertEqual(video1["pixelFormat"], "yuv420p")
+            self.assertAlmostEqual(video1["containerDurationSeconds"], 2.0, places=2)
+        else:
+            self.assertEqual(list(video1.keys())[10:], [])
         self.assertEqual((video1["width"], video1["height"]), (640, 360))
         self.assertAlmostEqual(video1["fps"], 30.0, places=3)
         self.assertAlmostEqual(video1["durationSeconds"], 2.0, places=3)
@@ -853,6 +892,105 @@ class MediaIngestTests(unittest.TestCase):
             with Image.open(project / frame["path"]) as image:
                 self.assertEqual(image.size, (240, 320))
             self.assertEqual((frame["width"], frame["height"]), (240, 320))
+
+
+    def test_video_sample_fps_increases_density_before_max_cap(self):
+        project = self._project("sample-fps")
+        doc = self._ok(
+            self._ingest(
+                project,
+                [str(self.clip)],
+                ["--video-sample-fps", "2", "--max-video-frames", "4"],
+            )
+        )
+        self.assertEqual(doc["sources"][0]["frameCount"], 60)
+        frames = doc["derived"]["frames"]
+        self.assertEqual(len(frames), 4)
+        self.assertEqual([frame["timeSeconds"] for frame in frames], [0.25, 0.75, 1.25, 1.75])
+        for frame in frames:
+            self.assertTrue((project / frame["path"]).is_file())
+
+    def test_invalid_video_sample_fps_is_rejected(self):
+        project = self._project("sample-fps-invalid")
+        payload = self._fail(self._ingest(project, [str(self.clip)], ["--video-sample-fps", "0"]))
+        self.assertIn("video-sample-fps", payload["error"])
+        payload = self._fail(self._ingest(project, [str(self.clip)], ["--video-sample-fps", "30.1"]))
+        self.assertIn("video-sample-fps", payload["error"])
+        self.assertFalse((project / "references" / "reference.json").exists())
+
+    @unittest.skipUnless(FFMPEG, "ffmpeg is not available")
+    def test_ffmpeg_sample_times_land_within_one_source_frame(self):
+        project = self._project("ffmpeg-timing")
+        doc = self._ok(self._ingest(project, [str(self.gradient)], ["--video-backend", "ffmpeg"]))
+        frames = doc["derived"]["frames"]
+        self.assertEqual(len(frames), 3)
+        self.assertEqual([frame["timeSeconds"] for frame in frames], [0.5, 1.5, 2.5])
+        for frame in frames:
+            with Image.open(project / frame["path"]) as image:
+                level = float(np.asarray(image.convert("L"), dtype=float).mean())
+            estimated_index = (level - 20.0) / 2.0
+            expected_index = frame["timeSeconds"] * 30.0
+            self.assertLessEqual(
+                abs(estimated_index - expected_index),
+                1.0,
+                "frame %s at %.2fs decoded near source frame %.2f (expected %.2f)"
+                % (frame["id"], frame["timeSeconds"], estimated_index, expected_index),
+            )
+
+
+    @unittest.skipUnless(FFMPEG and FFPROBE, "ffmpeg and ffprobe are not both available")
+    def test_stream_duration_wins_over_longer_audio_track(self):
+        project = self._project("long-audio")
+        doc = self._ok(self._ingest(project, [str(self.long_audio)], ["--video-backend", "ffmpeg", "--max-video-frames", "4"]))
+        source = doc["sources"][0]
+        self.assertAlmostEqual(source["durationSeconds"], 2.0, places=1)
+        self.assertAlmostEqual(source["containerDurationSeconds"], 4.0, places=1)
+        self.assertEqual([frame["timeSeconds"] for frame in doc["derived"]["frames"]], [0.5, 1.5])
+        self.assertEqual(len(doc["derived"]["frames"]), 2)
+        for frame in doc["derived"]["frames"]:
+            self.assertTrue((project / frame["path"]).is_file())
+
+    @unittest.skipUnless(FFMPEG and FFPROBE, "ffmpeg and ffprobe are not both available")
+    def test_rotation_metadata_is_recorded_and_source_matches_frames(self):
+        rotated = self.media / "rotated-steps-270.mp4"
+        completed = subprocess.run(
+            [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-display_rotation", "270", "-i", str(self.steps), "-c", "copy", str(rotated)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=120,
+        )
+        if completed.returncode != 0:
+            self.skipTest("this ffmpeg cannot write display rotation metadata")
+        project = self._project("ffmpeg-rotated-270")
+        doc = self._ok(self._ingest(project, [str(rotated)], ["--video-backend", "ffmpeg", "--max-video-frames", "2"]))
+        source = doc["sources"][0]
+        self.assertEqual((source["width"], source["height"]), (240, 320))
+        self.assertIn("rotation", source)
+        # ffprobe uses a signed display-matrix angle; 270° can be reported as -90°.
+        self.assertEqual(abs(int(source["rotation"])) % 180, 90)
+        for frame in doc["derived"]["frames"]:
+            self.assertEqual((frame["width"], frame["height"]), (240, 320))
+
+    def test_auto_falls_back_to_opencv_when_ffmpeg_fails_at_runtime(self):
+        project = self._project("auto-runtime-fallback")
+        # A real executable that is not ffmpeg: ffprobe may succeed, but frame extraction fails.
+        args = ["--video-backend", "auto", "--ffmpeg", sys.executable]
+        if FFPROBE:
+            args += ["--ffprobe", FFPROBE]
+        doc = self._ok(self._ingest(project, [str(self.clip)], args))
+        source = doc["sources"][0]
+        self.assertEqual(source["videoBackend"], "opencv")
+        self.assertEqual(len(doc["derived"]["frames"]), 2)
+        self.assertTrue(any("ffmpeg" in warning.lower() and "opencv" in warning.lower() for warning in doc["warnings"]), doc["warnings"])
+
+    def test_forced_ffmpeg_still_fails_when_ffmpeg_cannot_extract(self):
+        project = self._project("forced-ffmpeg-runtime-failure")
+        args = ["--video-backend", "ffmpeg", "--ffmpeg", sys.executable]
+        if FFPROBE:
+            args += ["--ffprobe", FFPROBE]
+        payload = self._fail(self._ingest(project, [str(self.clip)], args))
+        self.assertIn("cannot decode video", payload["error"].lower())
+        self.assertFalse((project / "references" / "reference.json").exists())
 
 
 if __name__ == "__main__":
