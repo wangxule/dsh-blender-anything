@@ -62,6 +62,8 @@ The 0.2.0 features came directly from building [Shuyou Taishan](https://github.c
 
 Manual overlay inspection on the kept E2E project showed the light desk-lamp reference is recovered by the border-seeded GrabCut fallback (maskSource grabcut-border-seeded; largestComponentShare 0.99–1.0), while the synthetic flat-background tests use the border-background path. IoU is low by design for the auto-framed orthographic render vs the perspective reference, so it is reported only as bbox-normalized shape evidence — no pass/fail threshold.
 
+GitHub Actions run [50248134627](https://github.com/wangxule/dsh-blender-anything/actions/runs/50248134627) passed on Ubuntu and Windows for commit `1bf6fec`. Release [v0.3.1](https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.1) carries `dsh-blender-anything-0.3.1.tgz` (9,423,901 B; SHA-256 `f29e64b6a841131aece97f27785855adc42779e0d99bdab15f13ef04c5068381`).
+
 ## 0.3.0 addendum — sampling control, runtime fallback, timeline and snapshots (2026-12-18)
 
 ### New in 0.3.0

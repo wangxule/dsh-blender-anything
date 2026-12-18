@@ -361,3 +361,12 @@ gh pr create --repo awesome-dsh-plugin/awesome-dsh-plugin \
 - 0.3.0 新能力：`videoSampleFps` / `video_sample_fps` 采样控制；ramp 时序回归；stream duration 优先与尾帧容错；运行期 ffmpeg → OpenCV 回退；creation_time / color / rotation 元数据与 HDR warning；`project.json.timeline`；build.py 快照 + SHA-256 与 stale-script warning。
 - 调研与后续计划：[development-plan.md](development-plan.md) — 对照 blender-anything 的 FFmpeg 做法、评估 dsh-blender-studio 的工作流录制 / 配方 / 回放，并给出写实建模（轮廓对比 / Mesh QA / lookdev / 迭代协议 / 可选相机）的优先级；NOTICE 已补充 dsh-blender-studio（MIT）的设计归属。
 - 验证：Node 29 / Python 51 / validate 128 / E2E PASS（timeline = ingest→plan→build→compare→export，build.py 快照一致，stale warning 生效）；GitHub Actions run [50246212668](https://github.com/wangxule/dsh-blender-anything/actions/runs/50246212668) 在 Ubuntu 与 Windows 均通过。
+
+---
+
+## 0.3.1 更新（2026-12-18）
+
+- `main` 已推 **v0.3.1**（commit `1bf6fec`）；Release：<https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.1>；tarball `dsh-blender-anything-0.3.1.tgz`，**9,423,901 B**，SHA-256 `f29e64b6a841131aece97f27785855adc42779e0d99bdab15f13ef04c5068381`。
+- PR fork 分支已更新到 `74802f326c8de0453b19d5293c98b0e683bb47df`（entry tarball → v0.3.1）；PR 正文更新为 29 Node / 54 Python 并新增评论 <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208#issuecomment-7833563193>。PR 仍为 open / mergeable；年龄 gate 未过，**未合并 / 未上架 dsh-market**。
+- 0.3.1 新能力：`compare` pairs 的 bbox 归一化轮廓诊断（IoU、boundaryMeanPx、areaRatio、aspectDelta）、灰/绿/粉 overlay、border-background mask 与 border-seeded GrabCut 回退（`grabcut-border-seeded`）、结果字段 `silhouetteOverlays` / `silhouetteAvailablePairs` / `silhouetteNote`；不可靠时明确 `available:false`。模型输出仍是“形状诊断，不是准确率/同机位”，无阈值判定。
+- 验证：Node 29 / Python 54 / validate 128 / E2E PASS（compare 报告 3 个 pair 的 silhouette 可用、overlay 存在；timeline、快照、EEVEE 断言通过）；GitHub Actions run [50248134627](https://github.com/wangxule/dsh-blender-anything/actions/runs/50248134627) 在 Ubuntu 与 Windows 均通过。
