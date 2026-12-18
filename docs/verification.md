@@ -62,7 +62,9 @@ The 0.2.0 features came directly from building [Shuyou Taishan](https://github.c
 ### Known limits of this evidence
 
 - Optional LPIPS/CLIP compute paths are implemented defensively but not exercised live because torch/LPIPS/CLIP are not installed; SSIM runs and skip paths are tested. The optional glTF validator was verified only on its missing-dependency skip path.
-- No live DSH profile session was re-run for 0.6.0; this layer is verified through the Node tool harness plus real Blender/Python E2E. 0.4.0/0.5.0 CI runs are recorded below; 0.6.0 CI is appended after the unified push.
+- No live DSH profile session was re-run for 0.6.0; this layer is verified through the Node tool harness plus real Blender/Python E2E. 0.4.0/0.5.0 CI runs are recorded below; the 0.6.0 CI record is immediately below this addendum.
+
+GitHub Actions run [50262846197](https://github.com/wangxule/dsh-blender-anything/actions/runs/50262846197) passed on Ubuntu and Windows for commit `91319f4`. Release [v0.6.0](https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.6.0) carries `dsh-blender-anything-0.6.0.tgz` (9,655,316 B; SHA-256 `50bd23c0e40af21c07ae2fe7ea489a0355860f4ef23c4bcf9f0ed663bb61e11b`). Two earlier Ubuntu CI runs (50261980997 at 63599d3, 50262473224 at 65c8511) exposed ffmpeg-build-dependent VFR timing assumptions in new tests: Ubuntu ffmpeg reported avgFrameRate 19.048 instead of 18.75 and a slightly shorter stream duration. The tests now assert the reported frame-rate band and derive midpoint targets from reported duration; commit 91319f4 is green on both platforms.
 
 ## 0.5.0 addendum — copyable recipe with optional build and reference camera refcam (2026-12-18)
 

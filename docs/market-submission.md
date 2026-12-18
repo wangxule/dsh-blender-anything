@@ -406,3 +406,12 @@ gh pr create --repo awesome-dsh-plugin/awesome-dsh-plugin \
 - PR fork 分支已更新到 `644b36570c9212340029508b10765856176afa0b`（entry tarball → v0.5.0）；PR 正文更新为 54 Node / 58 Python 并新增评论 <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208#issuecomment-7834920798>。PR 仍为 open / mergeable；年龄 gate 未过，**未合并 / 未上架 dsh-market**。
 - 0.5.0 新能力：可复制 `review-recipe.json` + `review action=recipe`（可选 build、compare、render_views、export；dry_run/stopOnError/前置检查；不写全局目录）；可选 `plan.camera` + `refcam` 透视视角（source/confidence 必填，示例相机 estimated 55 mm，不是标定解）；`refcam` 已加入 VIEWS 与工具描述。
 - 验证：Node 54 / Python 58（18 real-Blender）/ validate 128 / E2E PASS（refcam 55mm PERSP；recipe dry-run 零写入 + build→compare→export 到 iteration 2；此前 0.4.x/0.3.x 断言通过）；GitHub Actions run [50256571711](https://github.com/wangxule/dsh-blender-anything/actions/runs/50256571711) 在 Ubuntu 与 Windows 均通过。
+
+---
+
+## 0.6.0 更新（2026-12-18）
+
+- `main` 统一提交 **63599d3**（剩余路线图深度补全，v0.6.0），随后为 CI 稳定性补两个测试提交 `65c8511`、`91319f4`（VFR 帧率/中点 target 的平台可移植断言）。Release：<https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.6.0>；tarball `dsh-blender-anything-0.6.0.tgz`，**9,655,316 B**，SHA-256 `50bd23c0e40af21c07ae2fe7ea489a0355860f4ef23c4bcf9f0ed663bb61e11b`。
+- PR fork 分支已更新到 `bdc5f2ab31dd73318e705f3de70127cfe41cf562`（entry tarball → v0.6.0）；PR 正文更新为 79 Node / 105 Python 并新增评论 <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208#issuecomment-7835826005>。PR 仍为 open / mergeable；年龄 gate 未过，**未合并 / 未上架 dsh-market**。
+- 0.6.0 深度补全：单遍 ffmpeg + PTS/VFR + 18 格分页 + 首尾帧 + 测量网格；PBR 表、调色板取样、clay/wire QA、qualityAudit、可选本地 HDRI；显式 silhouette mask；blind critic packet/record；relative-only 可选 grader（SSIM + LPIPS/CLIP soft-skip）；`plan.reconstruction` 出处与可选 glTF 验证脚本。
+- 验证：Node 79 / Python 105（29 real-Blender）/ validate 128 / E2E PASS（含 clay/wire、palette、critic、grader、qualityAudit 深度步骤）；GitHub Actions run [50262846197](https://github.com/wangxule/dsh-blender-anything/actions/runs/50262846197) 在 Ubuntu 与 Windows 均通过。前两次 Ubuntu run（50261980997、50262473224）因 ffmpeg 版本差异暴露 VFR 测试的时间假设，已改为使用 reported frame-rate band 与 reported duration 派生 target；最终绿色。
