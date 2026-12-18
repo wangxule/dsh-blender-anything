@@ -13,7 +13,7 @@
 
 [English](README.md) | 简体中文
 
-> **状态：** 0.1.0 — 早期版本，已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。
+> **状态：** 0.1.0 — 早期版本，已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。已向社区目录提交：[awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（待评审）。
 
 ## 你得到什么
 
