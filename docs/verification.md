@@ -60,6 +60,8 @@ The 0.2.0 features came directly from building [Shuyou Taishan](https://github.c
 | `npm run validate` | 128 passed, 0 failed. |
 | `npm run test:e2e` | **PASS**; preset dry-run (zero writes) and run (3 steps: compare → render → export), ledger P1/P3 record, status acceptance pass, BUILD_BUSY second build, plus all prior Mesh QA/silhouette/lookdev/GLB assertions. |
 
+GitHub Actions run [50254966062](https://github.com/wangxule/dsh-blender-anything/actions/runs/50254966062) passed on Ubuntu and Windows for commit `5977bd0`. Release [v0.4.0](https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.4.0) carries `dsh-blender-anything-0.4.0.tgz` (9,471,459 B; SHA-256 `32faf017e65b41be3f485ed4134d3784f68646659c0b4cf11a3f2c8418c1d5c2`).
+
 ## 0.3.3 addendum — optional lookdev studio rig and post-export GLB readback (2026-12-18)
 
 ### New in 0.3.3

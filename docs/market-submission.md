@@ -388,3 +388,12 @@ gh pr create --repo awesome-dsh-plugin/awesome-dsh-plugin \
 - PR fork 分支已更新到 `26908afb31ffabe7e7f5747179093852fbcc3cfc`（entry tarball → v0.3.3）；PR 正文更新为 36 Node / 56 Python 并新增评论 <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208#issuecomment-7834120353>。PR 仍为 open / mergeable；年龄 gate 未过，**未合并 / 未上架 dsh-market**。
 - 0.3.3 新能力：可选 `lookdev` 影棚（3 盏按 half-diagonal 缩放的 AREA 灯、逐视图摆位、中性 world、接地平面、EEVEE + AgX；临时隐藏场景灯/换 world 后清理，`scene.blend` 不变；`renderLookdev` 配置）；导出后 GLB 回读 `glbReadback`（glTF 版本、scene/node/mesh/primitive/三角形/材质/bin 字节；进入 result / manifest / report / project.deliverables；失败或计数过低为 warning）。
 - 验证：Node 36 / Python 56（16 real-Blender）/ validate 128 / E2E PASS（glbReadback：1 scene、14 nodes、13 meshes、74,760 indexed triangles、6 materials；lookdev EEVEE override、3 灯 + backdrop、scene hash 不变）；GitHub Actions run [50251658272](https://github.com/wangxule/dsh-blender-anything/actions/runs/50251658272) 在 Ubuntu 与 Windows 均通过。
+
+---
+
+## 0.4.0 更新（2026-12-18）
+
+- `main` 已推 **v0.4.0**（commit `5977bd0`）；Release：<https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.4.0>；tarball `dsh-blender-anything-0.4.0.tgz`，**9,471,459 B**，SHA-256 `32faf017e65b41be3f485ed4134d3784f68646659c0b4cf11a3f2c8418c1d5c2`。
+- PR fork 分支已更新到 `2be6612ca135eb01307d0d00e64d32b08511a45d`（entry tarball → v0.4.0）；PR 正文更新为 50 Node / 56 Python 并新增评论 <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208#issuecomment-7834670768>。PR 仍为 open / mergeable；年龄 gate 未过，**未合并 / 未上架 dsh-market**。
+- 0.4.0 新能力：`review-preset.json` + `review action=preset`（dry_run 零写入、PRESET_NOT_READY 前置检查、stopOnError）；`status.acceptance` 6 项确定性流程检查；`review action=ledger` → `reviews/iterations.json`（P0–P3、必须带 evidence、按 iteration 替换、停止建议）；`.build.lock`（O_EXCL、stale reclaim、BUILD_BUSY）。
+- 验证：Node 50 / Python 56 / validate 128 / E2E PASS（preset dry-run/run、ledger、acceptance 生命周期、BUILD_BUSY、此前 Mesh QA/silhouette/lookdev/GLB 断言）；GitHub Actions run [50254966062](https://github.com/wangxule/dsh-blender-anything/actions/runs/50254966062) 在 Ubuntu 与 Windows 均通过。
