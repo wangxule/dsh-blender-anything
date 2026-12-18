@@ -397,3 +397,12 @@ gh pr create --repo awesome-dsh-plugin/awesome-dsh-plugin \
 - PR fork 分支已更新到 `2be6612ca135eb01307d0d00e64d32b08511a45d`（entry tarball → v0.4.0）；PR 正文更新为 50 Node / 56 Python 并新增评论 <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208#issuecomment-7834670768>。PR 仍为 open / mergeable；年龄 gate 未过，**未合并 / 未上架 dsh-market**。
 - 0.4.0 新能力：`review-preset.json` + `review action=preset`（dry_run 零写入、PRESET_NOT_READY 前置检查、stopOnError）；`status.acceptance` 6 项确定性流程检查；`review action=ledger` → `reviews/iterations.json`（P0–P3、必须带 evidence、按 iteration 替换、停止建议）；`.build.lock`（O_EXCL、stale reclaim、BUILD_BUSY）。
 - 验证：Node 50 / Python 56 / validate 128 / E2E PASS（preset dry-run/run、ledger、acceptance 生命周期、BUILD_BUSY、此前 Mesh QA/silhouette/lookdev/GLB 断言）；GitHub Actions run [50254966062](https://github.com/wangxule/dsh-blender-anything/actions/runs/50254966062) 在 Ubuntu 与 Windows 均通过。
+
+---
+
+## 0.5.0 更新（2026-12-18）
+
+- `main` 已推 **v0.5.0**（commit `c3155c6`）；Release：<https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.5.0>；tarball `dsh-blender-anything-0.5.0.tgz`，**9,482,405 B**，SHA-256 `ce0403c5270046d2105e755f2653102e4d04ea70d3354d4c4cac3750cf180279`。
+- PR fork 分支已更新到 `644b36570c9212340029508b10765856176afa0b`（entry tarball → v0.5.0）；PR 正文更新为 54 Node / 58 Python 并新增评论 <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208#issuecomment-7834920798>。PR 仍为 open / mergeable；年龄 gate 未过，**未合并 / 未上架 dsh-market**。
+- 0.5.0 新能力：可复制 `review-recipe.json` + `review action=recipe`（可选 build、compare、render_views、export；dry_run/stopOnError/前置检查；不写全局目录）；可选 `plan.camera` + `refcam` 透视视角（source/confidence 必填，示例相机 estimated 55 mm，不是标定解）；`refcam` 已加入 VIEWS 与工具描述。
+- 验证：Node 54 / Python 58（18 real-Blender）/ validate 128 / E2E PASS（refcam 55mm PERSP；recipe dry-run 零写入 + build→compare→export 到 iteration 2；此前 0.4.x/0.3.x 断言通过）；GitHub Actions run [50256571711](https://github.com/wangxule/dsh-blender-anything/actions/runs/50256571711) 在 Ubuntu 与 Windows 均通过。

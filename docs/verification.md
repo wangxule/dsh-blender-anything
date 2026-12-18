@@ -59,6 +59,8 @@ The 0.2.0 features came directly from building [Shuyou Taishan](https://github.c
 | `npm run validate` | 128 passed, 0 failed. |
 | `npm run test:e2e` | **PASS**; refcam perspective (55 mm, type PERSP, source/confidence recorded), recipe dry-run zero writes + run build→compare→export producing iteration 2, acceptance pass after recipe; prior 0.4.x preset/ledger/BUILD_BUSY and 0.3.x checks pass. |
 
+GitHub Actions run [50256571711](https://github.com/wangxule/dsh-blender-anything/actions/runs/50256571711) passed on Ubuntu and Windows for commit `c3155c6`. Release [v0.5.0](https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.5.0) carries `dsh-blender-anything-0.5.0.tgz` (9,482,405 B; SHA-256 `ce0403c5270046d2105e755f2653102e4d04ea70d3354d4c4cac3750cf180279`).
+
 ## 0.4.0 addendum — review presets, acceptance, build lock and iteration ledger (2026-12-18)
 
 ### New in 0.4.0
