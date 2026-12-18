@@ -44,7 +44,7 @@ The 0.2.0 features came directly from building [Shuyou Taishan](https://github.c
 
 ## 0.7.1 addendum — post-release review fixes (2026-12-18)
 
-A read-only review of the 0.7.0 Sculta integration found the following issues; all fixed in 0.7.1 with regression tests.
+A read-only review of the 0.7.0 Sculta integration found the following issues; all fixed in 0.7.1 with regression tests (commit `ce1a258`).
 
 ### Fixes
 
@@ -66,7 +66,7 @@ A read-only review of the 0.7.0 Sculta integration found the following issues; a
 | npm run test:e2e | PASS after 0.7.1 fixes: doctor optional sculta check present and not required; all earlier checks green. |
 | npm run validate | **128 passed, 0 failed.** |
 | node scripts/optional-sculta.mjs --smoke --json (new plate) | ok:true, 160 triangles, 1 material, PNG/SVG bytes present; outputBytes recorded. |
-| GitHub Actions CI / v0.7.1 release | recorded after the 0.7.1 push. |
+| GitHub Actions CI / v0.7.1 release | run [50278698986](https://github.com/wangxule/dsh-blender-anything/actions/runs/50278698986) passed on Ubuntu and Windows for commit `ce1a258`. Release [v0.7.1](https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.7.1) carries `dsh-blender-anything-0.7.1.tgz` (9,685,990 B; SHA-256 `edc07db27cd00174b185ecaadb1c8b08c7f9ac6ea20976706ac865a3dc1881f4`). |
 
 ### Known limits
 

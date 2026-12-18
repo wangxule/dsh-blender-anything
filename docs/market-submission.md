@@ -424,3 +424,12 @@ gh pr create --repo awesome-dsh-plugin/awesome-dsh-plugin \
 - PR fork 分支已更新到 `a97c0cf67227ccecfba2846784792fa9133fb3de`（entry tarball → v0.7.0）；PR 正文更新为 89 Node / 105 Python 并新增评论 <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208#issuecomment-7837563713>。PR 仍为 open / mergeable；年龄 gate 未过，**未合并 / 未上架 dsh-market**。
 - 0.7.0：接受 Sculta 为可选、外部、非默认后端（GPL-3.0-or-later，用户自行安装；不 bundle/不依赖/不复制代码）；新增 `action=sculta`、`scultaPath`/`scultaTimeoutSeconds`、doctor optional `sculta` check、`sculta` timeline kind、`project.latestSculta`/`status.state.sculta`、严格失败无输出、真实 GLB 回读门、`skills/blender-anything/references/sculta-optional.md` 与文档；acceptance/deliverables 不变。
 - 验证：Node 89 tests / 25 files（87 pass，2 个 live Sculta tests 无 SCULTA_PATH 时 skip；本地显式 SCULTA_PATH 时 2/2 pass）、Python 105、validate 128、E2E PASS；真实 Sculta 0.4.8-dev flange 160 triangles + strict exit-3 smoke。GitHub Actions run [50274963539](https://github.com/wangxule/dsh-blender-anything/actions/runs/50274963539) 在 Ubuntu 与 Windows 均通过。
+
+---
+
+## 0.7.1 评审修复更新（2026-12-18）
+
+- main 提交 **ce1a258**（fix: resolve Sculta review findings (v0.7.1)）修复 0.7.0 评审发现并补回归测试。Release：<https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.7.1>；tarball dsh-blender-anything-0.7.1.tgz，**9,685,990 B**，SHA-256 edc07db27cd00174b185ecaadb1c8b08c7f9ac6ea20976706ac865a3dc1881f4。
+- PR fork 分支更新：entry commit **435b587dfdcf8997ebc6a692f811da743bbe95a9**（→ v0.7.1），PR 正文更新，最新评论 <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208#issuecomment-7838072335>；PR 仍 open / mergeable，未合并 / 未上架。
+- 修复：doctor Sculta probe 不再用不存在的 project_dir 当 cwd；abort 抛 signal.reason；Windows npm extensionless shim/.cmd PATH 发现给可操作诊断；失败结果补 durationMs；执行冻结快照并按快照哈希；publish 中途失败回滚；两个点开头文件名误拒；optional smoke 校验 PNG/SVG；文档校正与独立重写示例 fixture。
+- 验证：Node **92 tests / 25 files**（90 pass，2 live skip；有 SCULTA_PATH 时 live 2/2）；Python 105；validate 128；E2E PASS；GitHub Actions run [50278698986](https://github.com/wangxule/dsh-blender-anything/actions/runs/50278698986) Ubuntu + Windows 通过。
