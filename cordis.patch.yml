@@ -1,0 +1,6 @@
+# dsh-blender-anything bundle layer.
+# Register the host plugin; its tools and bundled skill appear while the bundle is enabled.
+- insert:
+    - id: dsh-blender-anything
+      name: dsh-blender-anything
+      config: {}

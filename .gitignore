@@ -1,0 +1,15 @@
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+*.log
+.tmp/
+.test-tmp/
+coverage/
+dist/
+*.tgz
+examples/**/work/
+examples/**/renders/
+examples/**/deliverables/
+examples/**/*.blend1
