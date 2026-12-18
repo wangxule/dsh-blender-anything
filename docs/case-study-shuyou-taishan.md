@@ -9,7 +9,7 @@
 | Model | What it contains | Evidence |
 | --- | --- | --- |
 | `taishan-panorama.glb` | 300×300 vertex DEM terrain (178,802 triangles), 1536² Esri World Imagery texture, cut-block strata skirt, two-tier stone plinth, three gold rules, a spline route line and 26 hotspots. 184,882 triangles, 17 mesh nodes, 7 materials, 2 embedded textures; 6.2 MB. | 5 ingested references, 11 evidence items, 11 plan parts, 7 build iterations, 6 review pairs, exported GLB |
-| `hongmen-route.glb` | A 26-station mountain diorama: 26 distinct landmark models (archways, temples, pavilions, bridges, inscriptions, pines, the Nantianmen gate, Bixia Temple, Yuhuangding), a continuous stone stairway, pine forest, cloud bands, gold inscriptions and a black lacquer title plinth. 181,645 triangles, 114,565 vertices, 36 objects, 33 materials; 26 stop camera poses. | 19 ingested references, 22 evidence items, 32 plan parts, EEVEE previews, camera verification, exported GLB |
+| `hongmen-route.glb` | A 26-station mountain diorama: 26 distinct landmark models (archways, temples, pavilions, bridges, inscriptions, pines, the Nantianmen gate, Bixia Temple, Yuhuangding), a continuous stone stairway, pine forest, cloud bands, gold inscriptions and a black lacquer title plinth. 181,449 triangles, 192,277 vertices, 33 objects, 33 materials; 26 stop camera poses. | 19 ingested references, 22 evidence items, 32 plan parts, EEVEE previews, camera verification, exported GLB |
 
 Both models use the plugin's real workflow artifacts, kept in the app repository:
 
@@ -21,8 +21,8 @@ The app then consumes the exported GLB plus a layout file written by each `build
 ## Working facts worth keeping
 
 - **Real DEM, honest limits.** The terrain is sourced from Terrain Tiles (Mapzen/Tilezen, SRTM) at z12 and the satellite texture from Esri World Imagery at z13. The 30 m-class DEM peaks at 1521 m while the published summit is 1532.7 m; the model does not stretch the summit to match the number. The difference is documented in `data/model-panorama.json` and `docs/SOURCES.md` of the app.
-- **Long build works.** 184,882 triangles and a 6.2 MB GLB with two embedded textures built headlessly in a few seconds after ~7 iterations. A 181,645-triangle route build with 33 materials took ~4 s.
-- **Large scene readability needs camera work.** The route modeler wrote a separate camera-search script, sampled the scene and verified 26 stop cameras because auto-framing a single wide view is not enough for a 26-stop narrative. The app reads those poses; the plugin itself still does its default auto-framed QA views.
+- **Long build works.** 184,882 triangles and a 6.2 MB GLB with two embedded textures built headlessly in a few seconds after ~7 iterations. A 181,449-triangle route build with 33 materials took ~4 s.
+- **Large scene readability needs camera work.** The route modeler wrote a separate camera-search script, sampled the scene and rendered a 26-stop camera contact sheet because auto-framing a single wide view is not enough for a 26-stop narrative. The app reads those poses; the plugin itself still does its default auto-framed QA views.
 - **The preview engine mattered.** The first Workbench builds made the satellite texture and PBR materials invisible. EEVEE previews revealed the real look (and the review compare sheet could finally be judged against the reference photos).
 - **A small number bug stopped a large build.** The first terrain render report contained `-0.0` in `views[].camera.rotationEuler`, which DSH's lossless-JSON tool result validation rejected. Normalising the rounded numbers fixed the loop.
 
