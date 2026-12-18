@@ -29,6 +29,11 @@ test('tool schemas expose max_video_frames and the engine enum', () => {
   assert.equal(review.parameters.properties.action.enum.includes('recipe'), true)
   assert.equal(review.parameters.properties.action.enum.includes('ledger'), true)
   assert.equal(review.parameters.properties.action.enum.includes('preset'), true)
+  assert.equal(run.parameters.properties.action.enum.includes('sculta'), true)
+  assert.deepEqual(run.parameters.properties.out.items.enum, ['glb', 'png', 'svg'])
+  assert.match(run.parameters.properties.out.description, /include glb/i)
+  assert.match(run.description, /GPL-3\.0-or-later/i)
+  assert.match(run.description, /not bundled|never bundled/i)
 })
 
 test('validateMaxVideoFrames falls back to config and rejects out-of-range overrides', () => {

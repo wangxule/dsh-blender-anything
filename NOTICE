@@ -33,6 +33,11 @@ This project is original code, not a fork. Its design was informed by the follow
    License: MIT
    Ideas adopted: the independent-critic discipline and stopping/iteration-loop framing behind the P0–P3 iteration ledger and stop advice. No source code is copied.
 
+6. wrong-nebula/sculta
+   Repository: https://github.com/wrong-nebula/sculta
+   License: GPL-3.0-or-later
+   Relationship: optional external CLI backend, not a dependency. Users may install Sculta separately and invoke it through blender_anything_run action=sculta. No Sculta source code, library, WASM or skill text is bundled or copied into this repository; the plugin only calls the user-installed CLI through argv. Sculta is not required for any default feature.
+
 Blender is a trademark of the Blender Foundation. This project is not affiliated with or endorsed by the Blender Foundation.
 
 Arrow, checkbox, film and cube symbols in the bundled artwork are original geometric SVG drawings by this project.

@@ -1,4 +1,4 @@
-# Verification record — 0.1.0 / 0.2.0 / 0.2.1 / 0.3.0 / 0.3.1 / 0.3.2 / 0.3.3 / 0.4.0 / 0.5.0 / 0.6.0
+# Verification record — 0.1.0 / 0.2.0 / 0.2.1 / 0.3.0 / 0.3.1 / 0.3.2 / 0.3.3 / 0.4.0 / 0.5.0 / 0.6.0 / 0.7.0
 
 Date: 2026-12-18 (Asia/Shanghai). This is the record of what was actually run and observed on the development machine before the first public release. It is not a promise that every environment behaves the same; reproduce with the commands in [testing.md](testing.md).
 
@@ -41,6 +41,32 @@ New Python tests cover EEVEE with scene lights + missing world (`test_04b`), no 
 The 0.2.0 features came directly from building [Shuyou Taishan](https://github.com/wangxule/shuyou-taishan) — a 512×512 SRTM terrain draped with satellite imagery and a 26-stop Hongmen route diorama — through the plugin workflow. The terrain scene's first build exposed negative zero in the report, and its Workbench previews could not show the satellite texture or PBR materials; the long reference video also wanted more than 12 keyframes. The case study in `docs/case-study-shuyou-taishan.md` records the exact project paths, measurements and limits.
 
 **Not re-verified for 0.2.0:** a fresh live DSH Desktop session after the schema change; the new parameters were exercised through the e2e harness against the real tool definitions. The linked plugin in the running Desktop session picks up the source files, but the session's tool schema was established at session start. Reload/re-enable the bundle before using `engine` or `max_video_frames` live.
+
+## 0.7.0 addendum — optional external Sculta backend (W5, 2026-12-18)
+
+### Decision and scope
+
+- Accepted Sculta as an **optional, external, non-default** backend under the GPL-3.0-or-later boundary documented in `docs/skill-integration-plan.md` and `NOTICE`: user-installed CLI only, argv invocation, no bundled code/Library/WASM/text, no added dependency, no auto-download; one extra optional `action=sculta` on the existing run tool; no new tool or bundled skill. Default acceptance, deliverables, build lock and the Blender flow are unchanged.
+- New `src/sculta.js`: CLI discovery/probe, strict `eval` execution, staged outputs and GLB readback; `scultaPath` / `scultaTimeoutSeconds` config; `action=sculta`; optional `doctor` `sculta` field + non-required check; `sculta` timeline kind; `project.latestSculta` and `status.state.sculta`; original `skills/blender-anything/references/sculta-optional.md` plus doc/skill updates.
+
+### Commands observed
+
+| Command | Result |
+| --- | --- |
+| `npm test` (no `SCULTA_PATH`; ffmpeg 9.0.2 + ffprobe 4.0.2 in env) | Node **89 tests / 25 files**: 87 pass, 2 skipped (only the two live Sculta tests); Python **105 tests** OK (40 media, 16 compare, 29 real-Blender, 14 palette, 6 grader). All unit tests passed. |
+| `SCULTA_PATH=… node --test tests/js/sculta-live.test.mjs` (Sculta 0.4.8-dev local `bin/sculta.mjs`) | **2/2 pass**: flange → `glbReadback.triangleCount = 160` (1 mesh, 1 material) + PNG + SVG; shifted-Boolean script → exit 3, `SCULTA_STRICT_FAILED`, no output files published. |
+| `npm run test:js` (no `SCULTA_PATH`) | 89 tests, 87 pass, 2 skipped, 0 fail (25 files). |
+| `npm run validate` | 128 passed, 0 failed. |
+| Real `action=sculta` flange smoke (temporary project, local Sculta 0.4.8-dev) | ok true; 160 triangles; 1 mesh; 1 material; outputs model.glb/preview.png/blueprint.svg; 271 ms; `project.latestSculta` + `sculta` timeline event populated. |
+| Real strict failure smoke | shifted-Boolean script → exit 3, `ok:false`, `code:"SCULTA_STRICT_FAILED"`, `SCULTA_BOOLEAN_APPROXIMATE` in error, no model.glb/preview.png/blueprint.svg, log/summary present, prior latestSculta unchanged. |
+| `npm run test:e2e` | PASS after W5: doctor exposes optional `sculta` and a `required:false` sculta check; all previous 0.4.x/0.5.x/0.6.x checks remain green (no real Sculta needed). |
+| GitHub Actions CI | recorded after the unified v0.7.0 push. |
+
+### Known limits
+
+- Sculta is optional; real-CLI tests are skipped when `SCULTA_PATH` is absent (CI). The deterministic fake-CLI tests cover success, out subset, strict exit-3 no-outputs, timeout, readback failure, unavailable CLI and doctor optional check.
+- The plugin exposes only `glb`/`png`/`svg` outputs in v1; STEP/3MF/STL/OBJ can be produced by Sculta directly. Sculta's preview is a quad studio preview, not a matched reference camera. No Sculta→`scene.blend` or `deliverables/` import/merge is implemented.
+- No live DSH profile session was re-run for 0.7.0; verification uses the Node tool harness, real Blender/Python E2E, and the local Sculta 0.4.8-dev CLI.
 
 ## 0.6.0 addendum — full depth pass: video P2, QA/palette, critic/grader and provenance (2026-12-18)
 

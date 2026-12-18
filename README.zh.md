@@ -13,7 +13,7 @@
 
 [English](README.md) | 简体中文
 
-> **状态：** 0.6.0 — 深度补全：单遍 PTS 感知视频摄取与分页联系表、首尾帧和测量网格；PBR/调色板取样、clay/wire QA 与质量审计；显式轮廓 mask；盲评 critic packet；relative-only 可选 grader；以及外部重建输入出处记录。沿用 0.5.0 recipe 与参考相机。在 26 站泰山场景中实战验证。已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。已向社区目录提交：[awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（待评审）。
+> **状态：** 0.7.0 — 新增可选外部 Sculta 后端（GPL-3.0-or-later，用户自行安装，绝不随包分发）用于严格硬表面建模；沿用 0.6.0 的 PTS 感知视频摄取、PBR/调色板 QA、显式 mask、盲评 critic 与 grader、以及 0.5.0 recipe 与参考相机。在 26 站泰山场景中实战验证。已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。已向社区目录提交：[awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（待评审）。
 
 ## 你得到什么
 
@@ -29,6 +29,7 @@
 | **可复制 recipe 与参考相机** | `review-recipe.json` 可复制到另一个项目，以同样的 `dry_run` / `stopOnError` 语义回放；允许的可选步骤含 `build`。`plan.camera`（`position_m`、`look_at_m`、`focal_length_mm`、`sensor_width_mm?`、`confidence`、`source`）启用透视 `refcam` 视角。相机是显式估计、不自动标定，也不声称同机位精度。 |
 | **预设、验收与缺陷台账** | `review-preset.json` 保存本项目确定性的 `compare` / `render_views` / `export` 步骤；`dry_run` 只返回计划与缺失前提、不写文件，`stopOnError` 默认开启。`review action=status` 从时间线派生 6 项验收检查（plan、build 与脚本匹配、Mesh QA、build 后 review、review 后 export、GLB 回读）——只是流程证据，不是质量分。`review action=ledger` 把带证据的 P0–P3 缺陷记入 `reviews/iterations.json`，并在连续两轮 open P0/P1 无进展时给出停止建议。 |
 | **盲评、调色板与 relative-only grader** | `review action=palette` 从参考图采样 sRGB 中位色并给出 sRGB→linear 与 plan 证据建议（不改 plan）。`critic_prepare` 生成只含参考/渲染图、rubric 与哈希的不可变 packet；`critic_record` 校验独立评审的 P0–P3 结论。`grade` 默认算 SSIM，LPIPS/CLIP 仅在已安装时尝试（否则 soft-skip）；只做同一 pair 跨轮相对比较，无及格线。 |
+| **可选外部 Sculta 后端（GPL，opt-in）** | 用户自行安装 Sculta 后，`blender_anything_run {action: "sculta", script: "sculta/main.sculta"}` 可运行项目内脚本（严格布尔）并校验 GLB/PNG/SVG 输出。Sculta 不随包、不下载、非必需；产物留在 `sculta/runs/<runId>/`，不改变默认 acceptance 与 deliverables。 |
 | **外部输入出处** | `plan.reconstruction` 记录外部 mesh、点云、depth 或相机求解的 kind、source、confidence、license、files。`docs/external-tools.md` 说明边界；可选 Khronos glTF-Validator 包装器缺依赖时 soft-skip。 |
 | **明确写出局限的交付物** | 导出 `<slug>.blend`、`<slug>.glb`、`manifest.json` 与 `REPORT.md`，其中包含计划、场景统计、警告与不确定项。导出后回读 GLB 结构（glTF 版本、scene/node/mesh/primitive、索引三角形、材质与二进制负载）；数量与 build stats 不符时会警告。 |
 
@@ -69,7 +70,7 @@ python -m pip install opencv-python-headless
 在 DSH 的 **Plugins → Add plugin** 中安装 GitHub Release 预构建 tarball，或在 CLI/Web profile 运行：
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.6.0/dsh-blender-anything-0.6.0.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.7.0/dsh-blender-anything-0.7.0.tgz
 ```
 
 也可以直接从仓库源码安装（插件是纯 ESM JavaScript，无构建步骤）：
@@ -141,6 +142,8 @@ npm run test:e2e
 | `pythonPath` | 空 → 自动 | 显式 Python 3.10+ 解释器。环境变量：`BLENDER_ANYTHING_PYTHON` / `PYTHON`。 |
 | `ffmpegPath` | 空 → 自动 | 显式 ffmpeg 可执行文件。环境变量：`FFMPEG_PATH` 或 `BLENDER_ANYTHING_FFMPEG`。 |
 | `ffprobePath` | 空 → 自动 | 显式 ffprobe 可执行文件；ffmpeg 元数据回退时可选。环境变量：`FFPROBE_PATH` 或 `BLENDER_ANYTHING_FFPROBE`。 |
+| `scultaPath` | 空 → 自动 | 可选外部 Sculta CLI 路径（GPL-3.0-or-later；不随包）。环境变量 `SCULTA_PATH`，也会搜 PATH；`BA_SCULTA_DISABLE=1` 强制关闭。 |
+| `scultaTimeoutSeconds` | `120` | 单次可选 `action=sculta` 超时（10–3600 秒）。 |
 | `videoBackend` | `auto` | 视频解码器：`auto`（ffmpeg 优先，OpenCV 兜底）、`ffmpeg` 或 `opencv`。 |
 | `videoSampleFps` | `1` | `maxVideoFrames` 封顶前的每秒目标采样帧数（0.1–30）；短片可调高以增加采样密度。 |
 | `maxVideoFrames` | `12` | 每个视频最多抽取的关键帧数（1–60）。 |
@@ -190,7 +193,8 @@ npm run test:e2e
 - [外部重建与相机求解输入](docs/external-tools.md) — 外部派生资产进入 plan 的出处规则、工具/许可说明与可选 glTF 验证脚本。
 - [先行研究](docs/prior-art.md) — 从 blender-anything 与 dsh-blender-plugin 学到的机制与教训。
 - [市场投稿说明](docs/market-submission.md) — dsh-market / awesome-dsh-plugin 收录清单与 PR 文案。
-- `skills/blender-anything/` — 随包 skill 与参考（[计划/证据](skills/blender-anything/references/plan-and-evidence.md)、[构建指南](skills/blender-anything/references/build-guide.md)、[复查清单](skills/blender-anything/references/review-checklist.md)、[工具参考](skills/blender-anything/references/tool-reference.md)、[PBR 取值 / QA](skills/blender-anything/references/pbr-values.md)）。
+- `skills/blender-anything/` — 随包 skill 与参考（[计划/证据](skills/blender-anything/references/plan-and-evidence.md)、[构建指南](skills/blender-anything/references/build-guide.md)、[复查清单](skills/blender-anything/references/review-checklist.md)、[工具参考](skills/blender-anything/references/tool-reference.md)、[PBR 取值 / QA](skills/blender-anything/references/pbr-values.md)、[可选 Sculta](skills/blender-anything/references/sculta-optional.md)）。
+- [技能集成评估](docs/skill-integration-plan.md) — 六个 3D 技能的取舍与已接受的可选外部 Sculta 边界。
 - [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [行为准则](CODE_OF_CONDUCT.md) · [更新日志](CHANGELOG.md) · [许可证](LICENSE) · [NOTICE](NOTICE)。
 
 ## 开发
@@ -201,6 +205,7 @@ npm test           # Node 单元测试 + Python 媒体、对比与 Blender 测�
 npm run test:e2e   # 台灯示例的完整 ingest → plan → build → compare → export
 npm run validate   # 校验包 manifest、bundle patch、locale、详情图、图标、skill 与必需文件
 npm run optional:gltf -- <file.glb>   # 可选 Khronos glTF-Validator；未安装时 soft-skip
+npm run optional:sculta -- --smoke     # 可选 Sculta spike；SCULTA_PATH 缺失时 soft-skip
 ```
 
 开发需要 Node 24；运行时只用 DSH 宿主模块与 Node 内置模块。插件源码是纯 ESM，无需编译。Python 测试使用 Pillow 与 NumPy；用 OpenCV 生成视频夹具并覆盖 ffmpeg 与 OpenCV 两种解码（缺少 ffmpeg 时跳过 ffmpeg 专用测试）；Blender 测试需要真实 Blender 5.2 可执行文件（`BLENDER_PATH`）。

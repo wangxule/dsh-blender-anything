@@ -352,6 +352,7 @@ export async function statusAction(options) {
       qualityAudit,
       planReconciliation,
       iterationLedger,
+      sculta: project?.latestSculta || null,
     },
     timeline,
     acceptance,

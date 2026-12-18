@@ -28,6 +28,8 @@ export const Config = Schema
       pythonPath: Schema.string().default('').description('Python 3.10+ interpreter path. Empty means auto-discover.'),
       ffmpegPath: Schema.string().default('').description('ffmpeg executable path. Empty means auto-discover (FFMPEG_PATH, PATH).'),
       ffprobePath: Schema.string().default('').description('ffprobe executable path. Optional; empty means auto-discover (FFPROBE_PATH, PATH).'),
+      scultaPath: Schema.string().default('').description('Optional external Sculta CLI path (GPL-3.0-or-later, not bundled). Empty means auto-discover (SCULTA_PATH, PATH).'),
+      scultaTimeoutSeconds: Schema.number().min(10).max(3600).default(DEFAULT_CONFIG.scultaTimeoutSeconds).description('Timeout in seconds for one optional Sculta evaluation (default 120).'),
       videoBackend: Schema.string().pattern(/^(auto|ffmpeg|opencv)$/).default(DEFAULT_CONFIG.videoBackend).description('Video decoder preference: auto (ffmpeg then OpenCV), ffmpeg (require ffmpeg), or opencv.'),
       videoSampleFps: Schema.number().min(0.1).max(30).default(DEFAULT_CONFIG.videoSampleFps).description('Target sampled video frames per second before the maxVideoFrames cap (default 1; raise for denser short-video sampling).'),
       maxVideoFrames: Schema.number().min(1).max(60).default(DEFAULT_CONFIG.maxVideoFrames).description('Maximum number of keyframes to extract per video.'),

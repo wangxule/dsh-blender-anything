@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] — 2026-12-18
+
+### Added
+- **Optional external Sculta backend (GPL-3.0-or-later, opt-in, never bundled).** `blender_anything_run {action: "sculta", project_dir, script, out?, timeout_ms?}` runs a project-relative `.sculta` script through a separately installed Sculta CLI, always with `--strict --critique --scene`, and returns a verified GLB readback. `out` is a non-empty subset of `glb`/`png`/`svg` and must include `glb`; outputs live in `sculta/runs/<runId>/` with a script snapshot, log and summary. Success requires exit 0 + `glbReadback.ok` + `triangleCount > 0` + all requested files; strict/exit-3 failure, timeout, readback failure and missing outputs return `ok:false` with codes and publish no output files.
+- **Config / doctor / state.** New `scultaPath` (empty = `SCULTA_PATH` then PATH; `BA_SCULTA_DISABLE=1` forces off) and `scultaTimeoutSeconds` (default 120). `doctor` adds top-level `sculta` availability and a non-required `sculta` check without changing `doctor.ok`; `sculta` joins the timeline kinds; success stores `project.latestSculta` and `status.state.sculta`. The six-check acceptance and deliverables are unchanged.
+- **Skill and docs.** New original `skills/blender-anything/references/sculta-optional.md` (when/when not to use, config, action, artifacts, failure codes, GPL boundary); updated SKILL, tool-reference, README/README.zh, usage, architecture, testing, development-plan and skill-integration-plan; NOTICE records the external GPL relationship (no code copied).
+- **Tests:** new `tests/js/sculta.test.mjs` (6 fake-CLI tests: probe, strict success/readback/state/timeline, out subset validation, strict exit-3 no-outputs, timeout/readback/unavailable, doctor optional) and optional `tests/js/sculta-live.test.mjs` (2 tests, skipped without `SCULTA_PATH`); config/schema assertions. No new npm or Python dependency; no Sculta code vendored.
+
 ## [0.6.0] — 2026-12-18
 
 ### Added — video P2 depth
@@ -148,6 +156,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - An original desk-lamp reference bundle (video, high-resolution stills, source `.blend`), an example plan and build, and a repeatable end-to-end test.
 - Bilingual README, architecture and usage guides, security policy, contribution guide, code of conduct, issue and PR templates, and CI.
 
+[0.7.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.7.0
 [0.6.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.6.0
 [0.5.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.5.0
 [0.4.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.4.0

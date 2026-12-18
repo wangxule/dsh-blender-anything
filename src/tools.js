@@ -14,6 +14,7 @@ import { validateRecipe, planRecipe, saveRecipe, recipePath, RECIPE_SCHEMA_VERSI
 import { paletteAction } from './palette.js'
 import { criticPrepareAction, criticRecordAction, criticSummary } from './critic.js'
 import { graderAction, graderHistorySummary } from './grader.js'
+import { scultaAction, SCULTA_FORMATS } from './sculta.js'
 
 const RESULT_SCHEMA = {
   type: 'object',
@@ -112,6 +113,11 @@ function renderRun(_args, value) {
   if (value.engine) lines.push(`Engine: ${value.engine}${value.engineId ? ` (${value.engineId})` : ''}`)
   if (value.lookdev) lines.push('Lookdev: on (temporary studio rig; not saved into the scene)')
   if (value.scenePath) lines.push(`Scene: ${value.scenePath}`)
+  if (value.sculta?.version) lines.push(`Sculta: ${value.sculta.version}${value.sculta.path ? ' (' + value.sculta.path + ')' : ''} — optional external backend`)
+  if (isRecord(value.outputs)) {
+    lines.push('', 'Sculta outputs:')
+    for (const [format, file] of Object.entries(value.outputs)) lines.push(`- ${format}: ${file}`)
+  }
   if (Array.isArray(value.renders) && value.renders.length > 0) {
     lines.push('', 'Renders:', ...value.renders.map((file) => `- ${file}`))
   }
@@ -148,6 +154,7 @@ function renderReview(_args, value) {
     }
     if (value.criticReview?.latestVerdict) lines.push('', `Independent critic: ${value.criticReview.packets} packet(s), ${value.criticReview.verdicts} verdict(s); latest ${value.criticReview.latestVerdict.packetId} — ${value.criticReview.latestVerdict.counts?.total ?? 0} defect(s). Visual-review record, not a gate.`)
     if (value.graderHistory?.latest) lines.push('', `Grader history: ${value.graderHistory.runs} run(s); latest iteration ${value.graderHistory.latest.iteration ?? '?'} — ${value.graderHistory.latest.metricsComputed.join(', ') || 'no metrics computed'} (relative only, no pass threshold).`)
+    if (value.state?.sculta?.runId) lines.push('', `Sculta (optional external): latest run ${value.state.sculta.runId} — ${value.state.sculta.glbReadback?.triangleCount ?? '?'} triangle(s), ${value.state.sculta.outputs?.glb || 'no glb'}; not part of acceptance.`)
     if (value.warnings?.length) lines.push('', ...listBlock('Warnings', value.warnings))
     if (value.nextSteps?.length) lines.push('', ...listBlock('Next steps', value.nextSteps))
     return [{ type: 'text', text: lines.join('\n') }]
@@ -290,6 +297,20 @@ function timelineDataFor(kind, result) {
     data.glb = result.deliverables.glb
     data.report = result.deliverables.report
     if (result.glbReadback?.ok === true) data.glbReadbackOk = true
+  }
+  if (kind === 'sculta') {
+    if (isRecord(result.sculta)) {
+      if (result.sculta.version) data.scultaVersion = result.sculta.version
+      if (Number.isFinite(result.sculta.durationMs)) data.scultaDurationMs = result.sculta.durationMs
+    }
+    if (isRecord(result.outputs)) data.formats = Object.keys(result.outputs)
+    if (result.scriptSha256) data.scriptSha256 = result.scriptSha256
+    if (isRecord(result.glbReadback)) {
+      if (result.glbReadback.triangleCount !== undefined) data.triangleCount = result.glbReadback.triangleCount
+      if (result.glbReadback.meshCount !== undefined) data.meshCount = result.glbReadback.meshCount
+      if (result.glbReadback.materialCount !== undefined) data.materialCount = result.glbReadback.materialCount
+    }
+    if (result.code) data.code = result.code
   }
   return Object.keys(data).length > 0 ? data : undefined
 }
@@ -523,11 +544,11 @@ export function createTools(config) {
 
   const runTool = defineTool({
     name: 'blender_anything_run',
-    description: 'Run the Blender toolchain for a project. doctor checks Blender, Python, Pillow, NumPy, ffmpeg/ffprobe (preferred video decoder), OpenCV fallback, and bundled scripts. build runs build.py headlessly in Blender from an empty scene, saves scene.blend, then inspects and renders preview views. render re-renders the saved scene. export writes <slug>.blend, <slug>.glb, manifest.json and REPORT.md to deliverables/. build and render accept engine: workbench (default; material viewport colours) or eevee (scene materials, textures, world and lights; a temporary world is added when the scene has no world, and temporary key/fill/rim sun lights when it has no light objects). Pass lookdev: true for a temporary studio lookdev rig (three area lights scaled to the object, neutral world/floor, EEVEE/AgX; scene lights and world are hidden for that render only). Build failures are returned as ok:false with the log path and tail, not as thrown tool errors.',
+    description: 'Run the Blender toolchain for a project. doctor checks Blender, Python, Pillow, NumPy, ffmpeg/ffprobe (preferred video decoder), OpenCV fallback, and bundled scripts. build runs build.py headlessly in Blender from an empty scene, saves scene.blend, then inspects and renders preview views. render re-renders the saved scene. export writes <slug>.blend, <slug>.glb, manifest.json and REPORT.md to deliverables/. build and render accept engine: workbench (default; material viewport colours) or eevee (scene materials, textures, world and lights; a temporary world is added when the scene has no world, and temporary key/fill/rim sun lights when it has no light objects). Pass lookdev: true for a temporary studio lookdev rig (three area lights scaled to the object, neutral world/floor, EEVEE/AgX; scene lights and world are hidden for that render only). Optional action=sculta runs a project-local .sculta script through a separately installed GPL-3.0-or-later Sculta CLI (never bundled, no auto-install): it always passes --strict/--critique/--scene, writes outputs under sculta/runs/<runId>/, verifies a real GLB readback and does not change acceptance. Build failures are returned as ok:false with the log path and tail, not as thrown tool errors.',
     parameters: {
-      action: { type: 'string', enum: ['doctor', 'build', 'render', 'export'], required: true, description: 'Which operation to run.' },
+      action: { type: 'string', enum: ['doctor', 'build', 'render', 'export', 'sculta'], required: true, description: 'Which operation to run. sculta is the optional external Sculta backend (GPL-3.0-or-later; not bundled or auto-installed).' },
       project_dir: { type: 'string', description: 'Absolute project directory. Required for build, render and export; optional for doctor.' },
-      script: { type: 'string', description: 'build only: project-relative build script path. Default build.py.' },
+      script: { type: 'string', description: 'build or sculta only: project-relative script path. build defaults to build.py; sculta requires a .sculta file (e.g. sculta/main.sculta).' },
       auto_render: { type: 'boolean', description: 'build only: render preview views after a successful build. Default true.' },
       views: { type: 'array', items: { type: 'string', enum: [...VIEWS] }, description: 'Preview views: front, right, back, left, top, iso, iso_back, refcam. refcam is a perspective view from plan.camera (position_m, look_at_m, focal_length_mm, source, confidence); it fails clearly if the plan has no camera. Default comes from plugin config (front, right, back, iso).' },
       size: { type: 'integer', description: 'Render resolution in pixels (square, 256-2048). Default from plugin config (800).' },
@@ -535,8 +556,9 @@ export function createTools(config) {
       lookdev: { type: 'boolean', description: 'build and render only: use the temporary lookdev studio rig instead of the scene lighting — three area lights scaled to the object, a neutral studio world and a ground plane, rendered with EEVEE/AgX. The scene lights/world are hidden during the render only; nothing is saved. Default from plugin config (false).' },
       lookdev_hdri: { type: 'string', description: 'build and render only: optional local equirectangular HDRI path for lookdev (implies lookdev, no network/download; cannot combine with qa_style). The world is replaced only for this render and restored; report.lighting.lookdev.hdri records path/source/size. Default neutral studio world.' },
       qa_style: { type: 'string', enum: ['clay', 'wire'], description: 'build and render only: optional QA shading pass — clay (neutral matte studio colour) or wire (topology wireframe). Forces Workbench, cannot be combined with lookdev:true, and writes style-prefixed views (clay-iso, wire-iso) without overwriting normal renders. Default none.' },
-      timeout_ms: { type: 'integer', description: 'build only: override the Blender timeout from plugin config (1000-3600000 ms).' },
+      timeout_ms: { type: 'integer', description: 'build or sculta only: override the action timeout from plugin config (1000-3600000 ms). For sculta the config field is scultaTimeoutSeconds.' },
       basename: { type: 'string', description: 'export only: output file basename without extension. Default derives from the project title.' },
+      out: { type: 'array', items: { type: 'string', enum: [...SCULTA_FORMATS] }, description: 'sculta only: output formats to request (default [glb, png, svg]). A non-empty subset of glb/png/svg and it must include glb, because success requires a real GLB readback.' },
     },
     output: { schema: RESULT_SCHEMA, render: renderRun },
     async execute(args, exec) {
@@ -552,6 +574,9 @@ export function createTools(config) {
       }
       if (args.action === 'export') {
         return await withTimeline(projectDir, 'export', () => exportAction({ rawProjectDir: projectDir, basename: args.basename, config, signal: exec.signal }))
+      }
+      if (args.action === 'sculta') {
+        return await withTimeline(projectDir, 'sculta', () => scultaAction({ rawProjectDir: projectDir, script: args.script, out: args.out, timeoutMs: args.timeout_ms, config, signal: exec.signal }))
       }
       throw new Error(`Unsupported action: ${String(args.action)}`)
     },

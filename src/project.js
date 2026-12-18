@@ -35,6 +35,7 @@ export function emptyProject(title = 'Untitled Blender Anything project') {
     latestBuild: null,
     latestReview: null,
     deliverables: null,
+    latestSculta: null,
     timeline: [],
   }
 }

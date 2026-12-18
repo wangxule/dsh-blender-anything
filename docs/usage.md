@@ -23,10 +23,10 @@ Run `doctor` after changing any of these settings.
 
 ### From a GitHub release tarball
 
-Download the `dsh-blender-anything-0.6.0.tgz` asset from the [latest release](https://github.com/wangxule/dsh-blender-anything/releases) and install it through DSH's Plugins page, or in a terminal:
+Download the `dsh-blender-anything-0.7.0.tgz` asset from the [latest release](https://github.com/wangxule/dsh-blender-anything/releases) and install it through DSH's Plugins page, or in a terminal:
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.6.0/dsh-blender-anything-0.6.0.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.7.0/dsh-blender-anything-0.7.0.tgz
 ```
 
 The tarball is prebuilt (the plugin is plain ESM JavaScript) and has no install scripts.
@@ -84,6 +84,8 @@ The plugin row accepts these fields in the profile's cordis patch row or through
 | `pythonPath` | empty | Explicit Python 3.10+ interpreter. Empty means auto-discover. |
 | `ffmpegPath` | empty | Explicit ffmpeg executable. Empty means auto-discover via `FFMPEG_PATH` / `BLENDER_ANYTHING_FFMPEG` and PATH. |
 | `ffprobePath` | empty | Explicit ffprobe executable. Empty means auto-discover via `FFPROBE_PATH` / `BLENDER_ANYTHING_FFPROBE` and PATH; optional when ffmpeg can supply metadata. |
+| `scultaPath` | empty | Optional external Sculta CLI path (GPL-3.0-or-later; not bundled). Empty means `SCULTA_PATH`, then PATH. `BA_SCULTA_DISABLE=1` forces off. |
+| `scultaTimeoutSeconds` | `120` | Timeout for one optional `action=sculta` run (10–3600 s). |
 | `videoBackend` | `auto` | Video decoder: `auto` (ffmpeg first, OpenCV fallback), `ffmpeg` (require ffmpeg), or `opencv` (force the fallback). |
 | `videoSampleFps` | `1` | Target sampled frames per second before the `maxVideoFrames` cap (0.1–30). Raise it for denser sampling of short videos. |
 | `maxVideoFrames` | `12` | Maximum keyframes extracted from each video (1–60). |
@@ -104,7 +106,7 @@ Example profile config row:
     renderSize: 800
 ```
 
-Environment overrides used when config is empty: `BLENDER_ANYTHING_BLENDER` or `BLENDER_PATH` for Blender; `BLENDER_ANYTHING_PYTHON` or `PYTHON` for the interpreter; `FFMPEG_PATH` or `BLENDER_ANYTHING_FFMPEG` for ffmpeg; `FFPROBE_PATH` or `BLENDER_ANYTHING_FFPROBE` for ffprobe. Auto-discovery also checks PATH, a project's `.venv`, common Windows install folders, and standard macOS/Linux locations. A configured path that does not exist fails loudly in `doctor` and ingest.
+Environment overrides used when config is empty: `BLENDER_ANYTHING_BLENDER` or `BLENDER_PATH` for Blender; `BLENDER_ANYTHING_PYTHON` or `PYTHON` for the interpreter; `FFMPEG_PATH` or `BLENDER_ANYTHING_FFMPEG` for ffmpeg; `FFPROBE_PATH` or `BLENDER_ANYTHING_FFPROBE` for ffprobe; `SCULTA_PATH` for the optional external Sculta CLI (not installed by this plugin); `BA_SCULTA_DISABLE=1` forces it off. Auto-discovery also checks PATH, a project's `.venv`, common Windows install folders, and standard macOS/Linux locations. A configured path that does not exist fails loudly in `doctor` and ingest.
 
 `renderEngine` sets the default preview engine; `blender_anything_run` accepts `engine` on `build` or `render` for a one-call override. `renderLookdev` defaults the lookdev studio rig; pass `lookdev: true/false` on `build` or `render` to override it (lookdev implies EEVEE and temporarily bypasses scene lights/world). `blender_anything_ingest` accepts `max_video_frames` (1–60) and `video_sample_fps` (0.1–30) to override `maxVideoFrames` and `videoSampleFps` for one call, for example to sample a long video more densely or a short clip at 4 frames per second; optional `include_edges` adds first/last video frames and `measurement_grid` writes 100px coordinate grids. `videoBackend` picks the decoder for all videos in a call; each video source records the backend that was actually used as `videoBackend` in `reference.json`. Core mutating actions append compact events to `project.json.timeline`; `review action=status` shows recent events and the build-script hash status. Diagnostic review actions (`palette`, `critic_*`, `grade`) write their own files under `reviews/` and do not append timeline events.
 
@@ -124,7 +126,7 @@ Environment overrides used when config is empty: `BLENDER_ANYTHING_BLENDER` or `
 
 ### Timeline and build snapshots
 
-- Every mutating tool action appends a compact event to `project.json.timeline`: `id`, `seq`, `at`, `kind` (`ingest`, `plan`, `build`, `render`, `compare`, `export`, `ledger`), `ok`, `summary`, optional `runId` / `iteration` / `durationMs` and small `data`. The last 200 events are kept; legacy projects without a timeline read as empty. Read-only actions (`status`, `plan get`, `doctor`) and diagnostic review actions (`palette`, `critic_prepare`, `critic_record`, `grade`) do not append. A failed action records `ok: false`.
+- Every mutating tool action appends a compact event to `project.json.timeline`: `id`, `seq`, `at`, `kind` (`ingest`, `plan`, `build`, `render`, `compare`, `export`, `ledger`, `sculta`), `ok`, `summary`, optional `runId` / `iteration` / `durationMs` and small `data`. The last 200 events are kept; legacy projects without a timeline read as empty. Read-only actions (`status`, `plan get`, `doctor`) and diagnostic review actions (`palette`, `critic_prepare`, `critic_record`, `grade`) do not append. A failed action records `ok: false`.
 - Each build copies the script that ran to `runs/<runId>/<script name>` (normally `build.py`) and records `scriptSha256` and `scriptSnapshot` in the result and `latestBuild`. The tool result's `scriptSnapshot` is an absolute path; the value in `project.json` is relative to the project directory.
 - `blender_anything_review` `action: "status"` returns the last 10 events in `timeline`, `state.timelineTotal`, and `state.buildScript` (`path`, `exists`, `sha256`, `latestBuildSha256`, `changed`). If `build.py` differs from the script of the latest successful build, a warning asks you to run `action: "build"` before exporting. This is a warning, not a hard block.
 
@@ -221,8 +223,29 @@ These are diagnostic review actions. They write their own reports under `reviews
 - **Blind critic — `review action=critic_prepare`** `{project_dir, pairs}` writes a new immutable `reviews/critic-NN/` packet from 1–6 pairs. The packet contains only byte-copied reference/render images, `brief.md` (instructions + P0–P3 rubric + verdict schema) and `manifest.json` with byte sizes and SHA-256. No labels, iteration, plan, ledger, paths or build narrative are copied. Give that folder to a separate reviewer/model with fresh context, then **`review action=critic_record`** `{project_dir, packet: "critic-NN", verdict}`. Verdict: `{reviewer?, summary?, defects: [{priority, observation, evidence, area?, id?}]}`; evidence must name files inside the packet, and builder-side citations (build.py, plan.json, ledger, iteration) are rejected. The record step re-verifies every manifest hash/size and exact file set, then append-replaces the entry in `reviews/critic-verdicts.json`. Critic results are visual-review records, not gates or scores. `status` exposes `criticReview` when packets exist.
 - **Optional grader — `review action=grade`** `{project_dir, pairs, iteration?, metrics?, record_history?, report_path?, disable_optional?}`. Default metric is deterministic Pillow/NumPy grayscale **SSIM**; `lpips` and `clip` are attempted only when explicitly requested and their optional dependencies are importable, otherwise they are listed in `skipped[]` with a reason and exit successfully. It writes `reviews/grader-NN.json` (or `report_path`) and, by default, appends to `reviews/grader-history.json`. `comparisons[]` only compares the same pair key + same reference path + same metric against the latest strictly earlier iteration. Every metric record has `relativeOnly:true`; there is no fidelity label and no pass/fail threshold. `status` exposes `graderHistory` and its latest run. `npm run optional:gltf -- <file.glb>` and `node scripts/optional-gltf-validator.mjs` work the same way for the optional Khronos glTF validator: they print `{available:false, skipped:true}` when `gltf-validator` is not installed.
 
-### Export
-Export always produces `<slug>.blend`, `<slug>.glb`, `manifest.json`, and `REPORT.md` under `deliverables/`. `slug` defaults to a slug of the project title (or the folder name); pass `basename` to choose one. The manifest records stats, reference metadata, plan summary and warnings. Export does not fake evidence: a missing plan or review is recorded as a warning. It does not stop you from exporting a quick draft.
+### Optional external Sculta backend (GPL, opt-in)
+
+Sculta is a separate GPL-3.0-or-later polyhedral modeling CLI. The plugin can call a **user-installed** Sculta CLI for dimensioned hard-surface parts with strict Booleans. It is not bundled, installed, downloaded or required, and nothing changes unless you call `action=sculta` explicitly. There is no new tool and no new bundled skill. See `skills/blender-anything/references/sculta-optional.md` for the full guide.
+
+1. Install Sculta separately. Set `scultaPath` or `SCULTA_PATH`, or put `sculta` / `sculta.exe` on PATH. `.mjs` CLI files run through Node; `.cmd`/`.bat` shims are rejected rather than executed through a shell. `BA_SCULTA_DISABLE=1` forces the optional backend off. `doctor` shows a non-required `sculta` check / top-level `sculta` probe (version, path, availability) and never lowers `doctor.ok` just because Sculta is missing.
+2. Write `<project>/sculta/main.sculta` and call:
+
+```json
+{ "action": "sculta", "project_dir": "/path/to/project", "script": "sculta/main.sculta", "out": ["glb", "png", "svg"] }
+```
+
+   `script` is required and must be a project-relative `.sculta` file. `out` is an optional non-empty subset of `glb`, `png`, `svg` (default all) and must include `glb`; `timeout_ms` (1000–3600000) overrides `scultaTimeoutSeconds` (default 120). The action always runs `sculta eval --strict --critique --scene` — no `--no-strict` option — and writes into a fresh `sculta/runs/<runId>/`: `script.sculta` (snapshot + SHA-256), `sculta.log`, `summary.json`, and the requested `model.glb` / `preview.png` / `blueprint.svg`. The PNG is Sculta's default quad preview (512 px); it is not a matched reference camera.
+3. Success requires exit 0, `glbReadback.ok === true`, `triangleCount > 0`, and every requested file present/non-empty. Only then are outputs published and `project.latestSculta` replaced. Failures return `ok:false` and a code (`SCULTA_UNAVAILABLE`, `SCULTA_STRICT_FAILED` for exit 3, `SCULTA_FAILED`, `SCULTA_TIMEOUT`, `SCULTA_READBACK_FAILED`, `SCULTA_OUTPUT_MISSING`), leave log/summary but no GLB/PNG/SVG, and never overwrite the previous successful `latestSculta`.
+4. The success or failure is recorded as a `sculta` timeline event; `review action=status` exposes `state.sculta` and `artifacts` as usual. Sculta does not change `scene.blend`, `deliverables/`, the build lock or the six-check acceptance. Its outputs are an independent artifact, not the project's exported `<slug>.glb`.
+
+```text
+units("mm")
+flange = box(80, 40, 8) | cut(cyl(10, 20)) | bevel(vertical, 2.5)
+```
+
+A near-coplanar shifted Boolean fails strict mode with `SCULTA_BOOLEAN_APPROXIMATE` (exit 3). Read the error/log, fix the model or parameters; do not bypass strict mode. The action deliberately does not expose STEP/3MF/STL/OBJ outputs in v1 — use Sculta directly if you need them.
+
+### ExportExport always produces `<slug>.blend`, `<slug>.glb`, `manifest.json`, and `REPORT.md` under `deliverables/`. `slug` defaults to a slug of the project title (or the folder name); pass `basename` to choose one. The manifest records stats, reference metadata, plan summary and warnings. Export does not fake evidence: a missing plan or review is recorded as a warning. It does not stop you from exporting a quick draft.
 
 After the exporter finishes, the plugin reads the .glb container back (no new dependency) and records `glbReadback` in the export result, manifest, delivery report (`## GLB readback`) and `project.deliverables`. Fields: `ok`, glTF `version`, `generator`, `sceneCount`, `defaultScene`, `nodeCount`, `meshCount`, `primitiveCount`, `triangleCount`, `materialCount`, `textureCount`, `imageCount`, `accessorCount`, `bufferViewCount`, `binBytes` and warnings. A readback failure or a count clearly below build stats (`meshCount`, `triangleCount`) is a warning, not a hard export failure. It is a structural readback, not a full glTF validator.
 
@@ -234,6 +257,9 @@ After the exporter finishes, the plugin reads the .glb container back (no new de
 | A review preset returns `PRESET_NOT_READY` | Read `steps[].missing`; it names unresolved reference/render tokens or a missing `scene.blend`. Fix the project (ingest/build/render first) and rerun the preset. |
 | A recipe returns `RECIPE_NOT_READY` | Read `steps[].missing`: it can name the build script, a missing `scene.blend`, unresolved reference/render tokens or `plan.camera` for a `refcam` step. Fix those and rerun; a missing build script is reported before any step runs. |
 | `views` includes `refcam` but there is no camera | Add `plan.camera` (`position_m`, `look_at_m`, `focal_length_mm`, `source`, `confidence`) with `blender_anything_plan` save, then rebuild/re-render. The camera is not solved automatically. |
+| Sculta action returns `SCULTA_UNAVAILABLE` | Install Sculta separately (GPL-3.0-or-later), set `scultaPath` / `SCULTA_PATH`, or put the CLI on PATH; run `doctor` to see the optional probe. `.cmd`/`.bat` shims are not supported — point at `sculta.exe` or `bin/sculta.mjs`. Sculta is never auto-installed. |
+| Sculta action returns `SCULTA_STRICT_FAILED` | Sculta exit 3 means a strict invariant failed (for example `SCULTA_BOOLEAN_APPROXIMATE`). Read `error` / `logPath`, change the geometry or parameters, and rerun. There is no `--no-strict` escape hatch in this action. |
+| Sculta strict failure left no files | That is intended: failed runs keep `script.sculta`, `sculta.log`, `summary.json` only and publish no GLB/PNG/SVG; the previous successful `latestSculta` is preserved. |
 | `doctor` reports Blender or Python not found | Set `blenderPath` / `pythonPath` in config, or `BLENDER_ANYTHING_BLENDER` / `BLENDER_ANYTHING_PYTHON`; run `doctor` again. |
 | Video ingestion fails about ffmpeg or ffprobe | Install ffmpeg (with ffprobe) and put it on PATH, or set `ffmpegPath` / `ffprobePath` (or `FFMPEG_PATH` / `FFPROBE_PATH`), then run `doctor` again. Set `videoBackend: opencv` or leave `auto` to fall back to OpenCV if it is installed. `ffprobe` is optional; ffmpeg can parse its own metadata banner. |
 | Video ingestion fails about OpenCV | This happens with `videoBackend: opencv` or when no ffmpeg is found. Install `opencv-python-headless` for the selected Python or install/set ffmpeg. Images-only projects still work without either. |

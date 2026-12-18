@@ -17,6 +17,8 @@ test('normalizeConfig fills defaults', () => {
   assert.equal(config.videoSampleFps, 1)
   assert.equal(config.ffmpegPath, '')
   assert.equal(config.ffprobePath, '')
+  assert.equal(config.scultaPath, '')
+  assert.equal(config.scultaTimeoutSeconds, 120)
 })
 
 test('normalizeConfig validates values and reports the field', () => {
@@ -37,6 +39,10 @@ test('normalizeConfig validates values and reports the field', () => {
   assert.throws(() => normalizeConfig({ videoBackend: 1 }), /videoBackend/)
   assert.throws(() => normalizeConfig({ ffmpegPath: 42 }), /ffmpegPath/)
   assert.throws(() => normalizeConfig({ ffprobePath: 42 }), /ffprobePath/)
+  assert.throws(() => normalizeConfig({ scultaPath: 42 }), /scultaPath/)
+  assert.throws(() => normalizeConfig({ scultaTimeoutSeconds: 9 }), /scultaTimeoutSeconds/)
+  assert.throws(() => normalizeConfig({ scultaTimeoutSeconds: 3601 }), /scultaTimeoutSeconds/)
+  assert.throws(() => normalizeConfig({ scultaTimeoutSeconds: 1.5 }), /scultaTimeoutSeconds/)
   assert.throws(() => normalizeConfig({ videoSampleFps: 0 }), /videoSampleFps/)
   assert.throws(() => normalizeConfig({ videoSampleFps: 31 }), /videoSampleFps/)
   assert.throws(() => normalizeConfig({ videoSampleFps: Number.NaN }), /videoSampleFps/)
@@ -44,7 +50,7 @@ test('normalizeConfig validates values and reports the field', () => {
 })
 
 test('normalizeConfig accepts explicit values and deduplicates views', () => {
-  const config = normalizeConfig({ blenderPath: 'C:/Blender/blender.exe', renderViews: ['iso', 'front', 'iso'], renderSize: 512, maxVideoFrames: 60, videoSampleFps: 4, renderEngine: 'eevee', renderLookdev: true, videoBackend: 'ffmpeg', ffmpegPath: 'C:/ffmpeg/bin/ffmpeg.exe', ffprobePath: 'C:/ffmpeg/bin/ffprobe.exe' })
+  const config = normalizeConfig({ blenderPath: 'C:/Blender/blender.exe', scultaPath: 'C:/tools/sculta.exe', scultaTimeoutSeconds: 300, renderViews: ['iso', 'front', 'iso'], renderSize: 512, maxVideoFrames: 60, videoSampleFps: 4, renderEngine: 'eevee', renderLookdev: true, videoBackend: 'ffmpeg', ffmpegPath: 'C:/ffmpeg/bin/ffmpeg.exe', ffprobePath: 'C:/ffmpeg/bin/ffprobe.exe' })
   assert.equal(config.blenderPath, 'C:/Blender/blender.exe')
   assert.deepEqual(config.renderViews, ['iso', 'front'])
   assert.equal(config.renderSize, 512)
@@ -55,6 +61,8 @@ test('normalizeConfig accepts explicit values and deduplicates views', () => {
   assert.equal(config.videoSampleFps, 4)
   assert.equal(config.ffmpegPath, 'C:/ffmpeg/bin/ffmpeg.exe')
   assert.equal(config.ffprobePath, 'C:/ffmpeg/bin/ffprobe.exe')
+  assert.equal(config.scultaPath, 'C:/tools/sculta.exe')
+  assert.equal(config.scultaTimeoutSeconds, 300)
   assert.equal(normalizeConfig({ maxVideoFrames: 1 }).maxVideoFrames, 1)
   assert.equal(normalizeConfig({ videoBackend: 'opencv' }).videoBackend, 'opencv')
 })
@@ -71,6 +79,10 @@ test('schemastery Config exposes the renderEngine field', async () => {
   assert.equal(Config({ videoBackend: 'opencv' }).videoBackend, 'opencv')
   assert.equal(Config({}).videoSampleFps, 1)
   assert.equal(Config({ videoSampleFps: 4 }).videoSampleFps, 4)
+  assert.equal(Config({}).scultaPath, '')
+  assert.equal(Config({}).scultaTimeoutSeconds, 120)
+  assert.equal(Config({ scultaTimeoutSeconds: 300 }).scultaTimeoutSeconds, 300)
+  assert.throws(() => Config({ scultaTimeoutSeconds: 9 }))
   assert.throws(() => Config({ videoSampleFps: 0 }))
   assert.throws(() => Config({ renderEngine: 'cycles' }))
   assert.throws(() => Config({ videoBackend: 'magic' }))

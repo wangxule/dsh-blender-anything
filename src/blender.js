@@ -11,6 +11,7 @@ import { requireRuntime, scriptPath, doctor as environmentDoctor } from './runti
 import { planStats, renderPlanMarkdown } from './plan.js'
 import { readGlbReadback } from './glb.js'
 import { acquireBuildLock } from './build-lock.js'
+import { probeSculta } from './sculta.js'
 
 function newRunId(prefix) {
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
@@ -102,7 +103,17 @@ export async function doctorAction(config, options = {}) {
   let projectDir = null
   if (typeof rawProjectDir === 'string' && rawProjectDir.trim()) projectDir = path.resolve(rawProjectDir)
   const result = await environmentDoctor(config, { projectDir, signal })
-  return { ...result, action: 'doctor', ...(projectDir ? { projectDir } : {}) }
+  let sculta
+  try { sculta = await probeSculta(config, { signal, cwd: projectDir || undefined }) } catch (error) { sculta = { available: false, skipped: false, path: null, version: null, reason: error instanceof Error ? error.message : String(error), durationMs: 0 } }
+  const scultaCheck = {
+    name: 'sculta', required: false, ok: sculta.available === true,
+    detail: sculta.available === true
+      ? `optional external backend: Sculta ${sculta.version || '(version unknown)'} at ${sculta.path}`
+      : `optional external backend: ${sculta.reason || 'not available'}`,
+  }
+  const warnings = [...(Array.isArray(result.warnings) ? result.warnings : [])]
+  if (sculta.available !== true && sculta.skipped !== true && config?.scultaPath) warnings.push('Optional Sculta backend is configured but unavailable: ' + (sculta.reason || 'unknown error'))
+  return { ...result, sculta, checks: [...(Array.isArray(result.checks) ? result.checks : []), scultaCheck], warnings, action: 'doctor', ...(projectDir ? { projectDir } : {}) }
 }
 
 async function renderSceneInternal({ projectDir, project, blendFile, views, size, iteration, engine, lookdev = false, qaStyle = null, lookdevHdri = null, config, signal, logPath }) {

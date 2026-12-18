@@ -48,7 +48,10 @@ async function main() {
   assert.equal(doctor.canIngestVideo, true, 'install ffmpeg (preferred) or OpenCV for the video part of this example')
   assert.ok(['ffmpeg', 'opencv'].includes(doctor.video?.effective), 'doctor must report the effective video backend')
   assert.equal(doctor.runtime.blenderVersion.startsWith('5.2'), true, 'expected Blender 5.2.x for this validation run; got ' + doctor.runtime.blenderVersion)
-  log(`   video backend: ${doctor.video.effective}${doctor.video.ffprobeAvailable ? ' (+ ffprobe metadata)' : ''}`)
+  assert.equal(typeof doctor.sculta?.available, 'boolean', 'doctor must expose optional Sculta availability')
+  const scultaCheck = doctor.checks.find((check) => check.name === 'sculta')
+  assert.equal(scultaCheck?.required, false, 'Sculta check must be optional')
+  log(`   video backend: ${doctor.video.effective}${doctor.video.ffprobeAvailable ? ' (+ ffprobe metadata)' : ''}; optional sculta=${doctor.sculta.available ? doctor.sculta.version : 'unavailable'}`)
 
   bold('2. Ingest mixed reference media')
   const ingest = await call('blender_anything_ingest', { project_dir: projectDir, inputs, title: 'NOOK 01 desk lamp — E2E', max_video_frames: 3 })

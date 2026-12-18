@@ -13,7 +13,7 @@
 
 English | [简体中文](README.zh.md)
 
-> **Status:** 0.6.0 — depth pass: single-pass, PTS-aware video ingest with paginated sheets, edge frames and measurement grids; PBR/palette sampling, clay/wire QA passes and quality audits; explicit silhouette masks; blind critic packets; a relative-only optional grader; and provenance for external reconstruction inputs, on top of 0.5.0's recipes and reference camera. Field-tested on a 26-stop Mount Tai scene. Tested on Windows with DSH 0.3.0-rc.3, Blender 5.2.1 LTS and Python 3.12. The plugin is a DSH host bundle (four tools + one bundled skill) with no GUI panel and no network client. Submitted to the community catalog: [awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) (pending review).
+> **Status:** 0.7.0 — adds an opt-in optional external Sculta backend (GPL-3.0-or-later, user-installed, never bundled) for strict hard-surface modeling, on top of 0.6.0's PTS-aware video ingest, PBR/palette QA, explicit masks, blind critic and grader, and 0.5.0's recipes and reference camera. Field-tested on a 26-stop Mount Tai scene. Tested on Windows with DSH 0.3.0-rc.3, Blender 5.2.1 LTS and Python 3.12. The plugin is a DSH host bundle (four tools + one bundled skill) with no GUI panel and no network client. Submitted to the community catalog: [awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) (pending review).
 
 ## What you get
 
@@ -29,6 +29,7 @@ English | [简体中文](README.zh.md)
 | **Copyable recipes and a reference camera** | `review-recipe.json` can be copied to another project and replayed with the same `dry_run` / `stopOnError` semantics; its allowed steps include an optional `build`. `plan.camera` (`position_m`, `look_at_m`, `focal_length_mm`, `sensor_width_mm?`, `confidence`, `source`) enables a perspective `refcam` view. The camera is an explicit estimate, never calibrated automatically, and is not a claim of same-camera accuracy. |
 | **Presets, acceptance, and a defect ledger** | `review-preset.json` stores deterministic `compare` / `render_views` / `export` steps for this project; `dry_run` returns the plan and missing prerequisites without writing, and `stopOnError` is the default. `review action=status` derives six deterministic acceptance checks (plan, build/sha match, Mesh QA, review after build, export after review, GLB readback) — workflow evidence only, not a quality score. `review action=ledger` records P0–P3 defects with evidence to `reviews/iterations.json` and advises when two rounds show no P0/P1 progress. |
 | **Blind critic, palette and relative-only grader** | `review action=palette` samples median sRGB→linear colours and suggests plan evidence (never edits the plan). `critic_prepare` writes an immutable packet containing only reference/render images, rubric and hashes; `critic_record` validates a separate reviewer's P0–P3 verdict. `grade` computes SSIM by default and optional LPIPS/CLIP when installed (soft-skip otherwise); same-pair across-iteration only, no pass threshold. |
+| **Optional external Sculta backend (GPL, opt-in)** | If the user installs Sculta separately, `blender_anything_run {action: "sculta", script: "sculta/main.sculta"}` can run a project-local script with strict Booleans and validate its GLB, PNG and SVG outputs. Sculta is not bundled, downloaded or required; artifacts stay in `sculta/runs/<runId>/` and never change the default acceptance or deliverables. |
 | **Provenance for external inputs** | `plan.reconstruction` records kind, source, confidence, license and files for external meshes, point clouds, depth or camera solves. `docs/external-tools.md` documents the boundary, and an optional Khronos glTF-Validator wrapper soft-skips when not installed. |
 | **Deliverables with limits stated** | Exports `<slug>.blend`, `<slug>.glb`, `manifest.json` and `REPORT.md` with the plan, scene statistics, warnings and what is uncertain. A post-export GLB readback records glTF version, scenes/nodes/meshes/primitives, indexed triangles, materials and binary payload, and warns when counts disagree with build stats. |
 
@@ -69,7 +70,7 @@ python -m pip install opencv-python-headless
 Install the prebuilt GitHub release tarball through **Plugins → Add plugin** in DSH, or on the command line for a CLI/Web profile:
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.6.0/dsh-blender-anything-0.6.0.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.7.0/dsh-blender-anything-0.7.0.tgz
 ```
 
 Or install the repository source (the plugin is plain ESM JavaScript and has no build step):
@@ -141,6 +142,8 @@ All fields are optional. They belong in the bundle's config row in your profile'
 | `pythonPath` | empty → auto | Explicit Python 3.10+ interpreter. Env: `BLENDER_ANYTHING_PYTHON` or `PYTHON`. |
 | `ffmpegPath` | empty → auto | Explicit ffmpeg executable. Env: `FFMPEG_PATH` or `BLENDER_ANYTHING_FFMPEG`. |
 | `ffprobePath` | empty → auto | Explicit ffprobe executable; optional for ffmpeg metadata. Env: `FFPROBE_PATH` or `BLENDER_ANYTHING_FFPROBE`. |
+| `scultaPath` | empty → auto | Optional external Sculta CLI path (GPL-3.0-or-later; not bundled). Env: `SCULTA_PATH`; also searches PATH. `BA_SCULTA_DISABLE=1` forces off. |
+| `scultaTimeoutSeconds` | `120` | Timeout for one optional `action=sculta` run (10–3600 s). |
 | `videoBackend` | `auto` | Video decoder: `auto` (ffmpeg first, OpenCV fallback), `ffmpeg`, or `opencv`. |
 | `videoSampleFps` | `1` | Target sampled video frames per second before `maxVideoFrames` caps the result (0.1–30). Raise it for denser short-video sampling. |
 | `maxVideoFrames` | `12` | Maximum video keyframes per video (1–60). |
@@ -191,7 +194,8 @@ Invalid config values fail loudly when the bundle loads. Empty paths auto-discov
 - [External reconstruction and camera-solve inputs](docs/external-tools.md) — provenance rules for bringing external derived assets into a plan, tool/license notes and the optional glTF validator helper.
 - [Prior art](docs/prior-art.md) — what Blender Anything learned from blender-anything and dsh-blender-plugin.
 - [Market submission notes](docs/market-submission.md) — dsh-market / awesome-dsh-plugin listing checklist and PR text.
-- `skills/blender-anything/` — the bundled skill and references ([plan/evidence](skills/blender-anything/references/plan-and-evidence.md), [build guide](skills/blender-anything/references/build-guide.md), [review checklist](skills/blender-anything/references/review-checklist.md), [tool reference](skills/blender-anything/references/tool-reference.md), [PBR values / QA](skills/blender-anything/references/pbr-values.md)).
+- `skills/blender-anything/` — the bundled skill and references ([plan/evidence](skills/blender-anything/references/plan-and-evidence.md), [build guide](skills/blender-anything/references/build-guide.md), [review checklist](skills/blender-anything/references/review-checklist.md), [tool reference](skills/blender-anything/references/tool-reference.md), [PBR values / QA](skills/blender-anything/references/pbr-values.md), [optional Sculta](skills/blender-anything/references/sculta-optional.md)).
+- [Skill integration notes](docs/skill-integration-plan.md) — the six 3D-skill evaluation and the accepted optional external Sculta boundary.
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Changelog](CHANGELOG.md) · [License](LICENSE) · [Notice](NOTICE).
 
 ## Development
@@ -202,6 +206,7 @@ npm test           # Node unit tests + Python media, comparison and Blender test
 npm run test:e2e   # full ingest → plan → build → compare → export on the desk-lamp example
 npm run validate   # package manifest, bundle patch, locale, detail image, icon, skill and required files
 npm run optional:gltf -- <file.glb>   # optional Khronos glTF-Validator; soft-skips without the package
+npm run optional:sculta -- --smoke     # optional Sculta spike; soft-skips when SCULTA_PATH is absent
 ```
 
 Node 24 is needed for development; runtime uses only DSH's host modules and Node built-ins. The plugin source is plain ESM with no compile step. Python tests use Pillow and NumPy; they generate video fixtures with OpenCV and cover both ffmpeg and OpenCV decoding (ffmpeg-specific tests skip when ffmpeg is unavailable). The Blender tests need a real Blender 5.2 executable (`BLENDER_PATH`).

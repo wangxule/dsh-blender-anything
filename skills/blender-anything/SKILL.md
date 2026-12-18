@@ -91,6 +91,7 @@ blender_anything_review { action: "compare", project_dir: "...", pairs: [
 - After a normal compare, a fresh reviewer can work from `review action="critic_prepare"` (pairs) — a hash-checked packet containing only reference/render images, `brief.md` rubric and manifest, no plan/ledger/labels. Record its verdict with `review action="critic_record"`; only evidence files inside the packet are accepted.
 - `review action="grade"` (pairs) computes relative-only SSIM by default, optional LPIPS/CLIP when installed (soft-skip otherwise), and same-pair cross-iteration history. It is never a fidelity score or pass threshold and never changes acceptance.
 - If an external reconstruction or camera solve influenced the model, record `plan.reconstruction` (kind, source, confidence, license, files, notes) and say in the final report what it affected. Never call a generated/unverified mesh measured; see `docs/external-tools.md`.
+- For a dimensioned hard-surface part, the **optional external Sculta backend** can run a project-local `sculta/main.sculta` with strict Booleans: `blender_anything_run {action: "sculta", project_dir, script: "sculta/main.sculta", out?: ["glb","png","svg"]}`. Sculta is GPL-3.0-or-later, user-installed and never bundled/downloaded; only call it when configured. Outputs stay in `sculta/runs/<runId>/`; they do not change `scene.blend`, deliverables or acceptance. See `references/sculta-optional.md`; never bypass its strict mode.
 
 ## Export and handoff
 
@@ -119,3 +120,4 @@ Your final reply to the user should include:
 - `references/review-checklist.md` — what to compare, what to fix first, and how to finish.
 - `references/tool-reference.md` — exact tool arguments and return fields.
 - `references/pbr-values.md` — PBR starting values, linear vs sRGB, palette sampling, clay/wire QA and local-HDRI guidance.
+- `references/sculta-optional.md` — optional external Sculta backend (GPL-3.0-or-later, not bundled): when to use it, `action=sculta`, artifacts, strict failures and license boundary.
