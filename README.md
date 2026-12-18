@@ -13,13 +13,13 @@
 
 English | [简体中文](README.zh.md)
 
-> **Status:** 0.2.0 — adds EEVEE textured previews and per-call long-video sampling, field-tested on a 26-stop Mount Tai scene. Tested on Windows with DSH 0.3.0-rc.3, Blender 5.2.1 LTS and Python 3.12. The plugin is a DSH host bundle (four tools + one bundled skill) with no GUI panel and no network client. Submitted to the community catalog: [awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) (pending review).
+> **Status:** 0.2.1 — ffmpeg-first video ingestion (OpenCV fallback), building on 0.2.0's EEVEE textured previews and per-call long-video sampling. Field-tested on a 26-stop Mount Tai scene. Tested on Windows with DSH 0.3.0-rc.3, Blender 5.2.1 LTS and Python 3.12. The plugin is a DSH host bundle (four tools + one bundled skill) with no GUI panel and no network client. Submitted to the community catalog: [awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) (pending review).
 
 ## What you get
 
 | | |
 | --- | --- |
-| **Reference ingest that respects resolution** | Extracts timecoded video frames and a contact sheet, indexes every image, makes four overlapping detail crops for each high-resolution still, detects near-duplicate images, and writes a manifest and human-readable evidence ledger. |
+| **Reference ingest that respects resolution** | Extracts timecoded video frames and a contact sheet (ffmpeg first, OpenCV fallback), indexes every image, makes four overlapping detail crops for each high-resolution still, detects near-duplicate images, and writes a manifest and human-readable evidence ledger. |
 | **An evidence-backed plan before geometry** | Records what was observed, how the real-world scale is known, and which parts are `measured`, `estimated` or `guessed`. Validation keeps part references and metric vectors honest. |
 | **A reproducible Blender build** | Your DSH agent writes `build.py`; the plugin runs it in background Blender from an empty scene, saves `scene.blend`, computes stats, and renders auto-framed preview views. No GUI bridge or Blender addon is needed. |
 | **Comparison, not vibes** | Builds side-by-side reference/render sheets with reference ids, numbered pairs and pixel diagnostics. Earlier iterations and sheets are kept. |
@@ -45,13 +45,16 @@ Read the [usage guide](docs/usage.md) for the full walkthrough and [architecture
 
 - **DSH 0.3.0-rc.3 or newer in 0.3.x** (`engines.dsh: >=0.3.0-rc.3 <0.4.0-0`).
 - **Blender 5.2.x** — tested with 5.2.1 LTS. Blender 4.x is not validated.
-- **Python 3.10+** with `Pillow` and `NumPy`; `opencv-python-headless` is required only for video ingestion.
+- **Python 3.10+** with `Pillow` and `NumPy`.
+- **Video:** **ffmpeg** (preferred; **ffprobe** recommended for exact metadata) or the optional `opencv-python-headless` fallback. Images work without either.
 - **Optional:** [dsh-blender-plugin](https://github.com/sixtysevenlf/dsh-blender-plugin) for an interactive GUI Blender workflow. Blender Anything is standalone and does not depend on it; you can use both in the same profile.
 
-You do **not** need ffmpeg: video frames are decoded with OpenCV.
+Video decoding prefers ffmpeg. Put `ffmpeg` and (preferably) `ffprobe` on PATH, or set `FFMPEG_PATH` / `FFPROBE_PATH` (or `ffmpegPath` / `ffprobePath` in config). If ffmpeg is not found, `auto` falls back to OpenCV.
 
 ```sh
-python -m pip install pillow numpy opencv-python-headless
+python -m pip install pillow numpy
+# optional: OpenCV fallback when ffmpeg is not installed
+python -m pip install opencv-python-headless
 ```
 
 ### Install the plugin
@@ -59,7 +62,7 @@ python -m pip install pillow numpy opencv-python-headless
 Install the prebuilt GitHub release tarball through **Plugins → Add plugin** in DSH, or on the command line for a CLI/Web profile:
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.2.0/dsh-blender-anything-0.2.0.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.2.1/dsh-blender-anything-0.2.1.tgz
 ```
 
 Or install the repository source (the plugin is plain ESM JavaScript and has no build step):
@@ -77,7 +80,7 @@ Check the environment first:
 blender_anything_run { action: "doctor" }
 ```
 
-`doctor` reports Blender, Python, Pillow, NumPy, OpenCV and the bundled scripts. It returns `ok: true` only when the required checks pass; video is reported separately if OpenCV is missing.
+`doctor` reports Blender, Python, Pillow, NumPy, ffmpeg and ffprobe (with versions), the OpenCV fallback and the bundled scripts. It returns `ok: true` only when the required checks pass; video is reported with the effective backend.
 
 ### Give it something to model
 
@@ -129,6 +132,9 @@ All fields are optional. They belong in the bundle's config row in your profile'
 | --- | --- | --- |
 | `blenderPath` | empty → auto | Explicit Blender executable path. Env: `BLENDER_ANYTHING_BLENDER` or `BLENDER_PATH`. |
 | `pythonPath` | empty → auto | Explicit Python 3.10+ interpreter. Env: `BLENDER_ANYTHING_PYTHON` or `PYTHON`. |
+| `ffmpegPath` | empty → auto | Explicit ffmpeg executable. Env: `FFMPEG_PATH` or `BLENDER_ANYTHING_FFMPEG`. |
+| `ffprobePath` | empty → auto | Explicit ffprobe executable; optional for ffmpeg metadata. Env: `FFPROBE_PATH` or `BLENDER_ANYTHING_FFPROBE`. |
+| `videoBackend` | `auto` | Video decoder: `auto` (ffmpeg first, OpenCV fallback), `ffmpeg`, or `opencv`. |
 | `maxVideoFrames` | `12` | Maximum video keyframes per video (1–60). |
 | `highResolutionMinEdge` | `1600` | Longest-side threshold for high-resolution treatment and detail crops. |
 | `blenderTimeoutSeconds` | `480` | One build or render timeout. |
@@ -144,8 +150,8 @@ All fields are optional. They belong in the bundle's config row in your profile'
     renderSize: 800
 ```
 
-Invalid config values fail loudly when the bundle loads. Empty paths auto-discover from environment, PATH, a project `.venv`, and common Windows/macOS/Linux install locations.
-`renderEngine` sets the default for `build` and `render`; pass `engine` to `blender_anything_run` to override it for one call. `blender_anything_ingest` accepts `max_video_frames` (1–60) for a one-call override of `maxVideoFrames`.
+Invalid config values fail loudly when the bundle loads. Empty paths auto-discover from environment, PATH, a project `.venv`, and common Windows/macOS/Linux install locations; ffmpeg also follows `FFMPEG_PATH` / `FFPROBE_PATH`, and a configured path that is missing fails doctor/ingest.
+`renderEngine` sets the default for `build` and `render`; pass `engine` to `blender_anything_run` to override it for one call. `blender_anything_ingest` accepts `max_video_frames` (1–60) for a one-call override of `maxVideoFrames`. `videoBackend` chooses the video decoder; each video source records the one actually used in `reference.json`.
 
 ## What it is not
 
@@ -186,7 +192,7 @@ npm run test:e2e   # full ingest → plan → build → compare → export on th
 npm run validate   # package manifest, bundle patch, locale, detail image, icon, skill and required files
 ```
 
-Node 24 is needed for development; runtime uses only DSH's host modules and Node built-ins. The plugin source is plain ESM with no compile step. Python tests use Pillow, NumPy, and OpenCV for video; the Blender tests need a real Blender 5.2 executable (`BLENDER_PATH`).
+Node 24 is needed for development; runtime uses only DSH's host modules and Node built-ins. The plugin source is plain ESM with no compile step. Python tests use Pillow and NumPy; they generate video fixtures with OpenCV and cover both ffmpeg and OpenCV decoding (ffmpeg-specific tests skip when ffmpeg is unavailable). The Blender tests need a real Blender 5.2 executable (`BLENDER_PATH`).
 
 ## Credits and license
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -39,13 +40,34 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "ba_media.py"
 
 
-def _run_cli(*args):
+def _find_media_tool(name, env_name):
+    explicit = os.environ.get(env_name)
+    if explicit and os.path.isfile(explicit):
+        return explicit
+    return shutil.which(name)
+
+
+FFMPEG = _find_media_tool("ffmpeg", "FFMPEG_PATH")
+FFPROBE = _find_media_tool("ffprobe", "FFPROBE_PATH")
+
+
+def _env_without_media_tools():
+    """Environment that hides ffmpeg/ffprobe while keeping Python and imports usable."""
+    env = dict(os.environ)
+    for key in ("FFMPEG_PATH", "FFPROBE_PATH", "BLENDER_ANYTHING_FFMPEG", "BLENDER_ANYTHING_FFPROBE"):
+        env.pop(key, None)
+    env["PATH"] = ""
+    return env
+
+
+def _run_cli(*args, env=None):
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), *args],
         cwd=str(REPO_ROOT),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=300,
+        env=env,
     )
     stdout = proc.stdout.decode("utf-8", "replace")
     stderr = proc.stderr.decode("utf-8", "replace")
@@ -102,6 +124,19 @@ def _write_video(path, width, height, fps, frame_count):
         capture.release()
 
 
+def _write_step_video(path):
+    """Four one-second solid-colour steps (red, green, blue, yellow) at 10 fps."""
+    colors = [(0, 0, 255), (0, 220, 0), (220, 0, 0), (0, 220, 220)]
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 10.0, (320, 240))
+    if not writer.isOpened():
+        raise RuntimeError("cv2.VideoWriter could not open %s" % path)
+    try:
+        for index in range(40):
+            writer.write(np.full((240, 320, 3), colors[index // 10], dtype=np.uint8))
+    finally:
+        writer.release()
+
+
 class MediaIngestTests(unittest.TestCase):
     maxDiff = None
 
@@ -122,6 +157,7 @@ class MediaIngestTests(unittest.TestCase):
         cls.other = cls.media / "other.jpg"
         cls.clip = cls.media / "clip.mp4"
         cls.short_clip = cls.media / "short.mp4"
+        cls.steps = cls.media / "steps.mp4"
 
         _scene(1600, 1200, 1).save(cls.highres)
         dupe = _scene(800, 600, 2)
@@ -136,18 +172,19 @@ class MediaIngestTests(unittest.TestCase):
         _scene(900, 600, 4).save(cls.other, quality=90)
         _write_video(cls.clip, 640, 360, 30.0, 60)
         _write_video(cls.short_clip, 480, 270, 30.0, 10)
+        _write_step_video(cls.steps)
 
     # -- helpers ---------------------------------------------------------
 
     def _project(self, name):
         return Path(tempfile.mkdtemp(prefix=name + "-", dir=str(self.root)))
 
-    def _ingest(self, project, inputs=None, extra=()):
+    def _ingest(self, project, inputs=None, extra=(), env=None):
         args = ["ingest", "--project-dir", str(project)]
         if inputs is not None:
             args += ["--inputs-json", json.dumps(inputs, ensure_ascii=False)]
         args += list(extra)
-        return _run_cli(*args)
+        return _run_cli(*args, env=env)
 
     def _manifest(self, project):
         text = (project / "references" / "reference.json").read_text(encoding="utf-8")
@@ -270,12 +307,13 @@ class MediaIngestTests(unittest.TestCase):
         video2 = sources[5]
         self.assertEqual(
             list(video1.keys()),
-            ["id", "type", "path", "name", "width", "height", "fps", "durationSeconds", "frameCount"],
+            ["id", "type", "path", "name", "width", "height", "fps", "durationSeconds", "frameCount", "videoBackend"],
         )
         self.assertEqual((video1["width"], video1["height"]), (640, 360))
         self.assertAlmostEqual(video1["fps"], 30.0, places=3)
         self.assertAlmostEqual(video1["durationSeconds"], 2.0, places=3)
         self.assertEqual(video1["frameCount"], 60)
+        self.assertEqual(video1["videoBackend"], "ffmpeg" if FFMPEG else "opencv")
         self.assertEqual((video2["width"], video2["height"]), (480, 270))
         self.assertAlmostEqual(video2["durationSeconds"], 10 / 30, places=2)
         self.assertEqual(video2["frameCount"], 10)
@@ -702,6 +740,119 @@ class MediaIngestTests(unittest.TestCase):
         payload = self._fail(self._ingest(project, [str(self.highres)], ["--high-res-min-edge", "0"]))
         self.assertIn("high-res-min-edge", payload["error"])
         self.assertFalse((project / "references" / "reference.json").exists())
+
+
+    @unittest.skipUnless(FFMPEG, "ffmpeg is not available")
+    def test_auto_backend_prefers_ffmpeg_when_available(self):
+        project = self._project("auto-ffmpeg")
+        doc = self._ok(self._ingest(project, [str(self.clip)]))
+        source = doc["sources"][0]
+        self.assertEqual(source["videoBackend"], "ffmpeg")
+        self.assertEqual(source["width"], 640)
+        self.assertEqual(source["height"], 360)
+        self.assertEqual(len(doc["derived"]["frames"]), 2)
+        for frame in doc["derived"]["frames"]:
+            self.assertTrue((project / frame["path"]).is_file())
+
+    @unittest.skipUnless(FFMPEG, "ffmpeg is not available")
+    def test_ffmpeg_backend_extracts_expected_frames_at_times(self):
+        project = self._project("ffmpeg-steps")
+        doc = self._ok(
+            self._ingest(
+                project,
+                [str(self.steps)],
+                ["--video-backend", "ffmpeg", "--max-video-frames", "4"],
+            )
+        )
+        source = doc["sources"][0]
+        self.assertEqual(source["videoBackend"], "ffmpeg")
+        self.assertEqual((source["width"], source["height"]), (320, 240))
+        self.assertAlmostEqual(source["fps"], 10.0, places=2)
+        self.assertAlmostEqual(source["durationSeconds"], 4.0, places=1)
+        frames = doc["derived"]["frames"]
+        self.assertEqual([frame["timeSeconds"] for frame in frames], [0.5, 1.5, 2.5, 3.5])
+        expected_rgb = [(255, 0, 0), (0, 220, 0), (0, 0, 220), (220, 220, 0)]
+        for frame, expected in zip(frames, expected_rgb):
+            with Image.open(project / frame["path"]) as image:
+                image.load()
+                self.assertEqual(image.size, (320, 240))
+                actual = image.convert("RGB").getpixel((160, 120))
+            self.assertLessEqual(max(abs(actual[index] - expected[index]) for index in range(3)), 45,
+                                 "frame %s sampled %s, expected ~%s" % (frame["id"], actual, expected))
+
+    def test_opencv_backend_can_be_forced(self):
+        project = self._project("force-opencv")
+        doc = self._ok(self._ingest(project, [str(self.clip)], ["--video-backend", "opencv"]))
+        self.assertEqual(doc["sources"][0]["videoBackend"], "opencv")
+        self.assertEqual(len(doc["derived"]["frames"]), 2)
+
+    def test_auto_falls_back_to_opencv_when_ffmpeg_is_missing(self):
+        project = self._project("auto-opencv-fallback")
+        doc = self._ok(self._ingest(project, [str(self.clip)], env=_env_without_media_tools()))
+        self.assertEqual(doc["sources"][0]["videoBackend"], "opencv")
+        self.assertEqual(len(doc["derived"]["frames"]), 2)
+
+    def test_forced_ffmpeg_without_tools_is_a_clear_error(self):
+        project = self._project("ffmpeg-missing")
+        payload = self._fail(
+            self._ingest(project, [str(self.clip)], ["--video-backend", "ffmpeg"], env=_env_without_media_tools())
+        )
+        self.assertIn("ffmpeg", payload["error"].lower())
+        self.assertFalse((project / "references" / "reference.json").exists())
+
+    @unittest.skipUnless(FFMPEG, "ffmpeg is not available")
+    def test_ffmpeg_metadata_fallback_without_ffprobe(self):
+        project = self._project("ffmpeg-no-ffprobe")
+        env = _env_without_media_tools()
+        env["FFMPEG_PATH"] = FFMPEG
+        doc = self._ok(self._ingest(project, [str(self.clip)], ["--video-backend", "ffmpeg"], env=env))
+        source = doc["sources"][0]
+        self.assertEqual(source["videoBackend"], "ffmpeg")
+        self.assertEqual((source["width"], source["height"]), (640, 360))
+        self.assertAlmostEqual(source["fps"], 30.0, places=2)
+        self.assertAlmostEqual(source["durationSeconds"], 2.0, places=1)
+        self.assertEqual(source["frameCount"], 60)
+        self.assertEqual(len(doc["derived"]["frames"]), 2)
+        self.assertTrue(any("estimated as 60" in warning for warning in doc["warnings"]), doc["warnings"])
+
+    @unittest.skipUnless(FFMPEG and FFPROBE, "ffmpeg and ffprobe are not both available")
+    def test_ffmpeg_backend_accepts_explicit_tool_paths(self):
+        project = self._project("ffmpeg-explicit")
+        args = ["--video-backend", "ffmpeg", "--ffmpeg", FFMPEG, "--ffprobe", FFPROBE]
+        doc = self._ok(self._ingest(project, [str(self.clip)], args))
+        source = doc["sources"][0]
+        self.assertEqual(source["videoBackend"], "ffmpeg")
+        self.assertEqual(source["frameCount"], 60)
+        self.assertEqual(doc["warnings"], [])
+
+    def test_invalid_video_backend_and_missing_explicit_ffmpeg_are_rejected(self):
+        project = self._project("bad-backend")
+        payload = self._fail(self._ingest(project, [str(self.clip)], ["--video-backend", "nope"]))
+        self.assertIn("--video-backend", payload["error"])
+        payload = self._fail(
+            self._ingest(project, [str(self.clip)], ["--video-backend", "ffmpeg", "--ffmpeg", str(self.media / "no-ffmpeg.exe")])
+        )
+        self.assertIn("ffmpeg", payload["error"].lower())
+
+
+    @unittest.skipUnless(FFMPEG and FFPROBE, "ffmpeg and ffprobe are not both available")
+    def test_ffprobe_rotation_swaps_width_and_height(self):
+        rotated = self.media / "rotated-steps.mp4"
+        completed = subprocess.run(
+            [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-display_rotation", "90", "-i", str(self.steps), "-c", "copy", str(rotated)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=120,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr.decode("utf-8", "replace"))
+        project = self._project("ffmpeg-rotated")
+        doc = self._ok(self._ingest(project, [str(rotated)], ["--video-backend", "ffmpeg", "--max-video-frames", "2"]))
+        source = doc["sources"][0]
+        self.assertEqual((source["width"], source["height"]), (240, 320))
+        for frame in doc["derived"]["frames"]:
+            with Image.open(project / frame["path"]) as image:
+                self.assertEqual(image.size, (240, 320))
+            self.assertEqual((frame["width"], frame["height"]), (240, 320))
 
 
 if __name__ == "__main__":

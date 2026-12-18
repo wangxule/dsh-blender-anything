@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Blender Anything",
-    "description": "Reference-driven Blender modeling inside DeepSeek Harness: turn video, photos and high-resolution stills into labelled contact sheets and detail crops, an evidence-backed plan, a headless Blender build, comparison renders, and .blend/.glb deliverables. Enabling the bundle adds the bundled blender-anything skill and four blender_anything_* tools for any conversation. Requires Blender 5.2 and Python 3.10+ with Pillow and NumPy (OpenCV for video). Reference sheets are read by the active DSH model; media stays local. It does not solve cameras or provide a GUI bridge.",
+    "description": "Reference-driven Blender modeling inside DeepSeek Harness: turn video, photos and high-resolution stills into labelled contact sheets and detail crops, an evidence-backed plan, a headless Blender build, comparison renders, and .blend/.glb deliverables. Enabling the bundle adds the bundled blender-anything skill and four blender_anything_* tools for any conversation. Requires Blender 5.2 and Python 3.10+ with Pillow and NumPy; video prefers ffmpeg (ffprobe recommended) with an OpenCV fallback. Reference sheets are read by the active DSH model; media stays local. It does not solve cameras or provide a GUI bridge.",
     "detail": "docs/DETAIL.md"
   }
 }

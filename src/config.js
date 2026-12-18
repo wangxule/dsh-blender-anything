@@ -1,9 +1,12 @@
 /** Plugin defaults and validation for the DSH config row. */
-import { VIEWS, RENDER_ENGINES } from './constants.js'
+import { VIEWS, RENDER_ENGINES, VIDEO_BACKENDS } from './constants.js'
 
 export const DEFAULT_CONFIG = Object.freeze({
   blenderPath: '',
   pythonPath: '',
+  ffmpegPath: '',
+  ffprobePath: '',
+  videoBackend: 'auto',
   maxVideoFrames: 12,
   highResolutionMinEdge: 1600,
   blenderTimeoutSeconds: 480,
@@ -63,6 +66,9 @@ export function normalizeConfig(raw) {
   return {
     blenderPath: readPath(input, 'blenderPath'),
     pythonPath: readPath(input, 'pythonPath'),
+    ffmpegPath: readPath(input, 'ffmpegPath'),
+    ffprobePath: readPath(input, 'ffprobePath'),
+    videoBackend: readEnum(input, 'videoBackend', DEFAULT_CONFIG.videoBackend, VIDEO_BACKENDS),
     maxVideoFrames: readInt(input, 'maxVideoFrames', DEFAULT_CONFIG.maxVideoFrames, 1, 60),
     highResolutionMinEdge: readInt(input, 'highResolutionMinEdge', DEFAULT_CONFIG.highResolutionMinEdge, 256, 8192),
     blenderTimeoutSeconds: readInt(input, 'blenderTimeoutSeconds', DEFAULT_CONFIG.blenderTimeoutSeconds, 10, 3600),

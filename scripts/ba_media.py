@@ -28,6 +28,7 @@ import math
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import traceback
@@ -198,6 +199,9 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument("--max-video-frames", type=int, default=DEFAULT_MAX_VIDEO_FRAMES, help="max keyframes per video (default 12)")
     ingest.add_argument("--high-res-min-edge", type=int, default=DEFAULT_HIGH_RES_MIN_EDGE, help="high-resolution long-edge threshold (default 1600)")
     ingest.add_argument("--force", action="store_true", help="rebuild all derived files and reassign IDs from scratch")
+    ingest.add_argument("--video-backend", default="auto", help="video decoder preference: auto (ffmpeg first, then OpenCV), ffmpeg, or opencv (default auto)")
+    ingest.add_argument("--ffmpeg", default=None, help="ffmpeg executable path (default: FFMPEG_PATH / BLENDER_ANYTHING_FFMPEG / PATH)")
+    ingest.add_argument("--ffprobe", default=None, help="ffprobe executable path (optional; FFPROBE_PATH / BLENDER_ANYTHING_FFPROBE / PATH)")
     return parser
 
 
@@ -494,6 +498,242 @@ def _positive_float(value: Any) -> Optional[float]:
     return number
 
 
+def _which_executable(name: str) -> Optional[str]:
+    found = shutil.which(name)
+    if found and os.path.isfile(found):
+        return _norm_abs(found)
+    return None
+
+
+def _resolve_media_tool(explicit: Optional[str], env_names: tuple[str, ...], executable: str, label: str) -> Optional[str]:
+    if explicit:
+        if not os.path.isfile(explicit):
+            raise MediaError("%s executable not found: %s" % (label, explicit))
+        return _norm_abs(explicit)
+    for env_name in env_names:
+        value = os.environ.get(env_name)
+        if not value:
+            continue
+        if not os.path.isfile(value):
+            raise MediaError("%s is set but does not point to a file: %s" % (env_name, value))
+        return _norm_abs(value)
+    return _which_executable(executable)
+
+
+def _select_video_backend(requested: str, ffmpeg_arg: Optional[str], ffprobe_arg: Optional[str]) -> dict:
+    """Choose the video decoder for this run: ffmpeg preferred, OpenCV fallback."""
+    if requested not in ("auto", "ffmpeg", "opencv"):
+        raise MediaError("--video-backend must be one of auto, ffmpeg, opencv; got %r" % requested)
+    if requested == "opencv":
+        _import_cv2()
+        return {"name": "opencv"}
+    ffmpeg = _resolve_media_tool(ffmpeg_arg, ("FFMPEG_PATH", "BLENDER_ANYTHING_FFMPEG"), "ffmpeg", "ffmpeg")
+    ffprobe = _resolve_media_tool(ffprobe_arg, ("FFPROBE_PATH", "BLENDER_ANYTHING_FFPROBE"), "ffprobe", "ffprobe")
+    if ffmpeg:
+        return {"name": "ffmpeg", "ffmpeg": ffmpeg, "ffprobe": ffprobe}
+    if requested == "ffmpeg":
+        raise MediaError("video backend 'ffmpeg' requested but no ffmpeg executable was found. Set --ffmpeg / FFMPEG_PATH, or use --video-backend auto.")
+    _import_cv2()
+    return {"name": "opencv"}
+
+
+def _parse_rate(value: Any) -> Optional[float]:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or text in ("0/0", "0/1", "N/A"):
+        return None
+    try:
+        if "/" in text:
+            numerator, denominator = text.split("/", 1)
+            num = float(numerator)
+            den = float(denominator)
+            if den <= 0:
+                return None
+            rate = num / den
+        else:
+            rate = float(text)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    if not math.isfinite(rate) or rate <= 0:
+        return None
+    return rate
+
+
+def _ffprobe_rotation(stream: dict) -> int:
+    for side_data in stream.get("side_data_list") or []:
+        if isinstance(side_data, dict) and side_data.get("rotation") is not None:
+            try:
+                return int(round(float(side_data["rotation"])))
+            except (TypeError, ValueError):
+                pass
+    tags = stream.get("tags") or {}
+    value = tags.get("rotate") if isinstance(tags, dict) else None
+    try:
+        return int(round(float(value))) if value is not None else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def _run_probe_command(command: list[str], path: str) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise MediaError("Cannot decode video: %s (%s)" % (path, exc)) from exc
+
+
+def _decode_text(data: Any) -> str:
+    if isinstance(data, bytes):
+        return data.decode("utf-8", "replace")
+    return str(data or "")
+
+
+def _probe_video_ffprobe(ffprobe: str, path: str, max_video_frames: int) -> dict:
+    command = [ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path]
+    completed = _run_probe_command(command, path)
+    stderr = _decode_text(completed.stderr).strip()
+    if completed.returncode != 0:
+        detail = stderr.splitlines()[-1] if stderr else "ffprobe exit code %d" % completed.returncode
+        raise MediaError("Cannot decode video: %s (%s)" % (path, detail))
+    try:
+        data = json.loads(_decode_text(completed.stdout))
+    except (TypeError, ValueError) as exc:
+        raise MediaError("Cannot decode video: %s (ffprobe returned invalid JSON)" % path) from exc
+    streams = data.get("streams") if isinstance(data, dict) else None
+    streams = [item for item in (streams or []) if isinstance(item, dict) and item.get("codec_type") == "video"]
+    stream = next((item for item in streams if not (item.get("disposition") or {}).get("attached_pic")), None)
+    if stream is None:
+        raise MediaError("Cannot decode video: %s (no video stream found)" % path)
+    try:
+        width = int(stream.get("width"))
+        height = int(stream.get("height"))
+    except (TypeError, ValueError):
+        raise MediaError("Cannot decode video: %s (ffprobe reported no dimensions)" % path)
+    rotation = _ffprobe_rotation(stream)
+    if abs(rotation) % 180 == 90:
+        width, height = height, width
+    fmt = data.get("format") if isinstance(data.get("format"), dict) else {}
+    fps_raw = _parse_rate(stream.get("avg_frame_rate")) or _parse_rate(stream.get("r_frame_rate"))
+    fps_assumed = fps_raw is None
+    fps = round(float(fps_raw), 3) if fps_raw is not None else FALLBACK_VIDEO_FPS
+    duration_raw = _positive_float(fmt.get("duration")) or _positive_float(stream.get("duration"))
+    count_raw = _positive_float(stream.get("nb_frames"))
+    count_estimated = False
+    if count_raw is not None:
+        count = int(round(count_raw))
+    elif duration_raw is not None:
+        count = max(1, int(round(duration_raw * fps)))
+        count_estimated = True
+    else:
+        raise MediaError("Cannot decode video: %s (ffprobe reported no duration or frame count)" % path)
+    if duration_raw is None:
+        duration_raw = count / fps
+    duration = round(float(duration_raw), 3)
+    if duration <= 0 or width <= 0 or height <= 0 or count <= 0:
+        raise MediaError("Cannot decode video: %s (invalid video metadata)" % path)
+    frame_total = min(max_video_frames, max(1, int(math.ceil(duration))))
+    return {
+        "width": int(width),
+        "height": int(height),
+        "fps": float(fps),
+        "durationSeconds": float(duration),
+        "frameCount": int(count),
+        "nFrames": int(frame_total),
+        "fpsAssumed": fps_assumed,
+        "countEstimated": count_estimated,
+        "videoBackend": "ffmpeg",
+        "metadataProbe": "ffprobe",
+    }
+
+
+def _probe_video_ffmpeg_metadata(ffmpeg: str, path: str, max_video_frames: int) -> dict:
+    """Metadata fallback when ffprobe is not installed; ffmpeg's -i banner has duration, size and fps."""
+    command = [ffmpeg, "-hide_banner", "-i", path]
+    completed = _run_probe_command(command, path)
+    text = _decode_text(completed.stderr) + "\n" + _decode_text(completed.stdout)
+    duration_match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", text)
+    video_lines = [
+        line for line in text.splitlines()
+        if "Video:" in line and "(attached pic)" not in line.lower()
+    ]
+    if not duration_match or not video_lines:
+        detail = text.strip().splitlines()[-1] if text.strip() else "ffmpeg exit code %d" % completed.returncode
+        raise MediaError("Cannot decode video: %s (%s)" % (path, detail))
+    duration = int(duration_match.group(1)) * 3600 + int(duration_match.group(2)) * 60 + float(duration_match.group(3))
+    video_line = video_lines[0]
+    size_match = re.search(r"(?<![0-9A-Fa-f])(\d{2,5})x(\d{2,5})(?![0-9A-Fa-f])", video_line)
+    if not size_match:
+        raise MediaError("Cannot decode video: %s (ffmpeg did not report frame dimensions)" % path)
+    width, height = int(size_match.group(1)), int(size_match.group(2))
+    rotation_match = re.search(r"rotation of\s+(-?\d+(?:\.\d+)?)\s+degrees", text)
+    rotation = int(round(float(rotation_match.group(1)))) if rotation_match else 0
+    if abs(rotation) % 180 == 90:
+        width, height = height, width
+    fps_match = re.search(r"(\d+(?:\.\d+)?)\s*fps\b", video_line) or re.search(r"(\d+(?:\.\d+)?)\s*tbr\b", video_line)
+    fps_raw = _positive_float(fps_match.group(1)) if fps_match else None
+    fps_assumed = fps_raw is None
+    fps = round(float(fps_raw), 3) if fps_raw is not None else FALLBACK_VIDEO_FPS
+    if duration <= 0 or width <= 0 or height <= 0:
+        raise MediaError("Cannot decode video: %s (invalid video metadata)" % path)
+    count = max(1, int(round(duration * fps)))
+    frame_total = min(max_video_frames, max(1, int(math.ceil(duration))))
+    return {
+        "width": int(width),
+        "height": int(height),
+        "fps": float(fps),
+        "durationSeconds": float(round(duration, 3)),
+        "frameCount": int(count),
+        "nFrames": int(frame_total),
+        "fpsAssumed": fps_assumed,
+        "countEstimated": True,
+        "videoBackend": "ffmpeg",
+        "metadataProbe": "ffmpeg",
+    }
+
+
+def _probe_video_ffmpeg(backend: dict, path: str, max_video_frames: int) -> dict:
+    if backend.get("ffprobe"):
+        return _probe_video_ffprobe(backend["ffprobe"], path, max_video_frames)
+    return _probe_video_ffmpeg_metadata(backend["ffmpeg"], path, max_video_frames)
+
+
+def _extract_ffmpeg(ffmpeg: str, path: str, targets: list[float]) -> Optional[list[tuple]]:
+    try:
+        with tempfile.TemporaryDirectory(prefix="ba-ffmpeg-") as temp_dir:
+            results: list[tuple] = []
+            for index, target in enumerate(targets, 1):
+                output = os.path.join(temp_dir, "frame-%02d.jpg" % index)
+                command = [
+                    ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+                    "-ss", "%.3f" % float(target), "-i", path,
+                    "-frames:v", "1", "-q:v", "2", output,
+                ]
+                completed = _run_probe_command(command, path)
+                if completed.returncode != 0 or not os.path.isfile(output):
+                    detail = _decode_text(completed.stderr).strip().splitlines()[-1] if _decode_text(completed.stderr).strip() else "ffmpeg exit code %d" % completed.returncode
+                    raise MediaError("Cannot decode video: %s (ffmpeg failed at %.2fs: %s)" % (path, float(target), detail))
+                with Image.open(output) as image:
+                    image.load()
+                    frame_width, frame_height = image.size
+                with open(output, "rb") as handle:
+                    encoded = handle.read()
+                if not encoded or frame_width <= 0 or frame_height <= 0:
+                    raise MediaError("Cannot decode video: %s (ffmpeg wrote no usable frame at %.2fs)" % (path, float(target)))
+                results.append((float(target), int(frame_width), int(frame_height), encoded))
+            return results
+    except MediaError:
+        raise
+    except Exception as exc:
+        raise MediaError("Cannot decode video: %s (%s)" % (path, exc)) from exc
+
+
+def _extract_video_frames_ffmpeg(backend: dict, path: str, duration: float, n: int, fps: float) -> Optional[list[tuple]]:
+    if n <= 0:
+        raise MediaError("Cannot decode video: %s (no frames requested)" % path)
+    targets = [(index + 0.5) * duration / n for index in range(n)]
+    return _extract_ffmpeg(backend["ffmpeg"], path, targets)
+
+
 def _count_video_frames(cv2: Any, path: str) -> int:
     cap = cv2.VideoCapture(path)
     count = 0
@@ -510,7 +750,7 @@ def _count_video_frames(cv2: Any, path: str) -> int:
     return count
 
 
-def _probe_video(path: str, max_video_frames: int) -> dict:
+def _probe_video_opencv(path: str, max_video_frames: int) -> dict:
     cv2 = _import_cv2()
     try:
         cap = cv2.VideoCapture(path)
@@ -566,11 +806,19 @@ def _probe_video(path: str, max_video_frames: int) -> dict:
             "nFrames": int(frame_total),
             "fpsAssumed": fps_assumed,
             "countEstimated": count_estimated,
+            "videoBackend": "opencv",
+            "metadataProbe": "opencv",
         }
     except MediaError:
         raise
     except Exception as exc:
         raise MediaError("Cannot decode video: %s (%s)" % (path, exc)) from exc
+
+
+def _probe_video(path: str, max_video_frames: int, backend: dict) -> dict:
+    if backend.get("name") == "ffmpeg":
+        return _probe_video_ffmpeg(backend, path, max_video_frames)
+    return _probe_video_opencv(path, max_video_frames)
 
 
 def _jpeg_encode(cv2: Any, frame: Any) -> Optional[bytes]:
@@ -640,15 +888,18 @@ def _extract_sequential(cv2: Any, path: str, targets: list[float]) -> Optional[l
     return [item for item in results if item is not None]
 
 
-def _extract_video_frames(path: str, duration: float, n: int, fps: float) -> list[tuple]:
-    cv2 = _import_cv2()
+def _extract_video_frames(path: str, duration: float, n: int, fps: float, backend: Optional[dict] = None) -> list[tuple]:
     if n <= 0:
         raise MediaError("Cannot decode video: %s (no frames requested)" % path)
     targets = [(index + 0.5) * duration / n for index in range(n)]
     try:
-        frames = _extract_by_seek(cv2, path, targets)
-        if frames is None:
-            frames = _extract_sequential(cv2, path, targets)
+        if backend and backend.get("name") == "ffmpeg":
+            frames = _extract_ffmpeg(backend["ffmpeg"], path, targets)
+        else:
+            cv2 = _import_cv2()
+            frames = _extract_by_seek(cv2, path, targets)
+            if frames is None:
+                frames = _extract_sequential(cv2, path, targets)
     except MediaError:
         raise
     except Exception as exc:
@@ -863,6 +1114,14 @@ def _build_evidence(doc: dict) -> str:
             )
     else:
         lines.append("None.")
+    decoder_pairs = [
+        "%s: %s" % (source.get("id"), source.get("videoBackend"))
+        for source in doc.get("sources", [])
+        if source.get("type") == "video" and source.get("videoBackend")
+    ]
+    if decoder_pairs:
+        lines.append("")
+        lines.append("Video decoder: " + "; ".join(decoder_pairs) + ".")
     lines.append("")
 
     lines.append("## Derived evidence")
@@ -1024,6 +1283,8 @@ def run_ingest(args: argparse.Namespace) -> dict:
         raise MediaError("--max-video-frames must be at least 1.")
     if args.high_res_min_edge < 1:
         raise MediaError("--high-res-min-edge must be at least 1.")
+    if args.video_backend not in ("auto", "ffmpeg", "opencv"):
+        raise MediaError("--video-backend must be one of auto, ffmpeg, opencv; got %r" % args.video_backend)
     raw_project_dir = args.project_dir
     if not isinstance(raw_project_dir, str) or not raw_project_dir.strip():
         raise MediaError("--project-dir must be a non-empty directory path.")
@@ -1056,11 +1317,14 @@ def run_ingest(args: argparse.Namespace) -> dict:
     else:
         title = os.path.basename(os.path.normpath(project_dir)) or "project"
 
+    has_video = any(record["kind"] == "video" for record in inputs)
+    video_backend = _select_video_backend(args.video_backend, args.ffmpeg, args.ffprobe) if has_video else None
+
     for record in inputs:
         if record["kind"] == "image":
             record["info"] = _probe_image(record["path"], args.high_res_min_edge)
         else:
-            record["info"] = _probe_video(record["path"], args.max_video_frames)
+            record["info"] = _probe_video(record["path"], args.max_video_frames, video_backend)
 
     sources: list[dict] = []
     image_digests: list[tuple[str, int]] = []
@@ -1095,6 +1359,7 @@ def run_ingest(args: argparse.Namespace) -> dict:
                 "fps": info["fps"],
                 "durationSeconds": info["durationSeconds"],
                 "frameCount": info["frameCount"],
+                "videoBackend": info.get("videoBackend", "opencv"),
             }
             if record.get("note"):
                 source["note"] = record["note"]
@@ -1106,7 +1371,10 @@ def run_ingest(args: argparse.Namespace) -> dict:
                     "%s: fps is unknown; assumed %.0f fps to estimate duration and frame times." % (record["id"], FALLBACK_VIDEO_FPS)
                 )
             if info["countEstimated"]:
-                warnings.append("%s: frame count is unknown; counted %d decoded frames." % (record["id"], info["frameCount"]))
+                if info.get("metadataProbe") == "ffmpeg":
+                    warnings.append("%s: frame count was estimated as %d from duration and fps (ffprobe unavailable)." % (record["id"], info["frameCount"]))
+                else:
+                    warnings.append("%s: frame count is unknown; counted %d decoded frames." % (record["id"], info["frameCount"]))
 
     duplicates = _duplicate_groups(image_digests)
     for group in duplicates:
@@ -1173,7 +1441,10 @@ def run_ingest(args: argparse.Namespace) -> dict:
         video_cells: dict[str, list[dict]] = {}
         for record in video_records:
             info = record["info"]
-            frames = _extract_video_frames(record["path"], info["durationSeconds"], info["nFrames"], info["fps"])
+            record_backend = {"name": info.get("videoBackend", "opencv")}
+            if record_backend["name"] == "ffmpeg":
+                record_backend = video_backend if video_backend and video_backend.get("name") == "ffmpeg" else record_backend
+            frames = _extract_video_frames(record["path"], info["durationSeconds"], info["nFrames"], info["fps"], record_backend)
             video_id = record["id"]
             cells: list[dict] = []
             for index, item in enumerate(frames, 1):

@@ -1,6 +1,6 @@
 /** dsh-blender-anything — DSH host plugin entry. */
 import { normalizeConfig, DEFAULT_CONFIG } from './config.js'
-import { VIEWS } from './constants.js'
+import { VIEWS, VIDEO_BACKENDS } from './constants.js'
 import { createTools } from './tools.js'
 import { registerBundledSkill } from './skill.js'
 
@@ -26,6 +26,9 @@ export const Config = Schema
   ? Schema.object({
       blenderPath: Schema.string().default('').description('Blender executable path. Empty means auto-discover.'),
       pythonPath: Schema.string().default('').description('Python 3.10+ interpreter path. Empty means auto-discover.'),
+      ffmpegPath: Schema.string().default('').description('ffmpeg executable path. Empty means auto-discover (FFMPEG_PATH, PATH).'),
+      ffprobePath: Schema.string().default('').description('ffprobe executable path. Optional; empty means auto-discover (FFPROBE_PATH, PATH).'),
+      videoBackend: Schema.string().pattern(/^(auto|ffmpeg|opencv)$/).default(DEFAULT_CONFIG.videoBackend).description('Video decoder preference: auto (ffmpeg then OpenCV), ffmpeg (require ffmpeg), or opencv.'),
       maxVideoFrames: Schema.number().min(1).max(60).default(DEFAULT_CONFIG.maxVideoFrames).description('Maximum number of keyframes to extract per video.'),
       highResolutionMinEdge: Schema.number().min(256).max(8192).default(DEFAULT_CONFIG.highResolutionMinEdge).description('Longest-side threshold in pixels for a high-resolution still.'),
       blenderTimeoutSeconds: Schema.number().min(10).max(3600).default(DEFAULT_CONFIG.blenderTimeoutSeconds).description('Timeout in seconds for one Blender build or render.'),

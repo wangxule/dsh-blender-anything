@@ -1,4 +1,4 @@
-# Verification record — 0.1.0 / 0.2.0
+# Verification record — 0.1.0 / 0.2.0 / 0.2.1
 
 Date: 2026-12-18 (Asia/Shanghai). This is the record of what was actually run and observed on the development machine before the first public release. It is not a promise that every environment behaves the same; reproduce with the commands in [testing.md](testing.md).
 
@@ -41,6 +41,27 @@ New Python tests cover EEVEE with scene lights + missing world (`test_04b`), no 
 The 0.2.0 features came directly from building [Shuyou Taishan](https://github.com/wangxule/shuyou-taishan) — a 512×512 SRTM terrain draped with satellite imagery and a 26-stop Hongmen route diorama — through the plugin workflow. The terrain scene's first build exposed negative zero in the report, and its Workbench previews could not show the satellite texture or PBR materials; the long reference video also wanted more than 12 keyframes. The case study in `docs/case-study-shuyou-taishan.md` records the exact project paths, measurements and limits.
 
 **Not re-verified for 0.2.0:** a fresh live DSH Desktop session after the schema change; the new parameters were exercised through the e2e harness against the real tool definitions. The linked plugin in the running Desktop session picks up the source files, but the session's tool schema was established at session start. Reload/re-enable the bundle before using `engine` or `max_video_frames` live.
+
+## 0.2.1 addendum — ffmpeg-first video ingestion (2026-12-18)
+
+### New in 0.2.1
+
+- `videoBackend` config (`auto` default, `ffmpeg`, or `opencv`). `auto` prefers ffmpeg and falls back to OpenCV when ffmpeg is unavailable or has been disabled; `ffmpeg` fails clearly when the tool is missing.
+- `ffmpegPath` / `ffprobePath` config and `FFMPEG_PATH` / `FFPROBE_PATH` env overrides. `doctor` reports ffmpeg and ffprobe versions, the effective video backend and `video.*Available`; it includes the ffmpeg and ffprobe checks alongside the existing OpenCV fallback check.
+- ffprobe metadata covers duration, fps, frame count and rotation (90/270 degree rotation swaps width and height); ffmpeg extracts frames at the requested times. Without ffprobe, ffmpeg's own metadata banner is parsed and estimated frame counts are warned about.
+- Every video source in `reference.json` and `blender_anything_ingest` results records `videoBackend`; `EVIDENCE.md` lists the decoder per video.
+- Python tests cover auto preference, four fixed-time colour samples, 90° rotation metadata, explicit tool paths, ffprobe-absent metadata fallback, forced OpenCV, auto OpenCV fallback with ffmpeg hidden, missing-ffmpeg errors and invalid backend values. Node tests cover config validation plus ffmpeg/ffprobe discovery precedence; the E2E run asserts that doctor's effective backend matches the ingest source and the saved manifest.
+
+### Commands observed
+
+| Command | Result |
+| --- | --- |
+| `npm test` (ffmpeg 9.0.2 + ffprobe 4.0.2 via `FFMPEG_PATH` / `FFPROBE_PATH`) | Node **25 tests** across 8 files, 25 pass, 0 fail; Python **44 tests** in 50.968 s — OK; 21 media-ingest (9 new ffmpeg/backend cases), 9 compare, 14 real-Blender. |
+| `npm run validate` | 128 passed, 0 failed. |
+| `npm run test:e2e` (same ffmpeg/ffprobe env) | **PASS**. Doctor: `video backend: ffmpeg (+ ffprobe metadata)`. Ingest: 4 high-resolution images, 1 video, 3 frames, 16 detail crops; the source and reference manifest recorded `videoBackend: ffmpeg`. Plan, Workbench build (14 objects, 62,188 triangles), compare, export (GLB 1,426.7 KiB), EEVEE preview and the config-default `renderEngine: eevee` step all passed. |
+
+The ffmpeg run test uses `--video-backend ffmpeg`; the default auto test asserts ffmpeg is preferred when available. The fallback test clears `PATH` and the tool env vars so only OpenCV remains. This local ffprobe build (4.0.2) is older than the ffmpeg 9.0.2 binary; both still agree on the video metadata used here. A fresh live DSH Desktop session after the config schema change was not re-opened; the new fields were verified through the Node `doctor` path and the E2E harness.
+
 ## Unit and integration tests
 
 ### `npm test` — PASS

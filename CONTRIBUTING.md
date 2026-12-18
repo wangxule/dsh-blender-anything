@@ -14,7 +14,8 @@ Thank you for improving dsh-blender-anything. Bug reports, focused pull requests
 Requirements for the development environment:
 
 - Node.js 24 or newer (tests use `node:test`; no build step is required).
-- Python 3.10+ with `pillow`, `numpy`, and `opencv-python-headless` (for video ingestion and comparison tests).
+- Python 3.10+ with `pillow` and `numpy`; video tests also use `opencv-python-headless` to build fixtures and the OpenCV fallback path.
+- `ffmpeg` and `ffprobe` for the ffmpeg-backend tests (the preferred decoder); the tests that need them skip when they are absent. Set `FFMPEG_PATH` / `FFPROBE_PATH` if they are not on PATH.
 - Blender 5.2.x for the Blender tests and the end-to-end test. Set `BLENDER_PATH` to its executable if it is not on PATH or auto-discovered.
 - Optional: DSH 0.3.0-rc.3 or a compatible 0.3.x profile for installing the bundle manually.
 
@@ -22,6 +23,7 @@ Requirements for the development environment:
 git clone https://github.com/wangxule/dsh-blender-anything.git
 cd dsh-blender-anything
 python -m pip install pillow numpy opencv-python-headless
+# ffmpeg + ffprobe on PATH (or FFMPEG_PATH / FFPROBE_PATH) enable the preferred backend tests
 npm test
 node scripts/validate-package.mjs
 ```

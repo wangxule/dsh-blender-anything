@@ -35,10 +35,10 @@ Every loop goes back through the model: tools prepare evidence and run determini
 | `src/project.js` | Project directory layout and durable `project.json` state. |
 | `src/blender.js` | Discovers Blender/Python; runs doctor, build, inspect/render and export; writes run logs and delivery files. |
 | `src/review.js` | Resolves reference/render pairs, calls `ba_compare.py`, updates review state, implements status. |
-| `src/runtime.js` | Cross-platform executable discovery and environment probing. |
+| `src/runtime.js` | Cross-platform executable discovery (Blender, Python, ffmpeg, ffprobe) and environment probing, including the effective video backend. |
 | `src/process.js` | Spawn helper with timeout, abort signal propagation, output capture and log writing. |
 | `src/skill.js` | Reads the bundled `SKILL.md` and registers a DSH 0.3 skill provider. |
-| `scripts/ba_media.py` | Pillow/NumPy/OpenCV media ingest: probe, sample frames, contact sheets, 2×2 high-resolution crops, dHash duplicate groups, `reference.json` + `EVIDENCE.md`. |
+| `scripts/ba_media.py` | Pillow/NumPy media ingest with ffmpeg-first video decoding (ffprobe metadata when available; OpenCV fallback): probe, sample frames, contact sheets, 2×2 high-resolution crops, dHash duplicate groups, `reference.json` + `EVIDENCE.md`. |
 | `scripts/ba_blender.py` | Runs inside Blender: clean `build`, scene inspection, auto-framed Workbench or EEVEE previews, GLB export. |
 | `scripts/ba_compare.py` | Pillow/NumPy/OpenCV comparison sheets and render galleries with heuristic pixel diagnostics. |
 
@@ -50,6 +50,7 @@ Every loop goes back through the model: tools prepare evidence and run determini
 - **Bundled skill:** `registerBundledSkill` uses `ctx.inject(['skills'], ...)` and registers a provider (`name: dsh-blender-anything`, rank 601) whose only skill is `blender-anything`. The skill has a directory `resourceBase` so its reference files resolve. If the skill registry is absent, tools still register.
 - **Tool definitions:** all four tools have typed parameters and a shared result schema (`ok`, `summary`, optional `nextSteps`/`warnings`, plus `additionalProperties: true` for tool-specific data). They use `exec.signal` for cancellation. Expected workflow failures return an `ok: false` canonical result; malformed inputs throw, so DSH shows an error result.
 - **PTC and native:** DSH's PTC root exposes the same tools as `await tools.blender_anything_*(...)`; in native mode the output renderers produce readable text with the same paths. No specialized client card is provided, so DSH's generic tool row is used.
+- **Video decoder selection:** `videoBackend` is `auto` by default. `auto` uses ffmpeg when found (plus ffprobe for fps, duration, frame count and rotation metadata), otherwise the OpenCV fallback. `ffmpeg` and `opencv` force one path; a forced ffmpeg that is missing fails with a clear message. ffmpeg takes frames at the requested times; with no ffprobe, its metadata banner supplies the values and estimated frame counts are warned about. Each video source records the decoder actually used as `videoBackend`.
 - **No extra dependencies:** runtime uses Node built-ins and the host-provided `@deepseek-ai/dsh-tools`; no npm packages are installed at runtime.
 
 ## Project directory
@@ -60,7 +61,7 @@ Every loop goes back through the model: tools prepare evidence and run determini
 <project_dir>/
   project.json                 # title, iteration, latest build/review/deliverables (durable state)
   references/
-    reference.json             # source ids, frame ids, detail crops, counts, warnings
+    reference.json             # source ids, frame ids, detail crops, videoBackend, counts, warnings
     EVIDENCE.md                # human-readable evidence ledger
     contact-sheets/images.jpg  # labelled overview of all images (when images exist)
     contact-sheets/video-01.jpg
@@ -96,4 +97,4 @@ The plan is the only place where confidence is assigned. Validation enforces uni
 - Auto previews are orthographic and auto-framed, not aligned to reference cameras.
 - The plugin is host-only and works for every DSH client through the generic tool UI; no custom UI card is included.
 - Concurrency is per project: there is no lock; do not run two builds or reviews in the same project at the same time.
-- The plugin relies on local Blender and Python; a DSH installation without those passes `doctor` only if video/image support packages exist. `doctor` is the preflight.
+- The plugin relies on local Blender and Python. Video needs ffmpeg (preferred) or the OpenCV fallback; images need neither. `doctor` is the preflight and reports the effective video backend.

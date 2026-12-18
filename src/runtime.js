@@ -127,6 +127,55 @@ export async function findPython(config, projectDir, signal) {
   return null
 }
 
+function findMediaTool(configPath, envNames, names) {
+  if (configPath) {
+    const resolved = path.resolve(configPath)
+    if (!isFile(resolved)) throw new Error(`Config path does not point to a file: ${configPath}`)
+    return resolved
+  }
+  for (const envName of envNames) {
+    const value = process.env[envName]
+    if (!value) continue
+    const resolved = path.resolve(value)
+    if (!isFile(resolved)) throw new Error(`${envName} does not point to a file: ${value}`)
+    return resolved
+  }
+  for (const dir of pathDirs()) {
+    for (const name of names) {
+      const candidate = path.join(dir, name)
+      if (isFile(candidate)) return candidate
+    }
+  }
+  return null
+}
+
+/** Locate ffmpeg from config.ffmpegPath, FFMPEG_PATH / BLENDER_ANYTHING_FFMPEG, or PATH. */
+export function findFfmpeg(config) {
+  const names = process.platform === 'win32' ? ['ffmpeg.exe', 'ffmpeg'] : ['ffmpeg']
+  return findMediaTool(config.ffmpegPath, ['FFMPEG_PATH', 'BLENDER_ANYTHING_FFMPEG'], names)
+}
+
+/** Locate ffprobe from config.ffprobePath, FFPROBE_PATH / BLENDER_ANYTHING_FFPROBE, or PATH. */
+export function findFfprobe(config) {
+  const names = process.platform === 'win32' ? ['ffprobe.exe', 'ffprobe'] : ['ffprobe']
+  return findMediaTool(config.ffprobePath, ['FFPROBE_PATH', 'BLENDER_ANYTHING_FFPROBE'], names)
+}
+
+export async function probeMediaTool(toolPath, label, signal) {
+  const started = Date.now()
+  const result = await runProcess({ command: toolPath, args: ['-version'], timeoutMs: 20000, signal })
+  const text = (result.stdout || '') + '\n' + (result.stderr || '')
+  const line = text.split(/\r?\n/).map((item) => item.trim()).find(Boolean) || ''
+  const match = new RegExp(`^${label}\\s+version\\s+(\\S+)`, 'i').exec(line)
+  const version = match ? match[1] : null
+  return {
+    ok: result.exitCode === 0 && Boolean(version),
+    version,
+    detail: version ? `${label} ${version}` : (result.spawnError || line || `${label} did not report a version`),
+    durationMs: Date.now() - started,
+  }
+}
+
 export async function probeBlender(blenderPath, signal) {
   const started = Date.now()
   const result = await runProcess({ command: blenderPath, args: ['--version'], timeoutMs: 30000, signal })
@@ -188,6 +237,10 @@ export async function doctor(config, options = {}) {
   let blenderProbe = { ok: false, version: null, detail: 'not found' }
   let pythonProbe = { ok: false, version: null, detail: 'not found' }
   let modules = null
+  let ffmpeg = null
+  let ffprobe = null
+  let ffmpegProbe = { ok: false, version: null, detail: 'not found' }
+  let ffprobeProbe = { ok: false, version: null, detail: 'not found' }
   try { blender = findBlender(config, projectDir) } catch (error) { warnings.push(error instanceof Error ? error.message : String(error)) }
   if (blender) {
     blenderProbe = await probeBlender(blender, signal)
@@ -199,7 +252,17 @@ export async function doctor(config, options = {}) {
   }
   checks.push({ name: 'python', required: true, ok: Boolean(python) && pythonProbe.ok, detail: python ? `${python} (${pythonProbe.detail})` : 'Python 3.10+ interpreter not found' })
   if (python) modules = await probePythonModules(python, signal)
-  for (const [name, label, required] of [['PIL', 'Pillow', true], ['numpy', 'NumPy', true], ['cv2', 'OpenCV (video ingestion)', false]]) {
+  const mode = config.videoBackend
+  try { ffmpeg = findFfmpeg(config) } catch (error) { warnings.push(error instanceof Error ? error.message : String(error)) }
+  if (ffmpeg) ffmpegProbe = await probeMediaTool(ffmpeg, 'ffmpeg', signal)
+  try { ffprobe = findFfprobe(config) } catch (error) { warnings.push(error instanceof Error ? error.message : String(error)) }
+  if (ffprobe) ffprobeProbe = await probeMediaTool(ffprobe, 'ffprobe', signal)
+  const opencvAvailable = Boolean(modules?.modules?.cv2?.available)
+  const ffmpegAvailable = Boolean(ffmpeg) && ffmpegProbe.ok
+  const ffprobeAvailable = Boolean(ffprobe) && ffprobeProbe.ok
+  checks.push({ name: 'ffmpeg', required: mode === 'ffmpeg' || Boolean(config.ffmpegPath), ok: ffmpegAvailable, detail: ffmpeg ? `${ffmpeg} (${ffmpegProbe.detail})` : 'ffmpeg executable not found (preferred video decoder)' })
+  checks.push({ name: 'ffprobe', required: Boolean(config.ffprobePath), ok: ffprobeAvailable, detail: ffprobe ? `${ffprobe} (${ffprobeProbe.detail})` : 'ffprobe executable not found (optional; ffmpeg metadata fallback is used)' })
+  for (const [name, label, required] of [['PIL', 'Pillow', true], ['numpy', 'NumPy', true], ['cv2', 'OpenCV (fallback video decoder)', mode === 'opencv']]) {
     const item = modules?.modules?.[name]
     checks.push({ name: name === 'PIL' ? 'pillow' : name, required, ok: Boolean(item?.available), detail: item?.available ? `${label} ${item.version || ''}`.trim() : `${label} is not installed for ${python || 'the selected Python'}` })
   }
@@ -207,19 +270,31 @@ export async function doctor(config, options = {}) {
   checks.push(...scriptChecks)
   if (blenderProbe.version && !blenderProbe.version.startsWith('5.')) warnings.push(`Blender ${blenderProbe.version} is untested; dsh-blender-anything is tested with Blender 5.2.1.`)
   const requiredOk = checks.filter((check) => check.required).every((check) => check.ok)
-  const canIngestVideo = Boolean(modules?.modules?.cv2?.available)
+  let videoBackend = null
+  if (mode === 'opencv') videoBackend = opencvAvailable ? 'opencv' : null
+  else if (mode === 'ffmpeg') videoBackend = ffmpegAvailable ? 'ffmpeg' : null
+  else videoBackend = ffmpegAvailable ? 'ffmpeg' : (opencvAvailable ? 'opencv' : null)
+  const canIngestVideo = Boolean(videoBackend)
+  const videoSummary = canIngestVideo
+    ? (videoBackend === 'ffmpeg'
+      ? `Video ingestion: ffmpeg${ffprobeAvailable ? ' + ffprobe' : ' (ffprobe unavailable; ffmpeg metadata fallback)'}; OpenCV fallback is ${opencvAvailable ? 'available' : 'not installed'}.`
+      : 'Video ingestion: OpenCV fallback.')
+    : 'Video ingestion is unavailable: install ffmpeg (preferred; ffprobe optional) or OpenCV; image-only projects still work.'
   const summary = requiredOk
-    ? `Environment ready: ${blenderProbe.detail} at ${blender}; ${pythonProbe.detail} at ${python}.` + (canIngestVideo ? ' Video ingestion is available.' : ' OpenCV is missing, so video ingestion is unavailable; image-only projects still work.')
-    : 'Environment is not ready: ' + checks.filter((check) => check.required && !check.ok).map((check) => check.name).join(', ') + ' failed.'
+    ? `Environment ready: ${blenderProbe.detail} at ${blender}; ${pythonProbe.detail} at ${python}. ${videoSummary}`
+    : 'Environment is not ready: ' + checks.filter((check) => check.required && !check.ok).map((check) => check.name).join(', ') + ' failed. ' + videoSummary
   return {
     ok: requiredOk,
     summary,
     checks,
     warnings,
-    versions: { blender: blenderProbe.version, python: pythonProbe.version, pillow: modules?.modules?.PIL?.version || null, numpy: modules?.modules?.numpy?.version || null, opencv: modules?.modules?.cv2?.version || null },
-    runtime: { blenderPath: blender, pythonPath: python, blenderVersion: blenderProbe.version, pythonVersion: pythonProbe.version },
+    versions: { blender: blenderProbe.version, python: pythonProbe.version, pillow: modules?.modules?.PIL?.version || null, numpy: modules?.modules?.numpy?.version || null, opencv: modules?.modules?.cv2?.version || null, ffmpeg: ffmpegProbe.version || null, ffprobe: ffprobeProbe.version || null },
+    runtime: { blenderPath: blender, pythonPath: python, blenderVersion: blenderProbe.version, pythonVersion: pythonProbe.version, ffmpegPath: ffmpeg, ffprobePath: ffprobe, videoBackend, videoBackendRequested: mode },
+    video: { requested: mode, effective: videoBackend, ffmpegAvailable, ffprobeAvailable, opencvAvailable },
     canIngestVideo,
-    nextSteps: requiredOk ? ['Call blender_anything_ingest with a project_dir and reference media.'] : ['Install or configure the missing requirements, then call doctor again. Set blenderPath/pythonPath in the plugin config or BLENDER_ANYTHING_BLENDER/BLENDER_ANYTHING_PYTHON in the environment.'],
+    nextSteps: requiredOk
+      ? (canIngestVideo ? ['Call blender_anything_ingest with a project_dir and reference media.'] : ['Install ffmpeg (recommended) or OpenCV, then call doctor again; image-only ingest still works.'])
+      : ['Install or configure the missing requirements, then call doctor again. Set blenderPath/pythonPath in the plugin config or BLENDER_ANYTHING_BLENDER/BLENDER_ANYTHING_PYTHON; set ffmpegPath/ffprobePath or FFMPEG_PATH/FFPROBE_PATH for a specific video toolchain.'],
   }
 }
 

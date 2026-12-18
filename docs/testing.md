@@ -11,17 +11,17 @@ npm run test:e2e           # real ingest → plan → build → compare → expo
 npm run validate           # manifest, bundle patch, locale, detail image, icon, skill and required files
 ```
 
-`npm test` uses `scripts/test.mjs`: it runs `node --test` over `tests/js/*.test.mjs`, then `python -m unittest discover` over `tests/python`. Blender tests in `test_blender.py` are skipped (not failed) when no Blender executable is found. Set `BLENDER_PATH` to test a specific build. Video tests require OpenCV; image-only tests do not.
+`npm test` uses `scripts/test.mjs`: it runs `node --test` over `tests/js/*.test.mjs`, then `python -m unittest discover` over `tests/python`. Blender tests in `test_blender.py` are skipped (not failed) when no Blender executable is found. Set `BLENDER_PATH` to test a specific build. Video tests use OpenCV to generate their MP4 fixtures; ffmpeg/ffprobe enable the ffmpeg-backend cases, which skip when ffmpeg is missing. `FFMPEG_PATH` and `FFPROBE_PATH` select specific tools; an empty PATH plus explicit paths is used to exercise the OpenCV fallback and missing-ffmpeg paths. Image-only tests need neither video tool.
 
 ## Layers and what they cover
 
 | Layer | Files | What it establishes |
 | --- | --- | --- |
-| Node unit | `tests/js/*.test.mjs` | Config validation; plan validation and Markdown; JSON utility; project state; bundled skill frontmatter and provider; latest-render resolution. |
-| Media ingest | `tests/python/test_media.py` | Real image/video fixtures: metadata, keyframes, contact sheets, four overlapping high-resolution crops, dHash duplicate groups, stable ids, force rebuild and cleanup, JSON error paths. |
+| Node unit | `tests/js/*.test.mjs` | Config validation (including `videoBackend`, `ffmpegPath`, `ffprobePath`), ffmpeg/ffprobe discovery precedence, plan validation and Markdown; JSON utility; project state; bundled skill frontmatter and provider; latest-render resolution. |
+| Media ingest | `tests/python/test_media.py` | Real image/video fixtures: metadata, keyframes, contact sheets, four overlapping high-resolution crops, dHash duplicate groups, stable ids, force rebuild and cleanup, JSON error paths. Video-specific cases cover auto preferring ffmpeg, ffmpeg frame sampling at four known-colour times, explicit tool paths, metadata fallback without ffprobe, forced OpenCV, auto OpenCV fallback, invalid backend/missing-tool errors and the recorded `videoBackend`. |
 | Comparison | `tests/python/test_compare.py` | Real PIL fixtures: pair layout, contain and aspect preservation, gallery grid, metrics keys/ranges, Unicode paths, label bounds, invalid input errors. |
 | Blender helper | `tests/python/test_blender.py` | Real Blender 5.2 subprocess: empty build context, `runpy`/env contract, scene stats, inspect reports, Workbench renders at requested size, EEVEE previews with preserved scene light and temporary world/lights, export GLB (magic + JSON chunk + applied modifiers), unknown-view/engine failure, build traceback and no partial scene. |
-| End-to-end | `tests/e2e/run-e2e.mjs` | The four DSH tool definitions (installed dev SDK) drive a real project through ingest → plan → build → compare → status → export, and the result is checked for reference counts, closeups, renders, comparison sheet, manifest and GLB. |
+| End-to-end | `tests/e2e/run-e2e.mjs` | The four DSH tool definitions (installed dev SDK) drive a real project through ingest → plan → build → compare → status → export, and the result is checked for reference counts, closeups, renders, comparison sheet, manifest and GLB. It also asserts doctor's effective video backend matches the ingest source and reference manifest. |
 | Package validation | `scripts/validate-package.mjs` | DSH bundle declaration and patch, locale meta/detail files, one-image detail documents, 640×300 self-contained preview, 180×180 PNG icon and 512 SVG, skill catalog limits, required public docs and files, screenshot declarations. |
 | Host install | manual DSH profile check (recorded in `docs/verification.md`) | The bundle is installable through the host's plugin manager, shows up active, registers its skill and all four tools, and a tool call succeeds in a live DSH session. |
 
@@ -29,8 +29,8 @@ npm run validate           # manifest, bundle patch, locale, detail image, icon,
 
 `tests/e2e/run-e2e.mjs` resolves a temp directory and never mutates committed files:
 
-1. Checks `doctor` through `blender_anything_run` (Blender, Python, Pillow, NumPy, scripts).
-2. Calls `blender_anything_ingest` on the desk-lamp reference pack (four 1600 px stills + orbit MP4). Asserts image/video counts, high-resolution counts (4), 16 detail crops, video frames > 0, all derived paths exist.
+1. Checks `doctor` through `blender_anything_run` (Blender, Python, Pillow, NumPy, ffmpeg/ffprobe, effective video backend, scripts).
+2. Calls `blender_anything_ingest` on the desk-lamp reference pack (four 1600 px stills + orbit MP4). Asserts image/video counts, high-resolution counts (4), 16 detail crops, video frames > 0, all derived paths exist and the video source's `videoBackend` matches the backend doctor reported.
    It passes `max_video_frames: 3` and asserts the per-call override wins over the configured cap.
 3. Calls `blender_anything_plan` `save` with the example plan and asserts the saved plan is valid and reads back; checks `plan.md` contains the ledger.
 4. Copies `examples/desk-lamp/solution/build.py` into the temp project and calls `blender_anything_run` `build` with smaller renders (for speed). Asserts iteration 1, `scene.blend`, front/iso renders, stats and report.
@@ -42,11 +42,11 @@ npm run validate           # manifest, bundle patch, locale, detail image, icon,
 
 ## Determinism and fixtures
 
-- Unit tests generate their own PNG/JPEG/MP4 fixtures in temporary directories. No network and no committed sample media is needed for those.
+- Unit tests generate their own PNG/JPEG/MP4 fixtures in temporary directories. No network and no committed sample media is needed for those. ffmpeg/ffprobe tests run when the tools are available and otherwise skip; the auto backend still falls back to OpenCV.
 - Blender previews depend on the Blender version and GPU/CPU rendering; tests assert file validity, dimensions, non-trivial pixels and non-clipping bounds, not exact pixel hashes.
 - E2E uses the committed original reference pack. `BA_E2E_KEEP=1` keeps the temp project for manual inspection. `BLENDER_PATH` and `PYTHON` can point at non-default installations.
 - Comparison images differ slightly across Pillow versions in JPEG compression; tests assert structure and properties, not byte identity.
 
 ## Known test gaps
 
-CI runs the unit tests and package validation; the Blender tests skip when Blender is absent. A local run with Blender 5.2.1 is the expected proof for the Blender layer. Real model-quality evaluation is subjective: the workflow's evidence/checklist discipline is tested, but 'looks like the reference' is judged by a human or a multimodal model reading the comparison sheet, not by an automated accuracy score.
+CI runs the unit tests and package validation, installing ffmpeg and ffprobe on both Ubuntu and Windows so the ffmpeg-backed media tests run. The Blender tests skip when Blender is absent. A local run with Blender 5.2.1 is the expected proof for the Blender layer. Real model-quality evaluation is subjective: the workflow's evidence/checklist discipline is tested, but 'looks like the reference' is judged by a human or a multimodal model reading the comparison sheet, not by an automated accuracy score.

@@ -44,8 +44,10 @@ async function main() {
   bold('1. Doctor')
   const doctor = await call('blender_anything_run', { action: 'doctor' })
   assert.equal(doctor.ok, true, 'doctor failed; install Blender/Python or set BLENDER_PATH/PYTHON: ' + doctor.summary)
-  assert.equal(doctor.canIngestVideo, true, 'OpenCV is required for the video part of this example')
+  assert.equal(doctor.canIngestVideo, true, 'install ffmpeg (preferred) or OpenCV for the video part of this example')
+  assert.ok(['ffmpeg', 'opencv'].includes(doctor.video?.effective), 'doctor must report the effective video backend')
   assert.equal(doctor.runtime.blenderVersion.startsWith('5.2'), true, 'expected Blender 5.2.x for this validation run; got ' + doctor.runtime.blenderVersion)
+  log(`   video backend: ${doctor.video.effective}${doctor.video.ffprobeAvailable ? ' (+ ffprobe metadata)' : ''}`)
 
   bold('2. Ingest mixed reference media')
   const ingest = await call('blender_anything_ingest', { project_dir: projectDir, inputs, title: 'NOOK 01 desk lamp — E2E', max_video_frames: 3 })
@@ -56,6 +58,8 @@ async function main() {
   assert.equal(ingest.counts.videos, 1)
   assert.equal(ingest.counts.videoFrames, 3, 'max_video_frames must override config.maxVideoFrames for this call')
   assert.equal(ingest.sources.length, 5)
+  const videoSource = ingest.sources.find((source) => source.type === 'video')
+  assert.equal(videoSource.videoBackend, doctor.video.effective, 'ingest must use the backend doctor reported')
   assert.equal(ingest.closeups.length, 16)
   assert.ok(await exists(ingest.manifestPath), 'reference.json missing')
   assert.ok(await exists(ingest.evidencePath), 'EVIDENCE.md missing')
@@ -65,6 +69,7 @@ async function main() {
   for (const closeup of ingest.closeups) assert.ok(await exists(closeup.path), `closeup missing: ${closeup.path}`)
   const reference = JSON.parse(await readFile(ingest.manifestPath, 'utf8'))
   assert.equal(reference.sources.filter((source) => source.highResolution).length, 4)
+  assert.equal(reference.sources.find((source) => source.type === 'video').videoBackend, doctor.video.effective)
   assert.equal(reference.summary.closeups, 16)
   log(`   ${ingest.counts.videoFrames} frames; 16 detail crops; sheets and manifest verified`)
 

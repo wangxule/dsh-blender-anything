@@ -8,10 +8,10 @@ Four tools make up the workflow. All accept a project directory returned by inge
 
 - Creates the project directory if missing. `inputs` is an array of image/video paths (absolute preferred). Omit it to re-index inputs already in `references/reference.json`; `force: true` rebuilds derived files and IDs.
 - Images: gets dimensions, flags high-resolution stills, creates a labelled overview and 2×2 overlapping detail crops for high-resolution stills, detects near-duplicate images via dHash.
-- Videos: probes metadata; extracts evenly spaced frames (up to `maxVideoFrames`, default 12, or the call's `max_video_frames` override) and a labelled timecoded contact sheet; frame ids are `video-01-frame-01`, etc.
+- Videos: probes metadata and extracts evenly spaced frames (up to `maxVideoFrames`, default 12, or the call's `max_video_frames` override) plus a labelled timecoded contact sheet; frame ids are `video-01-frame-01`, etc. `auto` uses ffmpeg when installed (ffprobe for exact metadata) and falls back to OpenCV; `videoBackend: ffmpeg` or `opencv` forces one. Each video source records the backend actually used as `videoBackend`.
 - `max_video_frames` (integer 1–60) overrides config `maxVideoFrames` for this call only — use it to sample a long video more densely without changing the plugin config.
 - Writes `references/reference.json` and `references/EVIDENCE.md`, and updates `project.json`. Returns counts, absolute sheet/frame/crop paths, source id list, duplicates and warnings.
-- Requires Python with Pillow + NumPy; video additionally requires OpenCV. Run `doctor` first when unsure.
+- Requires Python with Pillow + NumPy. Video prefers ffmpeg (with ffprobe for exact metadata) and can fall back to OpenCV; images need neither. Run `doctor` first when unsure.
 
 ## `blender_anything_plan`
 
@@ -25,14 +25,14 @@ Four tools make up the workflow. All accept a project directory returned by inge
 
 `{ action: "doctor" | "build" | "render" | "export", project_dir?, script?, auto_render?, views?, size?, engine?, timeout_ms?, basename? }`
 
-- `doctor` — checks Blender, Python 3.10+, Pillow, NumPy, OpenCV, and bundled scripts; reports versions, paths, required/optional checks and next steps. Works without a project.
+- `doctor` — checks Blender, Python 3.10+, Pillow, NumPy, ffmpeg/ffprobe, OpenCV fallback and bundled scripts; reports versions, paths, the effective video backend, required/optional checks and next steps. Works without a project.
 - `build` — runs `script` (default `build.py`) in background Blender from an empty scene, saves `scene.blend`, records stats, renders preview views. `auto_render: false` skips the preview. `timeout_ms` overrides the config build/render timeout. Returns `runId`, `iteration`, `logPath`, `scenePath`, `renderDir`, `reportPath`, `renders`, `stats`.
 - `render` — re-renders a saved scene to the current iteration directory; accepts `views` and `size`. Does not change geometry.
 - `export` — copies the scene and exports GLB to `deliverables/<slug>.blend`, `<slug>.glb`, plus `manifest.json` and `REPORT.md`. Optional `basename`; default from the project title. Records warnings for missing plan/review.
 - `views` accepts `front`, `right`, `back`, `left`, `top`, `iso`, `iso_back`. `size` is square pixels (256–2048).
 - `engine` accepts `workbench` (default; material viewport colours, no textures) or `eevee` (scene Principled materials, image textures, world and lights). It applies to `build` and `render` and defaults to config `renderEngine`. EEVEE previews use AgX / Medium High Contrast, 24 fps 8-bit RGB PNG and 32 samples; scene worlds and light objects are preserved, a temporary dark blue-grey world is added when the scene has no world, and temporary key/fill/rim sun lights are added when it has no light objects. Temporary helpers are removed after rendering and never saved into the `.blend`. EEVEE requires a working GPU/OpenGL context; fall back to Workbench when it is unavailable.
 - Build/render results include `engine` (the requested name) and `engineId` (the Blender identifier, `BLENDER_WORKBENCH` or `BLENDER_EEVEE`). `report.json` keeps `engine`, `engineRequested`, `views` and adds a `lighting` object for EEVEE (`sceneWorld`, `sceneLightCount`, `temporaryWorld`, `temporaryLights`).
-- Config defaults: `renderViews: [front, right, back, iso]`, `renderSize: 800`, `renderEngine: workbench`, `blenderTimeoutSeconds: 480`, `maxVideoFrames: 12`, `highResolutionMinEdge: 1600`. Configure via the plugin row in the profile's cordis patch or environment (`BLENDER_ANYTHING_BLENDER`, `BLENDER_ANYTHING_PYTHON`).
+- Config defaults: `renderViews: [front, right, back, iso]`, `renderSize: 800`, `renderEngine: workbench`, `blenderTimeoutSeconds: 480`, `maxVideoFrames: 12`, `highResolutionMinEdge: 1600`, `videoBackend: auto`. Configure via the plugin row in the profile's cordis patch or environment (`BLENDER_ANYTHING_BLENDER`, `BLENDER_ANYTHING_PYTHON`, `FFMPEG_PATH`, `FFPROBE_PATH`).
 
 ## `blender_anything_review`
 
@@ -45,4 +45,4 @@ Four tools make up the workflow. All accept a project directory returned by inge
 
 ## Config
 
-Plugin row config fields (all optional): `blenderPath`, `pythonPath`, `maxVideoFrames`, `highResolutionMinEdge`, `blenderTimeoutSeconds`, `renderSize`, `renderViews`, `renderEngine` (`workbench` default, or `eevee`). Empty paths auto-discover from environment variables, PATH, project `.venv`, and common install locations. A wrong explicit path fails loudly.
+Plugin row config fields (all optional): `blenderPath`, `pythonPath`, `ffmpegPath`, `ffprobePath`, `videoBackend` (`auto` default, or `ffmpeg` / `opencv`), `maxVideoFrames`, `highResolutionMinEdge`, `blenderTimeoutSeconds`, `renderSize`, `renderViews`, `renderEngine` (`workbench` default, or `eevee`). Empty paths auto-discover from environment variables, PATH, project `.venv`, and common install locations. A wrong explicit path fails loudly.

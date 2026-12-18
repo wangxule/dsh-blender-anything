@@ -13,13 +13,13 @@
 
 [English](README.md) | 简体中文
 
-> **状态：** 0.2.0 — 新增 EEVEE 纹理预览与按次长视频抽样，并在 26 站泰山场景中实战验证。已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。已向社区目录提交：[awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（待评审）。
+> **状态：** 0.2.1 — 视频摄取改为 ffmpeg 优先（OpenCV 兜底），并保留 0.2.0 的 EEVEE 纹理预览与按次长视频抽样；在 26 站泰山场景中实战验证。已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。已向社区目录提交：[awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（待评审）。
 
 ## 你得到什么
 
 | | |
 | --- | --- |
-| **尊重分辨率的参考摄取** | 抽取带时间码的视频帧与联系表，索引所有图片；每张高清静态图生成四张重叠细节裁切；检测近似重复图片；写出 manifest 与可读的证据台账。 |
+| **尊重分辨率的参考摄取** | 抽取带时间码的视频帧与联系表（ffmpeg 优先，OpenCV 兜底），索引所有图片；每张高清静态图生成四张重叠细节裁切；检测近似重复图片；写出 manifest 与可读的证据台账。 |
 | **先于几何的证据化计划** | 记录看到了什么、真实比例从何而来、哪些部件是 `measured` / `estimated` / `guessed`；校验让证据引用与米制向量保持诚实。 |
 | **可复现的 Blender 构建** | DSH agent 写 `build.py`；插件在后台 Blender 中从空场景执行，保存 `scene.blend`，统计场景并自动取景渲染预览。不需要 GUI 桥接或 Blender addon。 |
 | **对比，而不是凭感觉** | 用参考 id、编号配对与像素诊断生成并排的参考/渲染对比图；历史迭代与对比图都会保留。 |
@@ -45,13 +45,16 @@ flowchart LR
 
 - **DSH 0.3.0-rc.3 或更高（0.3.x）**（`engines.dsh: >=0.3.0-rc.3 <0.4.0-0`）。
 - **Blender 5.2.x** — 以 5.2.1 LTS 测试；Blender 4.x 未验证。
-- **Python 3.10+**，带 `Pillow`、`NumPy`；视频摄取还需要 `opencv-python-headless`。
+- **Python 3.10+**，带 `Pillow`、`NumPy`。
+- **视频：** **ffmpeg**（优先；建议同时装 **ffprobe** 以获得精确元数据），或可选的 `opencv-python-headless` 兜底。只有图片时两者都不需要。
 - **可选：** [dsh-blender-plugin](https://github.com/sixtysevenlf/dsh-blender-plugin)（交互式 GUI Blender 工作流）。Blender Anything 独立运行、不依赖它；两者可在同一 profile 共存。
 
-不需要 ffmpeg：视频帧由 OpenCV 解码。
+视频解码优先使用 ffmpeg。把 `ffmpeg`（以及建议的 `ffprobe`）加入 PATH，或设置 `FFMPEG_PATH` / `FFPROBE_PATH`（也可用配置中的 `ffmpegPath` / `ffprobePath`）。找不到 ffmpeg 时，`auto` 会回退到 OpenCV。
 
 ```sh
-python -m pip install pillow numpy opencv-python-headless
+python -m pip install pillow numpy
+# 可选：没有 ffmpeg 时用 OpenCV 兜底
+python -m pip install opencv-python-headless
 ```
 
 ### 安装插件
@@ -59,7 +62,7 @@ python -m pip install pillow numpy opencv-python-headless
 在 DSH 的 **Plugins → Add plugin** 中安装 GitHub Release 预构建 tarball，或在 CLI/Web profile 运行：
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.2.0/dsh-blender-anything-0.2.0.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.2.1/dsh-blender-anything-0.2.1.tgz
 ```
 
 也可以直接从仓库源码安装（插件是纯 ESM JavaScript，无构建步骤）：
@@ -77,7 +80,7 @@ dsh plugin --profile <profile> add ./dsh-blender-anything
 blender_anything_run { action: "doctor" }
 ```
 
-`doctor` 报告 Blender、Python、Pillow、NumPy、OpenCV 与随包脚本。只有必需检查全过时 `ok` 才为 `true`；缺少 OpenCV 时会单独说明视频摄取不可用。
+`doctor` 报告 Blender、Python、Pillow、NumPy、ffmpeg 与 ffprobe（含版本）、OpenCV 兜底以及随包脚本。只有必需检查全过时 `ok` 才为 `true`；视频会报告实际生效的后端。
 
 ### 给它参考素材
 
@@ -129,6 +132,9 @@ npm run test:e2e
 | --- | --- | --- |
 | `blenderPath` | 空 → 自动 | 显式 Blender 可执行文件路径。环境变量：`BLENDER_ANYTHING_BLENDER` / `BLENDER_PATH`。 |
 | `pythonPath` | 空 → 自动 | 显式 Python 3.10+ 解释器。环境变量：`BLENDER_ANYTHING_PYTHON` / `PYTHON`。 |
+| `ffmpegPath` | 空 → 自动 | 显式 ffmpeg 可执行文件。环境变量：`FFMPEG_PATH` 或 `BLENDER_ANYTHING_FFMPEG`。 |
+| `ffprobePath` | 空 → 自动 | 显式 ffprobe 可执行文件；ffmpeg 元数据回退时可选。环境变量：`FFPROBE_PATH` 或 `BLENDER_ANYTHING_FFPROBE`。 |
+| `videoBackend` | `auto` | 视频解码器：`auto`（ffmpeg 优先，OpenCV 兜底）、`ffmpeg` 或 `opencv`。 |
 | `maxVideoFrames` | `12` | 每个视频最多抽取的关键帧数（1–60）。 |
 | `highResolutionMinEdge` | `1600` | 判定高清并生成细节裁切的长边像素阈值。 |
 | `blenderTimeoutSeconds` | `480` | 单次构建或渲染超时。 |
@@ -144,8 +150,8 @@ npm run test:e2e
     renderSize: 800
 ```
 
-非法配置会在 bundle 加载时明确报错。空路径按环境变量、PATH、项目 `.venv` 与常见 Windows/macOS/Linux 安装位置自动发现。
-`renderEngine` 是 `build` 与 `render` 的默认引擎；给 `blender_anything_run` 传 `engine` 可对单次调用覆盖。`blender_anything_ingest` 可用 `max_video_frames`（1–60）单次覆盖 `maxVideoFrames`。
+非法配置会在 bundle 加载时明确报错。空路径按环境变量、PATH、项目 `.venv` 与常见 Windows/macOS/Linux 安装位置自动发现；ffmpeg 还遵循 `FFMPEG_PATH` / `FFPROBE_PATH`，配置了不存在的路径会在 doctor/ingest 明确报错。
+`renderEngine` 是 `build` 与 `render` 的默认引擎；给 `blender_anything_run` 传 `engine` 可对单次调用覆盖。`blender_anything_ingest` 可用 `max_video_frames`（1–60）单次覆盖 `maxVideoFrames`。`videoBackend` 选择视频解码器；每个视频源会在 `reference.json` 中记录实际使用的后端。
 
 ## 它不是
 
@@ -186,7 +192,7 @@ npm run test:e2e   # 台灯示例的完整 ingest → plan → build → compare
 npm run validate   # 校验包 manifest、bundle patch、locale、详情图、图标、skill 与必需文件
 ```
 
-开发需要 Node 24；运行时只用 DSH 宿主模块与 Node 内置模块。插件源码是纯 ESM，无需编译。Python 测试使用 Pillow、NumPy，视频需要 OpenCV；Blender 测试需要真实 Blender 5.2 可执行文件（`BLENDER_PATH`）。
+开发需要 Node 24；运行时只用 DSH 宿主模块与 Node 内置模块。插件源码是纯 ESM，无需编译。Python 测试使用 Pillow 与 NumPy；用 OpenCV 生成视频夹具并覆盖 ffmpeg 与 OpenCV 两种解码（缺少 ffmpeg 时跳过 ffmpeg 专用测试）；Blender 测试需要真实 Blender 5.2 可执行文件（`BLENDER_PATH`）。
 
 ## 致谢与许可证
 

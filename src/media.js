@@ -73,7 +73,9 @@ export async function ingestMedia(options) {
   const paths = projectPaths(projectDir)
   const normalizedInputs = await normalizeIngestInputs(inputs, projectDir)
   const runtime = await requireRuntime(config, projectDir, signal)
-  const args = [scriptPath('ba_media.py'), 'ingest', '--project-dir', projectDir, '--max-video-frames', String(effectiveMaxVideoFrames), '--high-res-min-edge', String(config.highResolutionMinEdge)]
+  const args = [scriptPath('ba_media.py'), 'ingest', '--project-dir', projectDir, '--max-video-frames', String(effectiveMaxVideoFrames), '--high-res-min-edge', String(config.highResolutionMinEdge), '--video-backend', config.videoBackend]
+  if (config.ffmpegPath) args.push('--ffmpeg', config.ffmpegPath)
+  if (config.ffprobePath) args.push('--ffprobe', config.ffprobePath)
   const effectiveTitle = (typeof title === 'string' && title.trim()) || existing?.title || path.basename(projectDir)
   if (effectiveTitle) args.push('--title', effectiveTitle)
   if (normalizedInputs !== null) args.push('--inputs-json', JSON.stringify(normalizedInputs))
@@ -95,7 +97,7 @@ export async function ingestMedia(options) {
   const closeups = (Array.isArray(derived.closeups) ? derived.closeups : []).map((crop) => ({ id: crop.id, sourceId: crop.sourceId, path: absoluteFromProject(projectDir, crop.path), box: crop.box }))
   const sources = (Array.isArray(manifest.sources) ? manifest.sources : []).map((source) => ({
     id: source.id, type: source.type, name: source.name, path: source.path, width: source.width, height: source.height,
-    ...(source.type === 'image' ? { highResolution: Boolean(source.highResolution), pixels: source.pixels } : { fps: source.fps, durationSeconds: source.durationSeconds, frameCount: source.frameCount }),
+    ...(source.type === 'image' ? { highResolution: Boolean(source.highResolution), pixels: source.pixels } : { fps: source.fps, durationSeconds: source.durationSeconds, frameCount: source.frameCount, ...(source.videoBackend ? { videoBackend: source.videoBackend } : {}) }),
     ...(source.note ? { note: source.note } : {}),
   }))
   const warnings = Array.isArray(manifest.warnings) ? manifest.warnings : []

@@ -8,12 +8,14 @@ This guide walks through a complete project and explains the knobs. For a compac
 2. Install **Python 3.10+** and the packages used by the local helper scripts:
 
    ```sh
-   python -m pip install pillow numpy opencv-python-headless
+   python -m pip install pillow numpy
+   # optional OpenCV fallback when ffmpeg is not available
+   python -m pip install opencv-python-headless
    ```
 
-   Pillow and NumPy are required for images and comparison sheets. OpenCV is only needed to read video. A project can ingest images without it.
+   Pillow and NumPy are required for images and comparison sheets. Video ingestion prefers **ffmpeg** and uses **ffprobe** for exact metadata when present; put both on PATH or set `FFMPEG_PATH` / `FFPROBE_PATH` (or `ffmpegPath` / `ffprobePath` in config). Without ffmpeg, `auto` falls back to OpenCV. A project can ingest images without either video tool.
 3. Install and enable the `dsh-blender-anything` bundle in DSH, then start a new conversation.
-4. Ask for `blender_anything_run` `{action: "doctor"}` if anything is unclear. The result includes the detected Blender/Python paths and versions, package availability and scripts. A failed required check must be fixed before claiming success.
+4. Ask for `blender_anything_run` `{action: "doctor"}` if anything is unclear. The result includes the detected Blender/Python paths, ffmpeg/ffprobe and OpenCV availability, the effective video backend and scripts. A failed required check must be fixed before claiming success.
 
 Run `doctor` after changing any of these settings.
 
@@ -21,10 +23,10 @@ Run `doctor` after changing any of these settings.
 
 ### From a GitHub release tarball
 
-Download the `dsh-blender-anything-0.1.0.tgz` asset from the [latest release](https://github.com/wangxule/dsh-blender-anything/releases) and install it through DSH's Plugins page, or in a terminal:
+Download the `dsh-blender-anything-0.2.1.tgz` asset from the [latest release](https://github.com/wangxule/dsh-blender-anything/releases) and install it through DSH's Plugins page, or in a terminal:
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.1.0/dsh-blender-anything-0.1.0.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.2.1/dsh-blender-anything-0.2.1.tgz
 ```
 
 The tarball is prebuilt (the plugin is plain ESM JavaScript) and has no install scripts.
@@ -80,6 +82,9 @@ The plugin row accepts these fields in the profile's cordis patch row or through
 | --- | --- | --- |
 | `blenderPath` | empty | Explicit path to `blender` / `blender.exe`. Empty means auto-discover. |
 | `pythonPath` | empty | Explicit Python 3.10+ interpreter. Empty means auto-discover. |
+| `ffmpegPath` | empty | Explicit ffmpeg executable. Empty means auto-discover via `FFMPEG_PATH` / `BLENDER_ANYTHING_FFMPEG` and PATH. |
+| `ffprobePath` | empty | Explicit ffprobe executable. Empty means auto-discover via `FFPROBE_PATH` / `BLENDER_ANYTHING_FFPROBE` and PATH; optional when ffmpeg can supply metadata. |
+| `videoBackend` | `auto` | Video decoder: `auto` (ffmpeg first, OpenCV fallback), `ffmpeg` (require ffmpeg), or `opencv` (force the fallback). |
 | `maxVideoFrames` | `12` | Maximum keyframes extracted from each video (1–60). |
 | `highResolutionMinEdge` | `1600` | Longest-side pixel threshold for marking a still high-resolution and producing detail crops (256–8192). |
 | `blenderTimeoutSeconds` | `480` | Per-build/render timeout (10–3600). |
@@ -97,15 +102,15 @@ Example profile config row:
     renderSize: 800
 ```
 
-Environment overrides used when config is empty: `BLENDER_ANYTHING_BLENDER` or `BLENDER_PATH` for Blender; `BLENDER_ANYTHING_PYTHON` or `PYTHON` for the interpreter. Auto-discovery also checks PATH, a project's `.venv`, common Windows install folders, and standard macOS/Linux locations. A configured path that does not exist fails loudly in `doctor`.
+Environment overrides used when config is empty: `BLENDER_ANYTHING_BLENDER` or `BLENDER_PATH` for Blender; `BLENDER_ANYTHING_PYTHON` or `PYTHON` for the interpreter; `FFMPEG_PATH` or `BLENDER_ANYTHING_FFMPEG` for ffmpeg; `FFPROBE_PATH` or `BLENDER_ANYTHING_FFPROBE` for ffprobe. Auto-discovery also checks PATH, a project's `.venv`, common Windows install folders, and standard macOS/Linux locations. A configured path that does not exist fails loudly in `doctor` and ingest.
 
-`renderEngine` sets the default preview engine; `blender_anything_run` accepts `engine` on `build` or `render` for a one-call override. `blender_anything_ingest` accepts `max_video_frames` (1–60) to override `maxVideoFrames` for one call, for example to sample a long video more densely.
+`renderEngine` sets the default preview engine; `blender_anything_run` accepts `engine` on `build` or `render` for a one-call override. `blender_anything_ingest` accepts `max_video_frames` (1–60) to override `maxVideoFrames` for one call, for example to sample a long video more densely. `videoBackend` picks the decoder for all videos in a call; each video source records the backend that was actually used as `videoBackend` in `reference.json`.
 
 ## 6. How the workflow behaves
 
 ### Ingest
 
-- Video: metadata (fps, duration, size), evenly spaced frames up to `maxVideoFrames` (or the call's `max_video_frames` override), saved as JPEG; a contact sheet with frame id and time. Frame ids look like `video-01-frame-03`.
+- Video: `auto` uses ffmpeg when it is found (ffprobe for exact metadata), otherwise OpenCV; `ffmpeg` requires ffmpeg; `opencv` forces the fallback. ffprobe supplies fps, duration, frame count and rotation metadata; rotation of 90/270 swaps width and height. Without ffprobe, ffmpeg's metadata banner is used and estimated frame counts are called out in warnings. Frames are sampled at evenly spaced times up to `maxVideoFrames` (or the call's `max_video_frames` override), saved as JPEG; a contact sheet carries frame id and time. Frame ids look like `video-01-frame-03`. Each video source in `reference.json` and the ingest result includes `videoBackend` (`ffmpeg` or `opencv`), and `EVIDENCE.md` names the decoder.
 - Images: dimension probe; overview contact sheet; images at/above `highResolutionMinEdge` get four 2×2 overlapping detail crops with ids like `image-01-detail-01`; near-duplicate images are grouped by dHash (Hamming distance ≤ 6) and warned about.
 - `inputs` omitted reuses the inputs recorded in `references/reference.json`. `force: true` rebuilds IDs and derived files from scratch; without it existing rows keep IDs.
 - Only the `references/` tree is written by this step (plus project state update).
@@ -117,7 +122,6 @@ The validation rules are in the skill's `references/plan-and-evidence.md`; the s
 ### Build and render
 
 `build.py` is normal `bpy` Python. It starts from an empty factory scene. Build from parameters at the top of the file, not from hand edits in Blender. The runner executes it, saves `<project>/scene.blend`, then automatically renders preview views into `renders/iter-NN/`. Each successful build uses the next integer iteration; earlier renders remain on disk. `auto_render: false` skips the preview for that call; `action: "render"` can later re-render the current scene. `views` and `size` override the config for one call.
-`build.py` is normal `bpy` Python. It starts from an empty factory scene. Build from parameters at the top of the file, not from hand edits in Blender. The runner executes it, saves `<project>/scene.blend`, then automatically renders preview views into `renders/iter-NN/`. Each successful build uses the next integer iteration; earlier renders remain on disk. `auto_render: false` skips the preview for that call; `action: "render"` can later re-render the current scene.
 
 `views`, `size` and `engine` override the config for one call. The default preview is Workbench with material viewport colours (synced from Principled BSDF Base Color where possible), auto-framed orthographic cameras, and a neutral background. Pass `engine: "eevee"` (or set `renderEngine: "eevee"`) to render the scene's own materials and textures with EEVEE instead. EEVEE previews use AgX with the Medium High Contrast look, a 24 fps 8-bit RGB PNG output and 32 samples. The scene's own world and light objects are preserved: a scene without a world gets a temporary dark blue-grey world, and a scene without light objects gets temporary key, fill and rim sun lights. Temporary helpers are removed after rendering and never saved to the `.blend`; `report.json` records `engine`, `engineRequested`, and a `lighting` summary (`sceneWorld`, `sceneLightCount`, `temporaryWorld`, `temporaryLights`). It is a QA preview; add lights, world or cameras in `build.py` when you need controlled lighting or your own final renders. EEVEE needs a working GPU/OpenGL context for Blender's background render; if the machine cannot provide one, fall back to Workbench. The exporter excludes cameras and lights.
 
@@ -134,7 +138,8 @@ Export always produces `<slug>.blend`, `<slug>.glb`, `manifest.json`, and `REPOR
 | Symptom | What to do |
 | --- | --- |
 | `doctor` reports Blender or Python not found | Set `blenderPath` / `pythonPath` in config, or `BLENDER_ANYTHING_BLENDER` / `BLENDER_ANYTHING_PYTHON`; run `doctor` again. |
-| Video ingestion fails about OpenCV | Install `opencv-python-headless` for the selected Python; images-only projects still work without it. |
+| Video ingestion fails about ffmpeg or ffprobe | Install ffmpeg (with ffprobe) and put it on PATH, or set `ffmpegPath` / `ffprobePath` (or `FFMPEG_PATH` / `FFPROBE_PATH`), then run `doctor` again. Set `videoBackend: opencv` or leave `auto` to fall back to OpenCV if it is installed. `ffprobe` is optional; ffmpeg can parse its own metadata banner. |
+| Video ingestion fails about OpenCV | This happens with `videoBackend: opencv` or when no ffmpeg is found. Install `opencv-python-headless` for the selected Python or install/set ffmpeg. Images-only projects still work without either. |
 | `build` returns `ok:false` | Read `logPath` / `logTail`, fix `build.py`, call `build` again. Common causes: wrong property name, operator used in an invalid context, missing object references. |
 | Preview render failed after a successful build | Calls with `auto_render` on return warnings; fix the warning then call `action: "render"`. If a mesh is too tiny/huge or the scene has no mesh, check bounds in the build report. |
 | EEVEE preview is dark or looks different from Workbench | EEVEE uses the scene's own world and lights. Scenes without lights get temporary key/fill/rim suns and scenes without a world get a temporary dark blue-grey world; check `lighting` in `report.json`. Add your own light objects or world in `build.py` for full control. |
