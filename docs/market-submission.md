@@ -335,3 +335,10 @@ gh pr create --repo awesome-dsh-plugin/awesome-dsh-plugin \
 - 本机 DSH 0.3.0-rc.3 自带 `dsh-doc` skill：`references/host-plugin.md`（locale/meta/icon/`meta.detail` 与 `files` 要求）、`references/plugin-details.md`（detail 文档规格与上限）、`references/dsh-version.md`（`engines.dsh`）；运行版本取自 `D:/tool/dsh-home/dsh-runtimes/dsh-primary-runtime/runtime.json` 的 `desktopVersion`。
 - 本项目内的 [`docs/usage.md`](usage.md)（安装命令、依赖、限制）、[`docs/verification.md`](verification.md)（0.1.0 实测记录）与 [`docs/prior-art.md`](prior-art.md)（差异定位）；[`market/awesome-dsh-plugin-entry.yml`](../market/awesome-dsh-plugin-entry.yml)（投稿草稿）。
 - 发布后复核（2026-12-18 12:49 +08:00）：[仓库 API](https://api.github.com/repos/wangxule/dsh-blender-anything)、[main commit 52a385d](https://github.com/wangxule/dsh-blender-anything/commit/52a385d466c3a26759093da19d2df42e6953ce6f)、[Release v0.1.0](https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.1.0)、[screenshots.json](../screenshots.json)、[README.md](../README.md)、[docs/verification.md](verification.md)。
+---
+
+## 0.2.0 更新（2026-12-18，下午）
+
+- `main` 已推 **v0.2.0**（commit `a77b105`），Release：<https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.2.0>；tarball `dsh-blender-anything-0.2.0.tgz`，9,319,396 B，SHA-256 `b640da3e7bf6e2cec299984f2e03fa1728ed93119380287fe3a7cde9fde8ddae`。
+- awesome-dsh-plugin PR [#24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) 的 fork 分支 `add-dsh-blender-anything` 已更新到 commit `a074276`（只把 `tarball` 从 v0.1.0 改到 v0.2.0）；并留了说明评论。PR 仍 mergeable；仓库年龄 gate 仍需等到 2026-12-19 04:34:27 UTC 后自动重跑，**尚未合并 / 未上架 dsh-market**。
+- 0.2.0 新能力：EEVEE 纹理预览、按次 `max_video_frames`、−0.0 lossless JSON 修复；测试 Node 22 / Python 35 / validate 128 / E2E 88.7s；实战案例见 `docs/case-study-shuyou-taishan.md`。
