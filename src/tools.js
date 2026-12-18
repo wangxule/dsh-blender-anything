@@ -4,10 +4,12 @@ import { VIEWS, RENDER_ENGINES } from './constants.js'
 import { ingestMedia } from './media.js'
 import { validatePlan, renderPlanMarkdown, normalizePlan, planStats } from './plan.js'
 import { readPlan, readReference, loadProject, saveProject, projectPaths } from './project.js'
-import { writeJsonFile, writeTextFile, nowIso, isRecord } from './util.js'
+import { writeJsonFile, writeTextFile, nowIso, isRecord, readJsonFile } from './util.js'
 import { doctorAction, buildAction, renderAction, exportAction } from './blender.js'
 import { compareAction, statusAction } from './review.js'
 import { recordTimelineEvent } from './journal.js'
+import { validateReviewPreset, saveReviewPreset, planReviewPreset, presetPath, executeReviewPreset, PRESET_SCHEMA_VERSION } from './preset.js'
+import { recordIterationLedgerEntry, readIterationLedger } from './iteration-ledger.js'
 
 const RESULT_SCHEMA = {
   type: 'object',
@@ -120,6 +122,43 @@ function renderReview(_args, value) {
       lines.push('', 'Checklist:')
       for (const item of value.checklist) lines.push(`- ${item.ok ? '[ok]' : '[missing]'} ${item.id}: ${item.detail}`)
     }
+    if (value.acceptance) {
+      lines.push('', `Acceptance: ${value.acceptance.ok ? 'pass' : 'incomplete'}`)
+      for (const check of value.acceptance.checks || []) lines.push(`- ${check.ok ? '[ok]' : '[missing]'} ${check.id}: ${check.detail}`)
+    }
+    if (value.state?.iterationLedger?.latest) {
+      const ledger = value.state.iterationLedger
+      lines.push('', `Iteration ledger: ${ledger.entries} entry/entries; latest iteration ${ledger.latest.iteration} has open P0/P1 = ${ledger.currentP0P1}; stop advice: ${ledger.stop?.code || 'continue'}`)
+    }
+    if (value.warnings?.length) lines.push('', ...listBlock('Warnings', value.warnings))
+    if (value.nextSteps?.length) lines.push('', ...listBlock('Next steps', value.nextSteps))
+    return [{ type: 'text', text: lines.join('\n') }]
+  }
+  if (value.action === 'ledger') {
+    const lines = [value.summary || 'Iteration ledger recorded.']
+    if (value.ledgerPath) lines.push(`Ledger: ${value.ledgerPath}`)
+    if (value.latest) {
+      lines.push('', `Latest iteration ${value.latest.iteration}: ${value.latest.defectCount} defect(s)`)
+      lines.push(`- By priority: P0 ${value.latest.byPriority.P0}, P1 ${value.latest.byPriority.P1}, P2 ${value.latest.byPriority.P2}, P3 ${value.latest.byPriority.P3}`)
+      lines.push(`- Open: P0 ${value.latest.openByPriority.P0}, P1 ${value.latest.openByPriority.P1}, P2 ${value.latest.openByPriority.P2}, P3 ${value.latest.openByPriority.P3}`)
+    }
+    if (value.stop) lines.push(`Stop advice: ${value.stop.recommended ? value.stop.code : 'continue'} — ${value.stop.message}`)
+    if (value.warnings?.length) lines.push('', ...listBlock('Warnings', value.warnings))
+    if (value.nextSteps?.length) lines.push('', ...listBlock('Next steps', value.nextSteps))
+    return [{ type: 'text', text: lines.join('\n') }]
+  }
+  if (value.action === 'preset') {
+    const lines = [value.summary || 'Review preset finished.']
+    if (value.presetPath) lines.push(`Preset: ${value.presetPath}`)
+    if (value.dryRun) lines.push('Dry run: no files were written and no timeline event was appended.')
+    if (Array.isArray(value.steps)) {
+      lines.push('', 'Steps:')
+      for (const step of value.steps) {
+        const mark = value.dryRun ? (step.ready ? '[ready]' : '[missing]') : (step.ok ? '[ok]' : '[failed]')
+        const suffix = step.missing?.length ? ` — missing: ${step.missing.join('; ')}` : ''
+        lines.push(`- ${mark} ${step.index}. ${step.action}: ${step.summary || ''}${suffix}`)
+      }
+    }
     if (value.warnings?.length) lines.push('', ...listBlock('Warnings', value.warnings))
     if (value.nextSteps?.length) lines.push('', ...listBlock('Next steps', value.nextSteps))
     return [{ type: 'text', text: lines.join('\n') }]
@@ -163,6 +202,11 @@ function timelineDataFor(kind, result) {
     if (result.sheetPath) data.sheetPath = result.sheetPath
     if (Array.isArray(result.pairs)) data.pairCount = result.pairs.length
   }
+  if (kind === 'ledger') {
+    if (Number.isInteger(result.iteration)) data.iteration = result.iteration
+    if (Number.isInteger(result.currentP0P1)) data.currentP0P1 = result.currentP0P1
+    if (result.stop?.recommended === true) data.stopRecommended = true
+  }
   if (kind === 'export' && isRecord(result.deliverables)) {
     data.glb = result.deliverables.glb
     data.report = result.deliverables.report
@@ -195,6 +239,82 @@ async function withTimeline(projectDir, kind, run) {
       durationMs: Date.now() - started,
     })
     throw error
+  }
+}
+
+
+/** Record one iteration's P0-P3 defect ledger and return stop advice. */
+async function reviewLedgerAction(args, projectDir) {
+  const project = await loadProject(projectDir)
+  if (!project) throw new Error('No project.json in ' + projectDir + '. Call blender_anything_ingest first.')
+  let iteration = args.iteration
+  if (iteration === undefined) {
+    if (Number.isInteger(project.iteration) && project.iteration > 0) iteration = project.iteration
+    else {
+      const existing = await readIterationLedger(projectDir)
+      const max = existing?.entries?.reduce((value, item) => Math.max(value, Number.isInteger(item.iteration) ? item.iteration : 0), 0) || 0
+      iteration = max + 1
+    }
+  }
+  const recorded = await recordIterationLedgerEntry(projectDir, { iteration, defects: args.defects, summary: args.summary })
+  const { ledgerPath, entry, replaced, ...derived } = recorded
+  return {
+    ok: true, action: 'ledger', projectDir, ledgerPath, iteration, replaced, entry, ...derived,
+    summary: 'Recorded iteration ' + iteration + ' ledger: ' + entry.defects.length + ' defect(s), open P0/P1 ' + derived.currentP0P1 + '. ' + derived.stop.message,
+    warnings: derived.stop?.recommended ? [derived.stop.message] : [],
+    nextSteps: derived.stop?.recommended
+      ? ['Stop iterating unless a new P0/P1 defect appears; address P2/P3 only if valuable.']
+      : ['Fix the highest-priority open defects, rebuild, compare and record the next ledger.'],
+  }
+}
+
+/** Validate/save/plan/execute a project-local review preset. */
+async function reviewPresetAction(args, projectDir, config, signal) {
+  const fromFile = args.preset === undefined || args.preset === null
+  const raw = fromFile ? await readJsonFile(presetPath(projectDir)) : args.preset
+  if (fromFile && raw === null) throw new Error('No review-preset.json found in ' + projectDir + '. Pass a preset object to save one, or create review-preset.json first.')
+  const validation = validateReviewPreset(raw)
+  if (!validation.ok) throw new Error('Review preset validation failed:\n- ' + validation.errors.join('\n- '))
+  const preset = raw
+  const plan = await planReviewPreset({ projectDir, preset, config })
+  const dryRun = args.dry_run === true
+  const stopOnError = args.stop_on_error === undefined ? preset.stopOnError !== false : args.stop_on_error === true
+  const base = { action: 'preset', projectDir, dryRun, presetPath: presetPath(projectDir), schemaVersion: PRESET_SCHEMA_VERSION, presetName: preset.name || null, stopOnError }
+  if (dryRun) {
+    const missing = plan.steps.flatMap((step) => step.missing.map((item) => step.index + ': ' + item))
+    return {
+      ...base, ok: true, ready: plan.ready, steps: plan.steps, warnings: plan.warnings,
+      summary: 'Dry run of review preset ' + (preset.name ? '"' + preset.name + '" ' : '') + ': ' + (plan.ready ? 'all ' + plan.steps.length + ' step(s) are ready.' : 'prerequisites are missing for ' + plan.steps.filter((step) => !step.ready).length + ' step(s).'),
+      nextSteps: plan.ready ? ['Call blender_anything_review action=preset without dry_run to execute it.'] : ['Fix the missing prerequisites listed in steps, then dry_run again.', ...missing.slice(0, 6)],
+    }
+  }
+  if (!plan.ready) {
+    return {
+      ...base, ok: false, code: 'PRESET_NOT_READY', ready: false, steps: plan.steps, warnings: plan.warnings,
+      summary: 'Review preset not started: prerequisites are missing.',
+      nextSteps: ['Fix the missing prerequisites listed in steps, then call action=preset again.'],
+    }
+  }
+  const savedPath = fromFile ? presetPath(projectDir) : await saveReviewPreset(projectDir, preset)
+  const executed = await executeReviewPreset({
+    preset, stopOnError,
+    runStep: async (step) => {
+      if (step.action === 'compare') return await withTimeline(projectDir, 'compare', () => compareAction({ rawProjectDir: projectDir, pairs: step.pairs, config, signal }))
+      if (step.action === 'render_views') return await withTimeline(projectDir, 'render', () => renderAction({ rawProjectDir: projectDir, views: step.views, size: step.size, engine: step.engine, lookdev: step.lookdev, config, signal }))
+      if (step.action === 'export') return await withTimeline(projectDir, 'export', () => exportAction({ rawProjectDir: projectDir, basename: step.basename, config, signal }))
+      throw new Error('Unsupported preset step: ' + String(step.action))
+    },
+  })
+  const failed = executed.steps.find((step) => !step.ok)
+  return {
+    ...base, ok: executed.ok, ready: true, saved: !fromFile, steps: executed.steps, executed: executed.executed, stoppedAt: executed.stoppedAt, warnings: plan.warnings,
+    summary: executed.ok
+      ? 'Review preset ' + (preset.name ? '"' + preset.name + '" ' : '') + 'completed ' + executed.steps.length + ' step(s); review-preset.json is saved in the project.'
+      : 'Review preset stopped at step ' + (executed.stoppedAt || '?') + (failed?.summary ? ': ' + failed.summary : '.'),
+    nextSteps: executed.ok
+      ? ['Inspect the updated review/renders/deliverables, then call blender_anything_review action=status for acceptance checks.']
+      : ['Fix the failed step, then call blender_anything_review action=preset again.'],
+    ...(executed.ok ? {} : { code: 'PRESET_STEP_FAILED' }),
   }
 }
 
@@ -305,16 +425,24 @@ export function createTools(config) {
 
   const reviewTool = defineTool({
     name: 'blender_anything_review',
-    description: 'Review a project. action=status reports the evidence, plan, build, renders, comparison and deliverable checklist plus the next missing step. action=compare builds a side-by-side reference-vs-render JPG from pairs [{reference, render, label?}] and returns its path plus heuristic pixel metrics; read the sheet with read_image. reference is a reference id (image-01, a frame id, a detail-crop id) or an image path; render is a latest view name (front, iso, …) or an image path. Omit pairs to get a contact sheet of the latest renders only.',
+    description: 'Review a project. action=status reports the checklist (including meshAudit), acceptance checks and next missing step. action=compare builds a side-by-side reference-vs-render JPG from pairs [{reference, render, label?}] and returns its path plus heuristic pixel metrics; read the sheet with read_image. reference is a reference id (image-01, a frame id, a detail-crop id) or an image path; render is a latest view name (front, iso, …) or an image path. Omit pairs to get a contact sheet of the latest renders only. action=preset validates or saves a project-local review-preset.json (compare / render_views / export steps), supports dry_run planning and stop_on_error, and executes the steps in order. action=ledger records a P0-P3 defect ledger for one iteration (each defect needs observation + evidence) to reviews/iterations.json and returns a heuristic stop recommendation.',
     parameters: {
-      action: { type: 'string', enum: ['compare', 'status'], required: true, description: 'compare makes a review sheet; status summarizes the project.' },
+      action: { type: 'string', enum: ['compare', 'status', 'preset', 'ledger'], required: true, description: 'compare makes a review sheet; status summarizes acceptance and the project; preset dry-runs or executes review-preset.json; ledger records one iteration of P0-P3 defects.' },
       project_dir: { type: 'string', required: true, description: 'Absolute project directory.' },
       pairs: { type: 'array', items: { type: 'json' }, description: 'compare only: up to 6 objects {reference: string, render: string, label?: string}. Reference ids come from references/reference.json; render names come from the latest rendered views.' },
+      preset: { type: 'json', description: 'preset only: optional review preset object. Without dry_run it is validated and written to review-preset.json before execution; omit it to load the existing file. Schema: {schemaVersion:1, name?, description?, stopOnError?, steps:[{action:"compare", pairs:[...]}|{action:"render_views", views?, size?, engine?, lookdev?}|{action:"export", basename?}]}.' },
+      dry_run: { type: 'boolean', description: 'preset only: validate and plan without writing files, changing the timeline, or executing any step. Default false.' },
+      stop_on_error: { type: 'boolean', description: 'preset only: stop at the first failed step (default from preset.stopOnError, which defaults to true).' },
+      defects: { type: 'array', items: { type: 'json' }, description: 'ledger only: array of {priority:"P0"|"P1"|"P2"|"P3", observation:string, evidence:string|string[], area?, id?, status?:"open"|"fixed"|"accepted"}. Empty allowed for a clean round. Each defect must cite evidence.' },
+      iteration: { type: 'integer', description: 'ledger only: build iteration to record (defaults to the latest build iteration, or last ledger iteration + 1).' },
+      summary: { type: 'string', description: 'ledger only: optional one-line summary of the round (max 500 chars).' },
     },
     output: { schema: RESULT_SCHEMA, render: renderReview },
     async execute(args, exec) {
       const projectDir = requireProjectDir(args)
       if (args.action === 'status') return await statusAction({ rawProjectDir: projectDir, config })
+      if (args.action === 'ledger') return await withTimeline(projectDir, 'ledger', () => reviewLedgerAction(args, projectDir))
+      if (args.action === 'preset') return await reviewPresetAction(args, projectDir, config, exec.signal)
       return await withTimeline(projectDir, 'compare', () => compareAction({ rawProjectDir: projectDir, pairs: args.pairs, config, signal: exec.signal }))
     },
   })

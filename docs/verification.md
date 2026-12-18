@@ -1,4 +1,4 @@
-# Verification record — 0.1.0 / 0.2.0 / 0.2.1 / 0.3.0 / 0.3.1 / 0.3.2 / 0.3.3
+# Verification record — 0.1.0 / 0.2.0 / 0.2.1 / 0.3.0 / 0.3.1 / 0.3.2 / 0.3.3 / 0.4.0
 
 Date: 2026-12-18 (Asia/Shanghai). This is the record of what was actually run and observed on the development machine before the first public release. It is not a promise that every environment behaves the same; reproduce with the commands in [testing.md](testing.md).
 
@@ -41,6 +41,24 @@ New Python tests cover EEVEE with scene lights + missing world (`test_04b`), no 
 The 0.2.0 features came directly from building [Shuyou Taishan](https://github.com/wangxule/shuyou-taishan) — a 512×512 SRTM terrain draped with satellite imagery and a 26-stop Hongmen route diorama — through the plugin workflow. The terrain scene's first build exposed negative zero in the report, and its Workbench previews could not show the satellite texture or PBR materials; the long reference video also wanted more than 12 keyframes. The case study in `docs/case-study-shuyou-taishan.md` records the exact project paths, measurements and limits.
 
 **Not re-verified for 0.2.0:** a fresh live DSH Desktop session after the schema change; the new parameters were exercised through the e2e harness against the real tool definitions. The linked plugin in the running Desktop session picks up the source files, but the session's tool schema was established at session start. Reload/re-enable the bundle before using `engine` or `max_video_frames` live.
+
+## 0.4.0 addendum — review presets, acceptance, build lock and iteration ledger (2026-12-18)
+
+### New in 0.4.0
+
+- **Review preset.** `review-preset.json` (schemaVersion 1, max 12 steps) allows only deterministic `compare` (1–6 pairs), `render_views` (views/size/engine/lookdev) and `export` (basename). `review action=preset` validates and plans; `dry_run: true` returns per-step ready/missing without writing the preset, changing the timeline or executing. A non-dry call with a preset object saves it then executes; without one it loads the file. Prerequisites are checked before step 1; unresolved tokens or missing scene.blend return `ok:false, code:"PRESET_NOT_READY"`. `stopOnError` defaults true; steps emit their normal compare/render/export timeline events.
+- **Acceptance.** `review action=status` now returns `acceptance` with six checks — `plan`, `buildMatchesScript`, `meshAudit`, `reviewAfterBuild`, `exportAfterReview`, `glbReadback`. It is timeline-derived workflow evidence only. E2E confirms it is incomplete before export, passes after review+export, and loses `buildMatchesScript` after a build.py edit; a compare after export invalidates `exportAfterReview` (unit test).
+- **Build lock.** `buildAction` acquires `.build.lock` via O_EXCL after validation and before creating the run, writes pid/token/time, releases in `finally`. A fresh lock returns `ok:false, code:"BUILD_BUSY"` with no new iteration; locks older than 2× timeout (min 60 s) are reclaimed; release checks the token. E2E covers lock release after a normal build and a manual-lock busy second build.
+- **Iteration defect ledger.** `review action=ledger` writes `reviews/iterations.json`: P0–P3 defects with required evidence, optional area/id/status, replace-by-iteration, priority/open counts and stop advice (`p0-p1-clear` / `no-p0-p1-progress` / `continue`). `status.state.iterationLedger` summarises it; `ledger` joins the timeline kinds. The review checklist now carries the P0–P3 rubric, ledger instructions and acceptance/ledger stop criteria.
+- **Tests.** ✓ review preset (5), acceptance (4), build lock (3), iteration ledger (2); new E2E steps for preset dry-run zero writes + saved preset run (compare → render_views → export), ledger record, acceptance lifecycle, a `BUILD_BUSY` second build and lock release. No new dependencies.
+
+### Commands observed
+
+| Command | Result |
+| --- | --- |
+| `npm test` (ffmpeg 9.0.2 + ffprobe 4.0.2 via env) | Node **50 tests** across 15 files, 50 pass; Python **56 tests** in 53.365 s, OK — 28 media-ingest, 12 compare, 16 real-Blender. |
+| `npm run validate` | 128 passed, 0 failed. |
+| `npm run test:e2e` | **PASS**; preset dry-run (zero writes) and run (3 steps: compare → render → export), ledger P1/P3 record, status acceptance pass, BUILD_BUSY second build, plus all prior Mesh QA/silhouette/lookdev/GLB assertions. |
 
 ## 0.3.3 addendum — optional lookdev studio rig and post-export GLB readback (2026-12-18)
 

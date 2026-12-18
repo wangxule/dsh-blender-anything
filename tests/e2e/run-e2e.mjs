@@ -128,6 +128,7 @@ async function main() {
   assert.ok(build.scriptSnapshot && await exists(build.scriptSnapshot), 'build.py snapshot missing from the run directory')
   assert.deepEqual(await readFile(build.scriptSnapshot), buildBytes, 'snapshot should equal the build.py that ran')
   assert.equal(projectAfterBuild.latestBuild.scriptSha256, buildHash)
+  assert.equal(await exists(path.join(projectDir, '.build.lock')), false, 'build lock must be released after a build')
   assert.deepEqual(projectAfterBuild.timeline.map((event) => event.kind), ['ingest', 'plan', 'build'])
   log(`   iteration 1: ${build.stats.objectCount} objects, ${build.stats.triangleCount} triangles; Mesh QA clean; script snapshot saved`)
 
@@ -170,6 +171,9 @@ async function main() {
   assert.equal(statusBeforeExport.state.planReconciliation.available, true)
   assert.equal(statusBeforeExport.state.planReconciliation.level, 'partial')
   assert.equal(statusBeforeExport.state.planReconciliation.complete, false)
+  assert.equal(statusBeforeExport.acceptance.ok, false, 'acceptance should stay incomplete before export')
+  assert.equal(statusBeforeExport.acceptance.missing.includes('exportAfterReview'), true)
+  assert.equal(statusBeforeExport.acceptance.missing.includes('glbReadback'), true)
   log('   status before export: references/plan/build/renders/review verified; deliverables still missing as expected')
 
   bold('6. Export deliverables')
@@ -220,6 +224,8 @@ async function main() {
   assert.equal(status.timeline.length, 5)
   assert.equal(status.state.timelineTotal, 5)
   assert.equal(status.state.buildScript.changed, false)
+  assert.equal(status.acceptance.ok, true, 'acceptance checks should pass after review + export: ' + status.acceptance.missing.join(', '))
+  assert.equal(status.acceptance.checks.length, 6)
 
   // Editing build.py without rebuilding must surface as a stale-script warning.
   const buildScriptPath = path.join(projectDir, 'build.py')
@@ -228,6 +234,8 @@ async function main() {
   const staleStatus = await call('blender_anything_review', { action: 'status', project_dir: projectDir })
   assert.equal(staleStatus.state.buildScript.changed, true)
   assert.ok(staleStatus.warnings.some((warning) => warning.includes('build.py has changed')))
+  assert.equal(staleStatus.acceptance.ok, false)
+  assert.equal(staleStatus.acceptance.missing.includes('buildMatchesScript'), true)
   await writeFile(buildScriptPath, originalBuild)
   log('   timeline has ingest→plan→build→compare→export; stale build.py warning verified')
 
@@ -281,6 +289,79 @@ async function main() {
   const sceneAfterLookdev = createHash('sha256').update(await readFile(build.scenePath)).digest('hex')
   assert.equal(sceneAfterLookdev, sceneBeforeLookdev, 'lookdev render must not modify scene.blend')
   log('   lookdev rig: 3 area lights + backdrop, EEVEE override, scene unchanged')
+
+  bold('11. Review preset and build lock')
+  const presetTimelineBefore = JSON.parse(await readFile(path.join(projectDir, 'project.json'), 'utf8')).timeline.length
+  const reviewPreset = {
+    schemaVersion: 1,
+    name: 'e2e preset',
+    stopOnError: true,
+    steps: [
+      { action: 'compare', pairs: [{ reference: 'image-01', render: 'iso', label: 'preset overview' }] },
+      { action: 'render_views', views: ['iso'], size: 320, engine: 'eevee' },
+      { action: 'export', basename: 'e2e-preset' },
+    ],
+  }
+  const presetDry = await call('blender_anything_review', { action: 'preset', project_dir: projectDir, preset: reviewPreset, dry_run: true })
+  assert.equal(presetDry.ok, true, 'preset dry run failed: ' + presetDry.summary)
+  assert.equal(presetDry.dryRun, true)
+  assert.equal(presetDry.ready, true, 'preset should be ready: ' + JSON.stringify(presetDry.steps))
+  assert.equal(presetDry.steps.length, 3)
+  assert.equal(await exists(path.join(projectDir, 'review-preset.json')), false, 'dry_run must not write review-preset.json')
+  assert.equal(JSON.parse(await readFile(path.join(projectDir, 'project.json'), 'utf8')).timeline.length, presetTimelineBefore, 'dry_run must not append timeline events')
+  const presetRun = await call('blender_anything_review', { action: 'preset', project_dir: projectDir, preset: reviewPreset })
+  assert.equal(presetRun.ok, true, 'preset run failed: ' + presetRun.summary)
+  assert.equal(presetRun.saved, true)
+  assert.equal(presetRun.executed, 3)
+  assert.deepEqual(presetRun.steps.map((step) => step.action), ['compare', 'render_views', 'export'])
+  assert.equal(presetRun.steps.every((step) => step.ok), true)
+  const presetFile = path.join(projectDir, 'review-preset.json')
+  assert.ok(await exists(presetFile), 'preset run should save review-preset.json')
+  assert.deepEqual(JSON.parse(await readFile(presetFile, 'utf8')), reviewPreset)
+  const stateAfterPreset = JSON.parse(await readFile(path.join(projectDir, 'project.json'), 'utf8'))
+  assert.equal(stateAfterPreset.timeline.length, presetTimelineBefore + 3)
+  assert.deepEqual(stateAfterPreset.timeline.slice(-3).map((event) => event.kind), ['compare', 'render', 'export'])
+  assert.match(stateAfterPreset.latestReview.sheet, /^reviews\/compare-\d+\.jpg$/)
+  assert.equal(stateAfterPreset.deliverables.slug, 'e2e-preset')
+  assert.ok(await exists(path.join(projectDir, stateAfterPreset.latestReview.sheet)))
+  assert.ok(await exists(path.join(projectDir, stateAfterPreset.deliverables.glb)))
+  const statusAfterPreset = await call('blender_anything_review', { action: 'status', project_dir: projectDir })
+  assert.equal(statusAfterPreset.acceptance.ok, true, 'acceptance after preset: ' + statusAfterPreset.acceptance.missing.join(', '))
+  log('   review preset: dry_run had no writes; run saved preset and executed compare → render → export')
+
+  const ledger = await call('blender_anything_review', {
+    action: 'ledger', project_dir: projectDir, iteration: 1, summary: 'preset round review',
+    defects: [
+      { priority: 'P1', area: 'shade', observation: 'Preset comparison: shade rim reads slightly wide at the overhang.', evidence: stateAfterPreset.latestReview.sheet },
+      { priority: 'P3', area: 'finish', observation: 'Preset comparison: brass highlight could be softer.', evidence: stateAfterPreset.latestReview.sheet },
+    ],
+  })
+  assert.equal(ledger.ok, true, 'ledger record failed: ' + ledger.summary)
+  assert.equal(ledger.entries, 1)
+  assert.equal(ledger.latest.byPriority.P1, 1)
+  assert.equal(ledger.latest.byPriority.P3, 1)
+  assert.equal(ledger.stop.recommended, false)
+  assert.ok(await exists(ledger.ledgerPath), 'iteration ledger file missing')
+  const stateAfterLedger = JSON.parse(await readFile(path.join(projectDir, 'project.json'), 'utf8'))
+  assert.equal(stateAfterLedger.timeline.at(-1).kind, 'ledger')
+  const statusAfterLedger = await call('blender_anything_review', { action: 'status', project_dir: projectDir })
+  assert.equal(statusAfterLedger.state.iterationLedger.entries, 1)
+  assert.equal(statusAfterLedger.state.iterationLedger.latest.iteration, 1)
+  log('   iteration ledger: P1/P3 defects recorded with evidence and stop advice=false')
+
+  const busyLock = path.join(projectDir, '.build.lock')
+  await writeFile(busyLock, JSON.stringify({ pid: process.pid, token: 'e2e-busy', acquiredAt: new Date().toISOString() }))
+  const busy = await call('blender_anything_run', { action: 'build', project_dir: projectDir })
+  assert.equal(busy.ok, false)
+  assert.equal(busy.code, 'BUILD_BUSY')
+  assert.match(busy.summary, /BUILD_BUSY/)
+  assert.equal(await exists(busyLock), true, 'busy build must not delete the live lock')
+  await rm(busyLock, { force: true })
+  const stateAfterBusy = JSON.parse(await readFile(path.join(projectDir, 'project.json'), 'utf8'))
+  assert.equal(stateAfterBusy.iteration, 1, 'busy build must not start a new iteration')
+  assert.equal(stateAfterBusy.timeline.at(-1).kind, 'build')
+  assert.equal(stateAfterBusy.timeline.at(-1).ok, false)
+  log('   build lock: second build returned BUILD_BUSY; live lock preserved; no new iteration')
 
   console.log('\nE2E PASS: ingest → plan → build → compare → export, all assertions passed.')
   console.log(`Project directory: ${projectDir}`)

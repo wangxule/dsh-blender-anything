@@ -13,7 +13,7 @@
 
 English | [简体中文](README.zh.md)
 
-> **Status:** 0.3.3 — optional lookdev studio rig for beauty previews and a post-export GLB readback, on top of 0.3.2's read-only Mesh QA and plan↔bounds reconciliation, 0.3.1's silhouette diagnostics and 0.3.0's video sampling, runtime ffmpeg fallback, project timeline and build-script snapshots. Field-tested on a 26-stop Mount Tai scene. Tested on Windows with DSH 0.3.0-rc.3, Blender 5.2.1 LTS and Python 3.12. The plugin is a DSH host bundle (four tools + one bundled skill) with no GUI panel and no network client. Submitted to the community catalog: [awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) (pending review).
+> **Status:** 0.4.0 — project-local review presets with dry-run, deterministic acceptance checks, an O_EXCL build lock, and a P0–P3 iteration defect ledger, on top of 0.3.3's lookdev studio rig and GLB readback, 0.3.2's Mesh QA and plan↔bounds reconciliation, 0.3.1's silhouette diagnostics and 0.3.0's video/timeline work. Field-tested on a 26-stop Mount Tai scene. Tested on Windows with DSH 0.3.0-rc.3, Blender 5.2.1 LTS and Python 3.12. The plugin is a DSH host bundle (four tools + one bundled skill) with no GUI panel and no network client. Submitted to the community catalog: [awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) (pending review).
 
 ## What you get
 
@@ -24,8 +24,9 @@ English | [简体中文](README.zh.md)
 | **A reproducible Blender build** | Your DSH agent writes `build.py`; the plugin runs it in background Blender from an empty scene, saves `scene.blend`, computes stats, and renders auto-framed preview views. No GUI bridge or Blender addon is needed. |
 | **Mesh QA before beauty** | Every build audits evaluated meshes read-only with bmesh: non-manifold edges, degenerate faces, loose vertices, non-finite coordinates, negative scale, missing/empty material slots and inward normals on closed meshes. Boundary edges are reported for open surfaces without failing the audit. `status` adds a `meshAudit` checklist item and a weak plan↔bounds reconciliation. |
 | **Lookdev when the model is ready** | Pass `lookdev: true` to `build`/`render` (or set `renderLookdev`) for a temporary studio preview: three area lights scaled to the object, a neutral floor and world, EEVEE with AgX. Scene lights and world are hidden only for that render; every helper is removed afterwards and `scene.blend` is never modified. Use it after the QA loops — it is a look preview, not evidence. |
-| **A reproducible trail** | Every mutating tool action appends to `project.json.timeline`; each build keeps `runs/<runId>/build.py` plus its SHA-256, and `status` warns when `build.py` changed since the last successful build. |
+| **A reproducible trail** | Every mutating tool action appends to `project.json.timeline`; each build keeps `runs/<runId>/build.py` plus its SHA-256, and `status` warns when `build.py` changed since the last successful build. A project-local `.build.lock` (O_EXCL, stale after 2× timeout) makes a concurrent build return `BUILD_BUSY` instead of racing. |
 | **Comparison, not vibes** | Builds side-by-side reference/render sheets with reference ids, numbered pairs and pixel diagnostics. When the image border is a uniform background, it also adds bbox-normalized silhouette IoU, boundary distance and green/pink missing/extra overlays (shape diagnostics, not accuracy). Earlier iterations and sheets are kept. |
+| **Presets, acceptance, and a defect ledger** | `review-preset.json` stores deterministic `compare` / `render_views` / `export` steps for this project; `dry_run` returns the plan and missing prerequisites without writing, and `stopOnError` is the default. `review action=status` derives six deterministic acceptance checks (plan, build/sha match, Mesh QA, review after build, export after review, GLB readback) — workflow evidence only, not a quality score. `review action=ledger` records P0–P3 defects with evidence to `reviews/iterations.json` and advises when two rounds show no P0/P1 progress. |
 | **Deliverables with limits stated** | Exports `<slug>.blend`, `<slug>.glb`, `manifest.json` and `REPORT.md` with the plan, scene statistics, warnings and what is uncertain. A post-export GLB readback records glTF version, scenes/nodes/meshes/primitives, indexed triangles, materials and binary payload, and warns when counts disagree with build stats. |
 
 ```mermaid
@@ -65,7 +66,7 @@ python -m pip install opencv-python-headless
 Install the prebuilt GitHub release tarball through **Plugins → Add plugin** in DSH, or on the command line for a CLI/Web profile:
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.3.3/dsh-blender-anything-0.3.3.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.4.0/dsh-blender-anything-0.4.0.tgz
 ```
 
 Or install the repository source (the plugin is plain ESM JavaScript and has no build step):
@@ -104,7 +105,7 @@ The agent will call `blender_anything_ingest`, read the generated sheets with `r
 | `blender_anything_ingest` | Create or extend a project from images and/or videos: extract keyframes, contact sheets and high-resolution detail crops; detect duplicate images; write `references/reference.json` and `EVIDENCE.md`. |
 | `blender_anything_plan` | `action: "save"` validates the evidence plan and writes `plan.json` + `plan.md`; `action: "get"` reads and revalidates it. |
 | `blender_anything_run` | `action: "doctor"` checks the environment; `"build"` runs `build.py` in background Blender and renders previews; `"render"` re-renders a saved scene; `"export"` writes `.blend`, `.glb`, `manifest.json` and `REPORT.md` after a GLB readback check. `build` and `render` accept `engine` (`"workbench"` or `"eevee"`, default from config) and optional `lookdev: true` (temporary studio lights/backdrop, EEVEE); EEVEE previews use scene materials, textures, world and lights. |
-| `blender_anything_review` | `action: "compare"` builds a reference-vs-render sheet from `pairs` (or a render-only gallery without them); `action: "status"` returns the project checklist and next missing step. |
+| `blender_anything_review` | `action: "compare"` builds a reference-vs-render sheet from `pairs` (or a render-only gallery without them); `action: "status"` returns the checklist, acceptance checks and next missing step; `action: "preset"` dry-runs/saves/executes `review-preset.json`; `action: "ledger"` records P0–P3 defect evidence for one iteration. |
 
 Every tool returns a structured result with `ok`, `summary`, optional `warnings` and `nextSteps`. A Blender build or export failure is returned as `ok: false` with a log path and tail rather than a thrown error. Details and plan fields are in the [tool reference](skills/blender-anything/references/tool-reference.md) and [plan guide](skills/blender-anything/references/plan-and-evidence.md).
 

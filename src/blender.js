@@ -10,6 +10,7 @@ import { ensureProjectDir, loadProject, saveProject, readPlan, readReference, pr
 import { requireRuntime, scriptPath, doctor as environmentDoctor } from './runtime.js'
 import { planStats, renderPlanMarkdown } from './plan.js'
 import { readGlbReadback } from './glb.js'
+import { acquireBuildLock } from './build-lock.js'
 
 function newRunId(prefix) {
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
@@ -119,7 +120,28 @@ export async function buildAction(options) {
   if (!project) throw new Error(`No project.json in ${projectDir}. Call blender_anything_ingest first to create the project.`)
   const paths = projectPaths(projectDir)
   const scriptFile = resolveProjectFile(projectDir, script, { fallback: 'build.py', mustExist: true })
+  const effectiveViews = validateViews(views, config.renderViews)
+  const effectiveSize = validateSize(size, config.renderSize)
+  const requestedEngine = validateEngine(engine, config.renderEngine)
+  const useLookdev = validateLookdev(lookdev, config.renderLookdev)
+  const effectiveEngine = useLookdev ? 'eevee' : requestedEngine
+  const timeoutSeconds = timeoutMs === undefined ? config.blenderTimeoutSeconds : Math.ceil(timeoutMs / 1000)
+  if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 3600) throw new Error('timeout_ms must be between 1000 and 3600000')
   const runtime = await requireRuntime(config, projectDir, signal)
+
+  let lock
+  try {
+    lock = await acquireBuildLock(projectDir, { timeoutMs: timeoutSeconds * 1000 })
+  } catch (error) {
+    if (error?.code !== 'BUILD_BUSY') throw error
+    return {
+      ok: false, action: 'build', projectDir, code: 'BUILD_BUSY',
+      summary: `Build not started: ${error.message}`,
+      warnings: [`${error.message} No build was started.`],
+      nextSteps: ['Wait for the running build to finish (do not delete a fresh .build.lock), then call blender_anything_run action=build again.'],
+    }
+  }
+  try {
   const nextIteration = (Number.isInteger(project.iteration) ? project.iteration : 0) + 1
   const runId = newRunId('build')
   const runDir = path.join(paths.runsDir, runId)
@@ -129,13 +151,6 @@ export async function buildAction(options) {
   await copyFile(scriptFile, scriptSnapshotPath)
   const scriptSha256 = await sha256File(scriptSnapshotPath)
   const scriptSnapshot = path.relative(projectDir, scriptSnapshotPath).split(path.sep).join('/')
-  const effectiveViews = validateViews(views, config.renderViews)
-  const effectiveSize = validateSize(size, config.renderSize)
-  const requestedEngine = validateEngine(engine, config.renderEngine)
-  const useLookdev = validateLookdev(lookdev, config.renderLookdev)
-  const effectiveEngine = useLookdev ? 'eevee' : requestedEngine
-  const timeoutSeconds = timeoutMs === undefined ? config.blenderTimeoutSeconds : Math.ceil(timeoutMs / 1000)
-  if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 3600) throw new Error('timeout_ms must be between 1000 and 3600000')
   const args = ['-b', '--factory-startup', '--python-exit-code', '1', '-P', scriptPath('ba_blender.py'), '--', 'build', '--script', scriptFile, '--scene', paths.sceneBlend, '--project-dir', projectDir]
   const started = Date.now()
   const proc = await runProcess({ command: runtime.blender, args, cwd: projectDir, env: { BA_PROJECT_DIR: projectDir, BA_SCENE_PATH: paths.sceneBlend, BA_ITERATION: String(nextIteration) }, timeoutMs: timeoutSeconds * 1000, signal, logPath })
@@ -211,6 +226,9 @@ export async function buildAction(options) {
     renders: renderResult?.renders?.map((r) => r.path) || [],
     stats, warnings, nextSteps,
     engine: effectiveEngine, engineId: renderResult?.engineId ?? null, lookdev: useLookdev,
+  }
+  } finally {
+    await lock.release()
   }
 }
 

@@ -9,6 +9,8 @@ import { requireRuntime, scriptPath } from './runtime.js'
 import { validatePlan, planStats } from './plan.js'
 import { recentTimeline, timelineEvents, buildScriptState } from './journal.js'
 import { reconcilePlanBounds } from './audit.js'
+import { deriveAcceptance } from './acceptance.js'
+import { iterationLedgerSummary } from './iteration-ledger.js'
 
 function toRel(projectDir, filePath) {
   return path.relative(projectDir, filePath).split(path.sep).join('/')
@@ -67,7 +69,7 @@ export async function collectLatestRenders(projectDir, project, config) {
   return { iteration, files }
 }
 
-function buildReferenceLookup(projectDir, reference) {
+export function buildReferenceLookup(projectDir, reference) {
   const map = new Map()
   if (!isRecord(reference)) return map
   const derived = isRecord(reference.derived) ? reference.derived : {}
@@ -96,7 +98,7 @@ function buildReferenceLookup(projectDir, reference) {
   return map
 }
 
-function resolveReferenceToken(token, projectDir, lookup) {
+export function resolveReferenceToken(token, projectDir, lookup) {
   if (typeof token !== 'string' || token.trim().length === 0) throw new Error('Each pair.reference must be a non-empty reference id or image path')
   const value = token.trim()
   if (lookup.has(value)) return lookup.get(value)
@@ -106,7 +108,7 @@ function resolveReferenceToken(token, projectDir, lookup) {
   throw new Error(`Unknown reference '${value}'. Use an image path, a reference id (image-01), a detail crop id, a frame id, or a derived sheet path. Known ids: ${known}`)
 }
 
-function resolveRenderToken(token, projectDir, latest) {
+export function resolveRenderToken(token, projectDir, latest) {
   if (typeof token !== 'string' || token.trim().length === 0) throw new Error('Each pair.render must be a view name or image path')
   const value = token.trim()
   const byName = latest.files.find((file) => path.parse(file).name === value || path.basename(file) === value)
@@ -224,9 +226,11 @@ export async function statusAction(options) {
   const plan = await readPlan(projectDir)
   const planValidation = plan ? validatePlan(plan, reference) : null
   const latest = await collectLatestRenders(projectDir, project, config)
-  const timeline = recentTimeline(project, 10)
-  const timelineTotal = timelineEvents(project).length
+  const allTimeline = timelineEvents(project)
+  const timeline = allTimeline.slice(-10)
+  const timelineTotal = allTimeline.length
   const buildScript = await buildScriptState(projectDir, project)
+  const iterationLedger = await iterationLedgerSummary(projectDir)
   const warnings = []
   if (buildScript.changed) warnings.push('build.py has changed since the latest successful build; run action=build before exporting so scene.blend matches the current script.')
   const checklist = []
@@ -262,6 +266,14 @@ export async function statusAction(options) {
   checklist.push({ id: 'review', ok: reviewOk, detail: reviewOk ? `${review.pairs} pair(s) in ${review.sheet}` : 'No comparison sheet yet; call blender_anything_review action=compare with pairs' })
   const deliverables = project?.deliverables
   const deliveryOk = Boolean(deliverables && existsSync(path.resolve(projectDir, deliverables.glb)) && existsSync(path.resolve(projectDir, deliverables.blend)))
+  const acceptance = deriveAcceptance({
+    planValid: Boolean(plan && planValidation?.ok),
+    latestBuild: project?.latestBuild || null,
+    buildScript,
+    latestReview: review || null,
+    deliverables: deliveryOk ? deliverables : null,
+    timeline: allTimeline,
+  })
   checklist.push({ id: 'deliverables', ok: deliveryOk, detail: deliveryOk ? `${deliverables.relative || deliverables.glb}` : 'Not exported yet; call blender_anything_run action=export' })
   if (reference && sources.length > 0 && plan && planValidation?.ok) {
     const planEvidence = plan.evidence?.length || 0
@@ -286,6 +298,7 @@ export async function statusAction(options) {
   summaryParts.push(plan ? `${planStats(plan).parts} planned part(s), ${planStats(plan).evidence} evidence item(s)` : 'no plan saved')
   if (meshAudit) summaryParts.push(meshAudit.ok ? 'Mesh QA clean' : `Mesh QA ${meshAudit.warnings?.length ?? 0} warning(s)`)
   if (planReconciliation?.available) summaryParts.push(`plan/bounds check: ${planReconciliation.level}`)
+  summaryParts.push(acceptance.ok ? 'acceptance checks pass' : `acceptance incomplete (${acceptance.missing.join(', ')})`)
   if (deliveryOk) summaryParts.push(`exported ${deliverables.glb}`)
   const result = {
     ok: true, action: 'status', projectDir, title: project?.title || path.basename(projectDir),
@@ -304,8 +317,10 @@ export async function statusAction(options) {
       buildScript,
       meshAudit,
       planReconciliation,
+      iterationLedger,
     },
     timeline,
+    acceptance,
     checklist,
     artifacts: {
       projectJson: artifact(paths.projectJson, projectDir),

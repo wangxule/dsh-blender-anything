@@ -28,6 +28,11 @@ This project is original code, not a fork. Its design was informed by the follow
    License: MIT
    Ideas adopted: the Mesh QA defect categories (non-manifold and boundary edges, degenerate faces, loose vertices, negative scale, material slots, inward normals), the idea of optional GLB re-import checks and the use of three-point area-light lookdev lighting for preview renders. No source code is copied; this project's bmesh audit, plan reconciliation, lookdev rig and GLB handling are original implementations.
 
+5. achimala/dream-loop
+   Repository: https://github.com/achimala/dream-loop
+   License: MIT
+   Ideas adopted: the independent-critic discipline and stopping/iteration-loop framing behind the P0–P3 iteration ledger and stop advice. No source code is copied.
+
 Blender is a trademark of the Blender Foundation. This project is not affiliated with or endorsed by the Blender Foundation.
 
 Arrow, checkbox, film and cube symbols in the bundled artwork are original geometric SVG drawings by this project.

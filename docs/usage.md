@@ -23,10 +23,10 @@ Run `doctor` after changing any of these settings.
 
 ### From a GitHub release tarball
 
-Download the `dsh-blender-anything-0.3.3.tgz` asset from the [latest release](https://github.com/wangxule/dsh-blender-anything/releases) and install it through DSH's Plugins page, or in a terminal:
+Download the `dsh-blender-anything-0.4.0.tgz` asset from the [latest release](https://github.com/wangxule/dsh-blender-anything/releases) and install it through DSH's Plugins page, or in a terminal:
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.3.3/dsh-blender-anything-0.3.3.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.4.0/dsh-blender-anything-0.4.0.tgz
 ```
 
 The tarball is prebuilt (the plugin is plain ESM JavaScript) and has no install scripts.
@@ -122,7 +122,7 @@ Environment overrides used when config is empty: `BLENDER_ANYTHING_BLENDER` or `
 
 ### Timeline and build snapshots
 
-- Every mutating tool action appends a compact event to `project.json.timeline`: `id`, `seq`, `at`, `kind` (`ingest`, `plan`, `build`, `render`, `compare`, `export`), `ok`, `summary`, optional `runId` / `iteration` / `durationMs` and small `data`. The last 200 events are kept; legacy projects without a timeline read as empty. Read-only actions (`status`, `plan get`, `doctor`) do not append. A failed action records `ok: false`.
+- Every mutating tool action appends a compact event to `project.json.timeline`: `id`, `seq`, `at`, `kind` (`ingest`, `plan`, `build`, `render`, `compare`, `export`, `ledger`), `ok`, `summary`, optional `runId` / `iteration` / `durationMs` and small `data`. The last 200 events are kept; legacy projects without a timeline read as empty. Read-only actions (`status`, `plan get`, `doctor`) do not append. A failed action records `ok: false`.
 - Each build copies the script that ran to `runs/<runId>/<script name>` (normally `build.py`) and records `scriptSha256` and `scriptSnapshot` in the result and `latestBuild`. The tool result's `scriptSnapshot` is an absolute path; the value in `project.json` is relative to the project directory.
 - `blender_anything_review` `action: "status"` returns the last 10 events in `timeline`, `state.timelineTotal`, and `state.buildScript` (`path`, `exists`, `sha256`, `latestBuildSha256`, `changed`). If `build.py` differs from the script of the latest successful build, a warning asks you to run `action: "build"` before exporting. This is a warning, not a hard block.
 
@@ -133,6 +133,8 @@ The validation rules are in the skill's `references/plan-and-evidence.md`; the s
 ### Build and render
 
 `build.py` is normal `bpy` Python. It starts from an empty factory scene. Build from parameters at the top of the file, not from hand edits in Blender. The runner executes it, saves `<project>/scene.blend`, then automatically renders preview views into `renders/iter-NN/`. Each successful build uses the next integer iteration; earlier renders remain on disk. `auto_render: false` skips the preview for that call; `action: "render"` can later re-render the current scene. `views` and `size` override the config for one call.
+
+Before a build starts, `build` takes a project-local `.build.lock` with O_EXCL and writes pid/token/time. A concurrent build sees a fresh lock and returns `ok:false`, `code:"BUILD_BUSY"` without starting an iteration or touching the scene; the lock is released in `finally` after success or failure. A lock older than `2 × blenderTimeoutSeconds` (minimum 60 s) is considered stale and is reclaimed; the lock JSON is token-checked so a stale owner cannot delete a newer lock. Do not delete a fresh lock while a build is running.
 
 `views`, `size` and `engine` override the config for one call. The default preview is Workbench with material viewport colours (synced from Principled BSDF Base Color where possible), auto-framed orthographic cameras, and a neutral background. Pass `engine: "eevee"` (or set `renderEngine: "eevee"`) to render the scene's own materials and textures with EEVEE instead. EEVEE previews use AgX with the Medium High Contrast look, a 24 fps 8-bit RGB PNG output and 32 samples. The scene's own world and light objects are preserved: a scene without a world gets a temporary dark blue-grey world, and a scene without light objects gets temporary key, fill and rim sun lights. Temporary helpers are removed after rendering and never saved to the `.blend`; `report.json` records `engine`, `engineRequested`, and a `lighting` summary (`sceneWorld`, `sceneLightCount`, `temporaryWorld`, `temporaryLights`). It is a QA preview; add lights, world or cameras in `build.py` when you need controlled lighting or your own final renders. EEVEE needs a working GPU/OpenGL context for Blender's background render; if the machine cannot provide one, fall back to Workbench. The exporter excludes cameras and lights.
 
@@ -163,6 +165,31 @@ Every build/inspect report includes `meshAudit`: a read-only bmesh audit over ea
 - With a pairs comparison, an overlay is written beside the report as `reviews/compare-NN-silhouette-NN.png`: **grey = overlap, green = reference only (missing in render), pink = render only (extra in render)**. The compare result returns `silhouetteOverlays`, `silhouetteAvailablePairs` and a `silhouetteNote`. Read overlay files with `read_image`.
 - Interpret overlays as a prompt for what to inspect (large green = missing volume; large pink = extra volume), not as a pass/fail threshold. Use plain-background references for reliable masks; complex photographic borders are reported as unavailable rather than guessed.
 
+### Review presets (`review-preset.json`)
+
+A project can store a deterministic sequence of review/render/export steps in `<project>/review-preset.json` (schemaVersion 1, at most 12 steps):
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "final review",
+  "stopOnError": true,
+  "steps": [
+    { "action": "compare", "pairs": [{ "reference": "image-01", "render": "iso", "label": "overview" }] },
+    { "action": "render_views", "views": ["iso"], "size": 320, "engine": "eevee", "lookdev": false },
+    { "action": "export", "basename": "final-model" }
+  ]
+}
+```
+
+Call `blender_anything_review` `{action: "preset", project_dir, preset?, dry_run?, stop_on_error?}`. With a `preset` object, `dry_run: true` only validates and returns the plan — it does not save `review-preset.json`, change the timeline, or execute any step. Without `dry_run`, the preset is validated, saved to `review-preset.json`, then executed. Omit `preset` to load the existing file. Prerequisites are checked before any step: compare tokens must resolve against `references/reference.json` and current renders (views created by an earlier `render_views` step count as projected), and render/export require `scene.blend`. If not ready, the action returns `ok:false`, `code:"PRESET_NOT_READY"`, `steps[].missing` and starts nothing. Each executed step is also a normal `compare` / `render` / `export` timeline event. `stopOnError` defaults from the preset (true); `stop_on_error` can override it per call. `steps[]` records per-step `ok` and `summary`.
+
+### Acceptance checks and the iteration defect ledger
+
+`blender_anything_review` `action: "status"` includes a top-level `acceptance` object: `ok`, `checks` (`plan`, `buildMatchesScript`, `meshAudit`, `reviewAfterBuild`, `exportAfterReview`, `glbReadback`), `missing` and a note. It is derived from the timeline plus latest state; it answers only “was the evidence workflow completed?”, never “is the model good?”. A compare after export clears `exportAfterReview` until you export again. The same status result exposes `state.iterationLedger` when a ledger exists.
+
+`blender_anything_review` `{action: "ledger", project_dir, iteration?, defects, summary?}` writes/updates `reviews/iterations.json` for one iteration (default: latest build iteration). Each defect is `{priority: "P0"|"P1"|"P2"|"P3", observation, evidence: string | string[], area?, id?, status?: "open"|"fixed"|"accepted"}`; `evidence` is required and should point to a sheet/screenshot/view. An empty `defects` list is allowed for a clean round. Re-recording the same iteration replaces its entry. The result includes counts by priority, `currentP0P1`, `previousP0P1`, and heuristic `stop` advice: `p0-p1-clear` (zero open P0/P1), `no-p0-p1-progress` (last two recorded iterations have the same non-zero open P0/P1 count), or `continue`. This is a structured ledger and stop aid, not a score. The P0–P3 rubric is in `skills/blender-anything/references/review-checklist.md`.
+
 ### Export
 
 Export always produces `<slug>.blend`, `<slug>.glb`, `manifest.json`, and `REPORT.md` under `deliverables/`. `slug` defaults to a slug of the project title (or the folder name); pass `basename` to choose one. The manifest records stats, reference metadata, plan summary and warnings. Export does not fake evidence: a missing plan or review is recorded as a warning. It does not stop you from exporting a quick draft.
@@ -173,6 +200,8 @@ After the exporter finishes, the plugin reads the .glb container back (no new de
 
 | Symptom | What to do |
 | --- | --- |
+| A build returns `BUILD_BUSY` | Another build owns `.build.lock`. Wait for it to finish, then call `build` again; do not delete a fresh lock. A lock older than 2× the build timeout is reclaimed automatically. |
+| A review preset returns `PRESET_NOT_READY` | Read `steps[].missing`; it names unresolved reference/render tokens or a missing `scene.blend`. Fix the project (ingest/build/render first) and rerun the preset. |
 | `doctor` reports Blender or Python not found | Set `blenderPath` / `pythonPath` in config, or `BLENDER_ANYTHING_BLENDER` / `BLENDER_ANYTHING_PYTHON`; run `doctor` again. |
 | Video ingestion fails about ffmpeg or ffprobe | Install ffmpeg (with ffprobe) and put it on PATH, or set `ffmpegPath` / `ffprobePath` (or `FFMPEG_PATH` / `FFPROBE_PATH`), then run `doctor` again. Set `videoBackend: opencv` or leave `auto` to fall back to OpenCV if it is installed. `ffprobe` is optional; ffmpeg can parse its own metadata banner. |
 | Video ingestion fails about OpenCV | This happens with `videoBackend: opencv` or when no ffmpeg is found. Install `opencv-python-headless` for the selected Python or install/set ffmpeg. Images-only projects still work without either. |

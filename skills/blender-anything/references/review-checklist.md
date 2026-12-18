@@ -38,14 +38,16 @@ When `compare` returns `silhouette.available: true`, open its overlay(s) `review
 
 ## 3. Triage the differences
 
-| Priority | What to fix |
-| --- | --- |
-| 1 | Wrong overall proportions, missing significant volume, wrong part count, object floating or intersecting. |
-| 2 | Wrong placement, orientation or connection of a major part; silhouette of a main feature. |
-| 3 | Clearly wrong colour/material, missing visible detail (vent, seam, handle, legs). |
-| 4 | Small bevels, subtle roughness, surface micro-detail, lighting. |
+| Priority | Meaning | What to fix |
+| --- | --- | --- |
+| P0 | Blocking / wrong object | Missing significant volume, wrong part count, object floating or intersecting badly, wrong overall proportions that change the object's identity. |
+| P1 | Major shape/pose | Wrong placement, orientation or connection of a major part; main silhouette or a feature that dominates the read. |
+| P2 | Readable surface/detail | Clearly wrong colour/material, missing visible detail (vent, seam, handle, legs). |
+| P3 | Polish | Small bevels, subtle roughness, surface micro-detail, lighting. |
 
-For each round, write a short list of concrete differences and choose the one or two highest-priority changes. Modify `build.py` (not the `.blend`), run `action: "build"` again, and re-compare. Each successful build increments the iteration (`iter-01`, `iter-02`, …); earlier renders and review sheets are kept.
+After each compare, record what you saw with `blender_anything_review` `{action: "ledger", project_dir, iteration, defects: [...], summary}`. Every defect needs `priority` (P0–P3), `observation`, and `evidence` (the compare sheet path or a specific view). Use `status` to read back `state.iterationLedger` and its stop advice. Defect records replace the entry for the same iteration; you may call ledger again after re-review. This ledger is a structured record, never a numeric score.
+
+Choose the one or two highest-priority changes, modify `build.py` (not the `.blend`), run `action: "build"` again, and re-compare. Each successful build increments the iteration (`iter-01`, `iter-02`, …); earlier renders and review sheets are kept. Then record the next ledger entry (with the fixed/accepted statuses as appropriate).
 
 ## 4. Stop criteria
 
@@ -55,7 +57,9 @@ Stop when:
 - no object is obviously floating, intersecting wrongly, hidden or unaccounted for;
 - the main colours/materials are plausible and visible details are present or explicitly guessed;
 - the final comparison sheet has been viewed and saved;
-- `REPORT.md` / `manifest.json` are written and you know which items are estimated or guessed.
+- `REPORT.md` / `manifest.json` are written and you know which items are estimated or guessed;
+- `status.acceptance.ok` is true (workflow evidence complete: plan valid, build matches script, Mesh QA clean, review after build, export after review, GLB readback) — this is not a visual score;
+- the latest ledger has no open P0/P1, or the stop advice says `no-p0-p1-progress` (two recorded rounds without reducing open P0/P1) — stop and change approach rather than polishing blindly.
 
 If you cannot verify a part, list it as a guess instead of adding ungrounded detail. If the method is a poor fit (water, foliage, transparent objects, fine cloth, people), say so early and do not oversell the result.
 

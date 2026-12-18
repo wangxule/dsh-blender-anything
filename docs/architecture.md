@@ -37,6 +37,10 @@ Every loop goes back through the model: tools prepare evidence and run determini
 | `src/blender.js` | Discovers Blender/Python; runs doctor, build, inspect/render (incl. optional lookdev rig) and export with GLB readback; snapshots the build script and writes run logs and delivery files. |
 | `src/review.js` | Resolves reference/render pairs, calls `ba_compare.py`, updates review state, implements status (including the meshAudit checklist item and plan bounds fields). |
 | `src/audit.js` | Weak plan-dimensions-vs-build-bounds reconciliation used by status (`consistent` / `partial` / `check` / `unavailable`). |
+| `src/acceptance.js` | Deterministic workflow acceptance checks (plan, build/sha match, Mesh QA, review after build, export after review, GLB readback). |
+| `src/preset.js` | review-preset.json schema validation, dry-run prerequisite planning and stopOnError step execution. |
+| `src/build-lock.js` | Project-local `.build.lock` O_EXCL acquisition, stale threshold, token-checked release and BUILD_BUSY. |
+| `src/iteration-ledger.js` | reviews/iterations.json P0–P3 defect ledger, validation, stop advice and status summary. |
 | `src/glb.js` | Dependency-free GLB container readback after export (header/chunks, scene/node/mesh/primitive/triangle/material counts). |
 | `src/runtime.js` | Cross-platform executable discovery (Blender, Python, ffmpeg, ffprobe) and environment probing, including the effective video backend. |
 | `src/process.js` | Spawn helper with timeout, abort signal propagation, output capture and log writing. |
@@ -84,9 +88,15 @@ Every loop goes back through the model: tools prepare evidence and run determini
 
 ## Timeline and build-script snapshots
 
-- `project.json.timeline` is a compact append-only journal (last 200 events). Mutating tool actions record `id`, `seq`, `at`, `kind`, `ok`, `summary`, optional `runId` / `iteration` / `durationMs` and a small `data` payload. Kinds are `ingest`, `plan`, `build`, `render`, `compare`, `export`. Failed actions record `ok: false`; read-only `status`, `plan get` and `doctor` calls do not append. Legacy projects without a timeline are read as empty. `recordTimelineEvent` is best-effort: a journal write failure never changes the action result.
+- `project.json.timeline` is a compact append-only journal (last 200 events). Mutating tool actions record `id`, `seq`, `at`, `kind`, `ok`, `summary`, optional `runId` / `iteration` / `durationMs` and a small `data` payload. Kinds are `ingest`, `plan`, `build`, `render`, `compare`, `export`, `ledger`. Failed actions record `ok: false`; read-only `status`, `plan get` and `doctor` calls do not append. Legacy projects without a timeline are read as empty. `recordTimelineEvent` is best-effort: a journal write failure never changes the action result.
 - Every build copies the script that ran to `runs/<runId>/<script name>` (normally `build.py`) before Blender starts and stores `scriptSha256` and `scriptSnapshot` in `latestBuild` and the build result (the result's `scriptSnapshot` is absolute; the persisted one is project-relative).
 - `review action=status` includes the last 10 events (`timeline`), `state.timelineTotal` and `state.buildScript` (`exists`, `sha256`, `latestBuildSha256`, `changed`). If `build.py` changed since the latest successful build, it adds a stale-script warning; it does not block export.
+
+## Review presets, acceptance, build lock and iteration ledger (0.4.0)
+
+`review-preset.json` is project-local (schemaVersion 1, max 12 steps) with only deterministic step actions: `compare` (1–6 pairs), `render_views` (views/size/engine/lookdev) and `export` (basename). `src/preset.js` validates it strictly, produces a dry-run plan (`steps[].ready/missing`) without writing anything, and `review action=preset` either saves + runs it (when a preset object is supplied) or loads the existing file. All prerequisites are checked before the first step; unresolved tokens or a missing `scene.blend` return `PRESET_NOT_READY`. `executeReviewPreset` keeps `stopOnError` semantics and each executed step records its normal timeline event. `review action=status` derives `acceptance` from the timeline plus latest state (`plan`, `buildMatchesScript`, `meshAudit`, `reviewAfterBuild`, `exportAfterReview`, `glbReadback`) with no numeric score; a newer compare invalidates `exportAfterReview` until the next export. `review action=ledger` writes `reviews/iterations.json` via `src/iteration-ledger.js`: P0–P3 defects with required evidence, per-iteration replace semantics, priority/open counts and heuristic stop advice (`p0-p1-clear`, `no-p0-p1-progress`, `continue`); status exposes `state.iterationLedger`.
+
+The build action takes `<project>/.build.lock` after validating options and before creating its run directory: `fs.open(..., 'wx')` writes `{pid, token, acquiredAt}`. A fresh lock makes a second build return `ok:false, code:"BUILD_BUSY"` (no iteration, no scene change); a lock older than `2 × blenderTimeoutSeconds` (min 60 s) is reclaimed; `finally` releases only the lock with its own token. The lock is advisory process-local coordination, not a cross-machine lock.
 
 ## Mesh QA and plan bounds (0.3.2)
 

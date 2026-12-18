@@ -5,7 +5,7 @@ import { nowIso, isRecord, sha256File } from './util.js'
 import { updateProject, projectPaths } from './project.js'
 
 export const TIMELINE_MAX_EVENTS = 200
-export const TIMELINE_KINDS = Object.freeze(['ingest', 'plan', 'build', 'render', 'compare', 'export'])
+export const TIMELINE_KINDS = Object.freeze(['ingest', 'plan', 'build', 'render', 'compare', 'export', 'ledger'])
 
 function clampSummary(value) {
   return typeof value === 'string' ? value.slice(0, 240) : ''

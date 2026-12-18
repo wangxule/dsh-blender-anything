@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] — 2026-12-18
+
+### Added
+- **Project-local review preset (`review-preset.json`).** `blender_anything_review {action: "preset"}` validates/saves/executes deterministic `compare` (1–6 pairs), `render_views` (views/size/engine/lookdev) and `export` (basename) steps, schemaVersion 1, max 12 steps. `dry_run: true` returns the per-step plan and missing prerequisites without writing a preset file, changing the timeline or executing; a non-dry run validates and saves then executes. Prerequisites are checked up front (`PRESET_NOT_READY`); `stopOnError` defaults true (per-call `stop_on_error` override); each executed step records its normal timeline event.
+- **Deterministic acceptance checks.** `review action=status` now returns `acceptance: {ok, checks, missing, note}` with six checks: `plan`, `buildMatchesScript`, `meshAudit`, `reviewAfterBuild`, `exportAfterReview`, `glbReadback`. It is derived from the timeline and latest state; a compare after export clears `exportAfterReview` until re-export. Workflow evidence only, never a quality score.
+- **Project build lock.** `build` takes `.build.lock` with O_EXCL (pid/token/time) before creating a run; a concurrent build returns `ok:false`, `code:"BUILD_BUSY"` with no new iteration. Locks older than 2× `blenderTimeoutSeconds` (min 60 s) are reclaimed; release is token-checked and always runs in `finally`.
+- **Iteration defect ledger.** `blender_anything_review {action: "ledger"}` writes `reviews/iterations.json`: P0–P3 defects with required evidence, optional area/id/status, replace-by-iteration semantics, open/priority counts and stop advice (`p0-p1-clear`, `no-p0-p1-progress`, `continue`). `status.state.iterationLedger` summarises it; a `ledger` timeline kind was added. No numeric quality score.
+- Tests: review preset schema/planning/stopOnError (5), acceptance derivation (4), build lock (3), iteration ledger (2); E2E covers dry-run zero writes, preset save+execution (compare → render_views → export), ledger record, acceptance lifecycle, `.build.lock` release and `BUILD_BUSY`. Totals: Node 50 tests / 15 files, Python 56.
+- Docs: README/README.zh, usage, architecture (new components), testing, tool reference, review checklist (P0–P3 rubric + ledger + stop criteria), SKILL and development-plan.
+
 ## [0.3.3] — 2026-12-18
 
 ### Added
@@ -102,6 +112,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - An original desk-lamp reference bundle (video, high-resolution stills, source `.blend`), an example plan and build, and a repeatable end-to-end test.
 - Bilingual README, architecture and usage guides, security policy, contribution guide, code of conduct, issue and PR templates, and CI.
 
+[0.4.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.4.0
 [0.3.3]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.3
 [0.3.2]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.2
 [0.3.1]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.1
