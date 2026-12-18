@@ -1,6 +1,6 @@
 # 六个 3D 技能 · 插件侧评估与开发方案
 
-日期：2026-12-18（Asia/Shanghai） · 快照与完整证据：`../../3d-skills-research/REPORT.md`
+日期：2026-12-18（Asia/Shanghai） · 评估证据来自外部 research workspace（不随仓库分发）
 
 > 范围：只谈本插件（host-only DSH bundle）。网页侧的落位见 shuyou-taishan 的 `docs/SKILLS.md`。
 
@@ -62,6 +62,8 @@
 - 契约：始终 `--strict --critique --scene`；成功需 exit 0 + GLB readback `ok` 且 `triangleCount>0` + 请求输出存在；失败不发布输出、不覆盖 latestSculta。默认 acceptance、deliverables、build lock 不变。
 - 测试：`tests/js/sculta.test.mjs`（6 个 fake-CLI 测试）+ `tests/js/sculta-live.test.mjs`（2 个可选真实 CLI 测试，无 `SCULTA_PATH` 时 skip）；`docs/verification.md` 记录真实 flange 160 triangles 与 shifted-Boolean exit 3。
 - 文档：`skills/blender-anything/references/sculta-optional.md`、SKILL、tool-reference、README/README.zh、usage、architecture、testing、CHANGELOG、NOTICE 已更新。
+- 0.7.1 评审修复：doctor probe 不把不存在的 project_dir 当 cwd；abort 抛 `signal.reason`；Windows npm `.cmd`/shim 给可操作诊断；失败结果带 `durationMs`；固定执行 `script.sculta` 快照并按其哈希；发布中途失败回滚；修正 `..` 开头文件名误拒；补 abort/发现/缺失输出/exit 1/零三角/strict 写后清理等测试；独立重写 Sculta 示例夹具与文档措辞。
+
 ### 2.2 cc-blender-skill — MIT，只借方法
 
 - 当前是 v1.4.0（commit a2634b5，2026-10-12），30 个 skill 在 `plugin/skills/`，MIT。它默认依赖运行中的 Blender GUI + 官方 Blender Lab MCP 或 ahujasid Blender MCP；每个 `execute_blender_code` 是全新命名空间，靠对象名状态。我们现在是 `bpy` 子进程无头执行，不需要该 MCP。

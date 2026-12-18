@@ -3,9 +3,9 @@
  * Optional Sculta probe / smoke spike (external process only; no Sculta code is bundled).
  *
  * Sculta is GPL-3.0-or-later and is NOT a dependency of dsh-blender-anything.
- * This helper only talks to a user-installed CLI through argv. It is a prerequisite
- * for deciding whether the optional backend is worth building; it does not register
- * a DSH tool and does not change doctor/acceptance.
+ * This helper only talks to a user-installed CLI through argv. The main integration
+ * lives in src/sculta.js and blender_anything_run action=sculta; this script remains a
+ * standalone probe/smoke helper and does not itself register a DSH tool.
  *
  * Usage:
  *   node scripts/optional-sculta.mjs [--json] [--path <sculta|bin/sculta.mjs>]
@@ -15,7 +15,7 @@
  * scripts/optional-gltf-validator.mjs). Set BA_SCULTA_DISABLE=1 to force the skip.
  * SCULTA_PATH may point at a native sculta executable or a local bin/sculta.mjs.
  */
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runProcess } from '../src/process.js'
@@ -33,7 +33,7 @@ function option(name) {
 
 const SCULTA_SMOKE_SCRIPT = [
   'units("mm")',
-  'flange = box(80, 40, 8) | cut(cyl(10, 20)) | bevel(vertical, 2.5) | mat("steel", color=(0.55, 0.68, 0.85), metallic=0.9, roughness=0.25)',
+  'plate = box(64, 32, 6) | cut(cyl(6, 20)) | bevel(vertical, 1.5) | mat("aluminum", color=(0.62, 0.68, 0.72), metallic=0.6, roughness=0.35)',
   '',
 ].join('\n')
 
@@ -46,8 +46,8 @@ function emit(value) {
 
 const found = findScultaCli({ scultaPath: option('--path') || '' })
 if (!found.path) {
-  emit({ available: false, skipped: true, reason: found.reason })
-  process.exit(0)
+  emit({ available: false, skipped: found.skipped === true, reason: found.reason })
+  process.exit(found.skipped === true ? 0 : 1)
 }
 const probe = await probeSculta({ scultaPath: option('--path') || '' })
 if (!probe.available) {
@@ -61,10 +61,10 @@ if (!smoke) {
 
 const outDir = path.resolve(option('--out') || path.join(repoRoot, '.tmp', 'sculta-spike'))
 await mkdir(outDir, { recursive: true })
-const scriptPath = path.join(outDir, 'flange.sculta')
-const glbPath = path.join(outDir, 'flange.glb')
-const pngPath = path.join(outDir, 'flange.png')
-const svgPath = path.join(outDir, 'flange.svg')
+const scriptPath = path.join(outDir, 'plate.sculta')
+const glbPath = path.join(outDir, 'plate.glb')
+const pngPath = path.join(outDir, 'plate.png')
+const svgPath = path.join(outDir, 'plate.svg')
 const logPath = path.join(outDir, 'sculta.log')
 await writeFile(scriptPath, SCULTA_SMOKE_SCRIPT, 'utf8')
 const started = Date.now()
@@ -79,15 +79,28 @@ let glbReadback = null
 if (proc.exitCode === 0) {
   try { glbReadback = readGlbReadback(await readFile(glbPath)) } catch (error) { glbReadback = { ok: false, error: error?.message || String(error) } }
 }
-const ok = proc.exitCode === 0 && glbReadback?.ok === true && glbReadback.triangleCount > 0
+const fileBytes = async (file) => stat(file).then((info) => info.size).catch(() => 0)
+const pngBytes = await fileBytes(pngPath)
+const svgBytes = await fileBytes(svgPath)
+const missing = [...(pngBytes > 0 ? [] : ['png']), ...(svgBytes > 0 ? [] : ['svg'])]
+const ok = proc.exitCode === 0 && glbReadback?.ok === true && glbReadback.triangleCount > 0 && missing.length === 0
+let error = null
+if (!ok) {
+  if (proc.exitCode === 3) error = 'sculta strict invariant check failed (exit 3)'
+  else if (proc.spawnError) error = proc.spawnError
+  else if (proc.exitCode !== 0) error = proc.stderr.trim().split(/\r?\n/).slice(-3).join(' ') || `sculta exited with code ${proc.exitCode}`
+  else if (missing.length) error = 'sculta did not write requested output(s): ' + missing.join(', ')
+  else error = 'sculta GLB readback failed'
+}
 const result = {
   available: true, skipped: false, ok,
   path: found.path, version: probe.version,
   outputDir: outDir,
   files: { script: scriptPath, glb: glbPath, png: pngPath, svg: svgPath, log: logPath },
   exitCode: proc.exitCode, durationMs: Date.now() - started,
-  glbReadback: glbReadback && { ok: glbReadback.ok, version: glbReadback.version, generator: glbReadback.generator, meshCount: glbReadback.meshCount, triangleCount: glbReadback.triangleCount, materialCount: glbReadback.materialCount, warnings: glbReadback.warnings }, 
-  error: ok ? null : (proc.exitCode === 3 ? 'sculta strict invariant check failed (exit 3)' : proc.spawnError || proc.stderr.trim().split(/\r?\n/).slice(-3).join(' ') || `sculta exited with code ${proc.exitCode}`),
+  glbReadback: glbReadback && { ok: glbReadback.ok, version: glbReadback.version, generator: glbReadback.generator, meshCount: glbReadback.meshCount, triangleCount: glbReadback.triangleCount, materialCount: glbReadback.materialCount, warnings: glbReadback.warnings },
+  outputBytes: { glb: await fileBytes(glbPath), png: pngBytes, svg: svgBytes },
+  error,
 }
 if (jsonOnly) console.log(JSON.stringify(result, null, 2))
 else if (ok) console.log(`Sculta smoke OK: ${glbReadback.triangleCount} triangles -> ${glbPath}`)

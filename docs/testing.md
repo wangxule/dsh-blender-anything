@@ -27,7 +27,9 @@ npm run validate           # manifest, bundle patch, locale, detail image, icon,
 
 **0.6.0 run totals (for reference):** Node 79 tests / 22 files; Python 105 tests in ~120 s (40 media, 16 compare, 29 real-Blender, 14 palette, 6 grader); package validation 128 checks; E2E PASS.
 
-**0.7.0 Sculta addition:** Node suite grows by `tests/js/sculta.test.mjs` (6 fake-CLI tests) and `tests/js/sculta-live.test.mjs` (2 tests, skipped unless `SCULTA_PATH` is set). Latest run without Sculta: **Node 89 tests / 25 files — 87 pass, 2 skipped, 0 fail; Python 105 OK**. With the local Sculta 0.4.8-dev CLI (`SCULTA_PATH` set), the live pair passes (flange 160 triangles; strict exit-3 sample) and is recorded in `docs/verification.md`. W5 fake-CLI tests run in every CI.
+**0.7.0 Sculta addition:** Node suite grew by `tests/js/sculta.test.mjs` (6 fake-CLI tests at release) and `tests/js/sculta-live.test.mjs` (2 tests, skipped unless `SCULTA_PATH` is set). Release run without Sculta: **Node 89 tests / 25 files — 87 pass, 2 skipped, 0 fail; Python 105 OK**.
+
+**0.7.1 review-fix totals:** `tests/js/sculta.test.mjs` now has 8 fake-CLI tests (added abort, PATH/Windows-shim discovery, strict-after-write cleanup, `SCULTA_FAILED` exit 1, zero-triangle readback, `SCULTA_OUTPUT_MISSING`, snapshot execution and duration assertions); `tests/js/optional-sculta.test.mjs` has 3 (bad `--path` error). Latest run without Sculta: **Node 92 tests / 25 files — 90 pass, 2 skipped, 0 fail; Python 105 OK**. With local Sculta 0.4.8-dev (`SCULTA_PATH` set), the live pair passes on the independently written plate (160 triangles, 1 material) and shifted-Boolean fixtures; recorded in `docs/verification.md`. All fake-CLI tests run in every CI.
 
 ## What the end-to-end test does
 

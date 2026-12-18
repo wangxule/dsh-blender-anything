@@ -13,7 +13,7 @@
 
 English | [简体中文](README.zh.md)
 
-> **Status:** 0.7.0 — adds an opt-in optional external Sculta backend (GPL-3.0-or-later, user-installed, never bundled) for strict hard-surface modeling, on top of 0.6.0's PTS-aware video ingest, PBR/palette QA, explicit masks, blind critic and grader, and 0.5.0's recipes and reference camera. Field-tested on a 26-stop Mount Tai scene. Tested on Windows with DSH 0.3.0-rc.3, Blender 5.2.1 LTS and Python 3.12. The plugin is a DSH host bundle (four tools + one bundled skill) with no GUI panel and no network client. Submitted to the community catalog: [awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) (pending review).
+> **Status:** 0.7.1 — review-fix patch for the opt-in optional external Sculta backend (GPL-3.0-or-later, user-installed, never bundled): cancellation propagation, Windows npm discovery, doctor probe cwd, duration and stricter tests, on top of 0.6.0's PTS-aware video ingest, PBR/palette QA, explicit masks, blind critic and grader, and 0.5.0's recipes and reference camera. Field-tested on a 26-stop Mount Tai scene. Tested on Windows with DSH 0.3.0-rc.3, Blender 5.2.1 LTS and Python 3.12. The plugin is a DSH host bundle (four tools + one bundled skill) with no GUI panel and no network client. Submitted to the community catalog: [awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) (pending review).
 
 ## What you get
 
@@ -70,7 +70,7 @@ python -m pip install opencv-python-headless
 Install the prebuilt GitHub release tarball through **Plugins → Add plugin** in DSH, or on the command line for a CLI/Web profile:
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.7.0/dsh-blender-anything-0.7.0.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.7.1/dsh-blender-anything-0.7.1.tgz
 ```
 
 Or install the repository source (the plugin is plain ESM JavaScript and has no build step):

@@ -26,7 +26,7 @@ Run `doctor` after changing any of these settings.
 Download the `dsh-blender-anything-0.7.0.tgz` asset from the [latest release](https://github.com/wangxule/dsh-blender-anything/releases) and install it through DSH's Plugins page, or in a terminal:
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.7.0/dsh-blender-anything-0.7.0.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.7.1/dsh-blender-anything-0.7.1.tgz
 ```
 
 The tarball is prebuilt (the plugin is plain ESM JavaScript) and has no install scripts.
@@ -227,20 +227,20 @@ These are diagnostic review actions. They write their own reports under `reviews
 
 Sculta is a separate GPL-3.0-or-later polyhedral modeling CLI. The plugin can call a **user-installed** Sculta CLI for dimensioned hard-surface parts with strict Booleans. It is not bundled, installed, downloaded or required, and nothing changes unless you call `action=sculta` explicitly. There is no new tool and no new bundled skill. See `skills/blender-anything/references/sculta-optional.md` for the full guide.
 
-1. Install Sculta separately. Set `scultaPath` or `SCULTA_PATH`, or put `sculta` / `sculta.exe` on PATH. `.mjs` CLI files run through Node; `.cmd`/`.bat` shims are rejected rather than executed through a shell. `BA_SCULTA_DISABLE=1` forces the optional backend off. `doctor` shows a non-required `sculta` check / top-level `sculta` probe (version, path, availability) and never lowers `doctor.ok` just because Sculta is missing.
+1. Install Sculta separately. Set `scultaPath` or `SCULTA_PATH`, or put `sculta` / `sculta.exe` on PATH. `.mjs` CLI files run through Node; `.cmd`/`.bat`/`.ps1` shims (including npm's extensionless Windows shim) are rejected rather than executed through a shell; point at `sculta.exe` or `node_modules/sculta-3d/bin/sculta.mjs`. `BA_SCULTA_DISABLE=1` forces the optional backend off. `doctor` shows a non-required `sculta` check / top-level `sculta` probe (version, path, availability) and never lowers `doctor.ok` just because Sculta is missing.
 2. Write `<project>/sculta/main.sculta` and call:
 
 ```json
 { "action": "sculta", "project_dir": "/path/to/project", "script": "sculta/main.sculta", "out": ["glb", "png", "svg"] }
 ```
 
-   `script` is required and must be a project-relative `.sculta` file. `out` is an optional non-empty subset of `glb`, `png`, `svg` (default all) and must include `glb`; `timeout_ms` (1000–3600000) overrides `scultaTimeoutSeconds` (default 120). The action always runs `sculta eval --strict --critique --scene` — no `--no-strict` option — and writes into a fresh `sculta/runs/<runId>/`: `script.sculta` (snapshot + SHA-256), `sculta.log`, `summary.json`, and the requested `model.glb` / `preview.png` / `blueprint.svg`. The PNG is Sculta's default quad preview (512 px); it is not a matched reference camera.
+   `script` is required and must be a `.sculta` file inside `project_dir` (use a project-relative path; an absolute path inside the project is also accepted). `out` is an optional non-empty subset of `glb`, `png`, `svg` (default all) and must include `glb`; `timeout_ms` (1000–3600000) overrides `scultaTimeoutSeconds` (default 120). The action always runs `sculta eval --strict --critique --scene` — no `--no-strict` option — and writes into a fresh `sculta/runs/<runId>/`: `script.sculta` (snapshot + SHA-256), `sculta.log`, `summary.json`, and the requested `model.glb` / `preview.png` / `blueprint.svg`. The PNG is Sculta's default quad preview (512 px); it is not a matched reference camera.
 3. Success requires exit 0, `glbReadback.ok === true`, `triangleCount > 0`, and every requested file present/non-empty. Only then are outputs published and `project.latestSculta` replaced. Failures return `ok:false` and a code (`SCULTA_UNAVAILABLE`, `SCULTA_STRICT_FAILED` for exit 3, `SCULTA_FAILED`, `SCULTA_TIMEOUT`, `SCULTA_READBACK_FAILED`, `SCULTA_OUTPUT_MISSING`), leave log/summary but no GLB/PNG/SVG, and never overwrite the previous successful `latestSculta`.
 4. The success or failure is recorded as a `sculta` timeline event; `review action=status` exposes `state.sculta` and `artifacts` as usual. Sculta does not change `scene.blend`, `deliverables/`, the build lock or the six-check acceptance. Its outputs are an independent artifact, not the project's exported `<slug>.glb`.
 
 ```text
 units("mm")
-flange = box(80, 40, 8) | cut(cyl(10, 20)) | bevel(vertical, 2.5)
+plate = box(64, 32, 6) | cut(cyl(6, 20)) | bevel(vertical, 1.5) | mat("aluminum", color=(0.62, 0.68, 0.72), metallic=0.6, roughness=0.35)
 ```
 
 A near-coplanar shifted Boolean fails strict mode with `SCULTA_BOOLEAN_APPROXIMATE` (exit 3). Read the error/log, fix the model or parameters; do not bypass strict mode. The action deliberately does not expose STEP/3MF/STL/OBJ outputs in v1 — use Sculta directly if you need them.

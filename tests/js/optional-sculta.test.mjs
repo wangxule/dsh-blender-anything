@@ -24,6 +24,15 @@ test('optional Sculta probe soft-skips when absent or disabled', () => {
   assert.match(payload.reason, /BA_SCULTA_DISABLE/)
 })
 
+test('optional Sculta probe reports an explicit bad path as an error, not a skip', () => {
+  const result = run(['--json', '--path', path.join(os.tmpdir(), 'does-not-exist-sculta.mjs')])
+  assert.equal(result.status, 1)
+  const payload = JSON.parse(result.stdout)
+  assert.equal(payload.available, false)
+  assert.equal(payload.skipped, false)
+  assert.match(payload.reason, /does not point to a file/)
+})
+
 test('optional Sculta probe reads the version from a local .mjs CLI path', () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'sculta-probe-'))
   try {

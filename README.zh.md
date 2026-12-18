@@ -13,7 +13,7 @@
 
 [English](README.md) | 简体中文
 
-> **状态：** 0.7.0 — 新增可选外部 Sculta 后端（GPL-3.0-or-later，用户自行安装，绝不随包分发）用于严格硬表面建模；沿用 0.6.0 的 PTS 感知视频摄取、PBR/调色板 QA、显式 mask、盲评 critic 与 grader、以及 0.5.0 recipe 与参考相机。在 26 站泰山场景中实战验证。已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。已向社区目录提交：[awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（待评审）。
+> **状态：** 0.7.1 — 可选外部 Sculta 后端评审修复补丁（GPL-3.0-or-later，用户自行安装，绝不随包分发）：取消传播、Windows npm 发现、doctor 探针 cwd、duration 与更严格测试；沿用 0.6.0 的 PTS 感知视频摄取、PBR/调色板 QA、显式 mask、盲评 critic 与 grader、以及 0.5.0 recipe 与参考相机。在 26 站泰山场景中实战验证。已在 Windows 上使用 DSH 0.3.0-rc.3、Blender 5.2.1 LTS 与 Python 3.12 验证。插件是 DSH 宿主 bundle（四个工具 + 一个随包 skill），不含 GUI 面板，也没有网络客户端。已向社区目录提交：[awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)（待评审）。
 
 ## 你得到什么
 
@@ -70,7 +70,7 @@ python -m pip install opencv-python-headless
 在 DSH 的 **Plugins → Add plugin** 中安装 GitHub Release 预构建 tarball，或在 CLI/Web profile 运行：
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.7.0/dsh-blender-anything-0.7.0.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.7.1/dsh-blender-anything-0.7.1.tgz
 ```
 
 也可以直接从仓库源码安装（插件是纯 ESM JavaScript，无构建步骤）：

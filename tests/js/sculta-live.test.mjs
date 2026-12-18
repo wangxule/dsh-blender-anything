@@ -18,8 +18,8 @@ async function liveProject(scriptText) {
   return { dir, run, signal }
 }
 
-test('real Sculta: a flange produces a watertight GLB, PNG and SVG', { skip }, async () => {
-  const ctx = await liveProject('units("mm")\nflange = box(80, 40, 8) | cut(cyl(10, 20)) | bevel(vertical, 2.5) | mat("steel", color=(0.55, 0.68, 0.85), metallic=0.9, roughness=0.25)\n')
+test('real Sculta: a plate produces a watertight GLB, PNG and SVG', { skip }, async () => {
+  const ctx = await liveProject('units("mm")\nplate = box(64, 32, 6) | cut(cyl(6, 20)) | bevel(vertical, 1.5) | mat("aluminum", color=(0.62, 0.68, 0.72), metallic=0.6, roughness=0.35)\n')
   try {
     const result = await ctx.run.execute({ action: 'sculta', project_dir: ctx.dir, script: 'sculta/main.sculta' }, { signal: ctx.signal })
     assert.equal(result.ok, true, result.summary + ' ' + (result.logTail || ''))
@@ -32,7 +32,7 @@ test('real Sculta: a flange produces a watertight GLB, PNG and SVG', { skip }, a
 })
 
 test('real Sculta: a shifted Boolean fails strict mode with no published outputs', { skip }, async () => {
-  const ctx = await liveProject('p=box(2,2,2)|add(box(1,1,1)|rot(0,0,0.0000001),at=(1.499999,1,1.5))\n')
+  const ctx = await liveProject('body = box(2, 2, 2)\nplug = box(1, 1, 1) | rot(0, 0, 0.00000005)\nbody | add(plug, at=(1.499999, 1, 1.5))\n')
   try {
     const result = await ctx.run.execute({ action: 'sculta', project_dir: ctx.dir, script: 'sculta/main.sculta' }, { signal: ctx.signal })
     assert.equal(result.ok, false)

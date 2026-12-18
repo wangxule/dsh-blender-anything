@@ -18,8 +18,12 @@ function isFile(candidate) {
 
 function commandFor(cliPath) {
   if (/\.(?:mjs|cjs|js)$/i.test(cliPath)) return { command: process.execPath, baseArgs: [cliPath] }
-  if (/\.(?:cmd|bat)$/i.test(cliPath)) return null
+  if (/\.(?:cmd|bat|ps1)$/i.test(cliPath)) return null
   return { command: cliPath, baseArgs: [] }
+}
+
+function shimReason(candidate) {
+  return 'Sculta ' + (path.extname(candidate).toLowerCase() || 'sh') + ' shims cannot be launched without a shell. Point scultaPath/SCULTA_PATH at sculta.exe or bin/sculta.mjs (for npm: node_modules/sculta-3d/bin/sculta.mjs).'
 }
 
 /** Find an external Sculta CLI without installing, downloading or executing it. */
@@ -34,19 +38,24 @@ export function findScultaCli(config = {}) {
     const resolved = path.resolve(explicit)
     if (!isFile(resolved)) return { path: null, skipped: false, reason: 'Sculta path does not point to a file: ' + explicit }
     const parts = commandFor(resolved)
-    if (!parts) return { path: resolved, skipped: false, reason: 'Sculta .cmd/.bat shims cannot be launched without a shell. Point scultaPath/SCULTA_PATH at sculta.exe or bin/sculta.mjs.' }
+    if (!parts) return { path: resolved, skipped: false, reason: shimReason(resolved) }
+    if (process.platform === 'win32' && !/\.(?:exe|com|mjs|cjs|js)$/i.test(resolved)) return { path: resolved, skipped: false, reason: 'Windows cannot launch this extensionless Sculta file directly (npm often creates an sh shim next to sculta.cmd). Point scultaPath/SCULTA_PATH at sculta.exe or node_modules/sculta-3d/bin/sculta.mjs.' }
     return { path: resolved, command: parts.command, baseArgs: parts.baseArgs, skipped: false }
   }
-  const names = process.platform === 'win32' ? ['sculta.exe', 'sculta'] : ['sculta']
+  const names = process.platform === 'win32'
+    ? ['sculta.exe', 'sculta.com', 'sculta.cmd', 'sculta.bat', 'sculta.ps1', 'sculta.mjs', 'sculta.cjs', 'sculta.js', 'sculta']
+    : ['sculta', 'sculta.mjs', 'sculta.cjs', 'sculta.js']
+  let blocked = null
   for (const dir of String(process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
     for (const name of names) {
       const candidate = path.join(dir, name)
-      if (isFile(candidate)) {
-        const parts = commandFor(candidate)
-        if (parts) return { path: candidate, command: parts.command, baseArgs: parts.baseArgs, skipped: false }
-      }
+      if (!isFile(candidate)) continue
+      const parts = commandFor(candidate)
+      if (parts && (process.platform !== 'win32' || /\.(?:exe|com|mjs|cjs|js)$/i.test(candidate))) return { path: candidate, command: parts.command, baseArgs: parts.baseArgs, skipped: false }
+      if (!blocked) blocked = { path: candidate, reason: parts ? 'Windows cannot launch this extensionless Sculta file directly (npm often creates an sh shim next to sculta.cmd). Point scultaPath/SCULTA_PATH at sculta.exe or node_modules/sculta-3d/bin/sculta.mjs.' : shimReason(candidate) }
     }
   }
+  if (blocked) return { path: blocked.path, skipped: false, reason: blocked.reason }
   return { path: null, skipped: true, reason: DISCOVERY_REASON }
 }
 
@@ -99,7 +108,7 @@ function resolveScultaScript(projectDir, script) {
   const raw = script.trim()
   const candidate = path.resolve(projectDir, raw)
   const rel = path.relative(projectDir, candidate)
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('script must stay inside the project directory: ' + raw)
+  if (!rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) throw new Error('script must stay inside the project directory: ' + raw)
   if (!candidate.toLowerCase().endsWith('.sculta')) throw new Error('script must be a .sculta file: ' + raw)
   if (!existsSync(candidate) || !statSync(candidate).isFile()) throw new Error('Sculta script not found: ' + candidate)
   return candidate
@@ -133,23 +142,25 @@ function failNextSteps(code) {
  */
 export async function scultaAction(options) {
   const { rawProjectDir, script, out, timeoutMs, config = {}, signal } = options
+  if (signal?.aborted) throw signal.reason ?? new Error('Aborted')
   const projectDir = await ensureProjectDir(rawProjectDir)
   const scriptPath = resolveScultaScript(projectDir, script)
   const formats = validateOut(out)
   const timeout = resolveTimeout(timeoutMs, config)
   const scriptRel = relativePath(projectDir, scriptPath)
   const probe = await probeSculta(config, { signal })
+  if (signal?.aborted) throw signal.reason ?? new Error('Aborted')
   if (!probe.available) {
     return {
       ok: false, action: 'sculta', projectDir, code: 'SCULTA_UNAVAILABLE', sculta: probe,
-      error: probe.reason || 'Sculta is unavailable', warnings: [],
+      durationMs: probe.durationMs, error: probe.reason || 'Sculta is unavailable', warnings: [],
       summary: 'Sculta is unavailable: ' + (probe.reason || 'not found') + ' No files were written.',
       nextSteps: ['Install Sculta separately (GPL-3.0-or-later) and point config.scultaPath or SCULTA_PATH at sculta.exe or bin/sculta.mjs; then retry action=sculta.', 'This optional backend is never downloaded, installed or bundled by the plugin.'],
     }
   }
   const found = findScultaCli(config)
   if (!found.path || !found.command) {
-    return { ok: false, action: 'sculta', projectDir, code: 'SCULTA_UNAVAILABLE', sculta: probe, error: found.reason || 'Sculta is unavailable', summary: 'Sculta is unavailable: ' + (found.reason || 'not found'), warnings: [], nextSteps: ['Check config.scultaPath / SCULTA_PATH, then retry action=sculta.'] }
+    return { ok: false, action: 'sculta', projectDir, code: 'SCULTA_UNAVAILABLE', sculta: probe, durationMs: probe.durationMs, error: found.reason || 'Sculta is unavailable', summary: 'Sculta is unavailable: ' + (found.reason || 'not found'), warnings: [], nextSteps: ['Check config.scultaPath / SCULTA_PATH, then retry action=sculta.'] }
   }
   const runsDir = path.join(projectDir, 'sculta', 'runs')
   await mkdir(runsDir, { recursive: true })
@@ -169,23 +180,22 @@ export async function scultaAction(options) {
   const snapshotPath = path.join(runDir, 'script.sculta')
   const logPath = path.join(runDir, 'sculta.log')
   const summaryPath = path.join(runDir, 'summary.json')
-  const scriptSha256 = await sha256File(scriptPath)
   await copyFile(scriptPath, snapshotPath)
+  const scriptSha256 = await sha256File(snapshotPath)
 
   const stagedOutputs = {}
   const args = [...found.baseArgs, 'eval', '--strict', '--critique', '--scene']
   if (formats.includes('glb')) { stagedOutputs.glb = path.join(stageDir, OUTPUT_FILES.glb); args.push('--out', stagedOutputs.glb) }
   if (formats.includes('png')) { stagedOutputs.png = path.join(stageDir, OUTPUT_FILES.png); args.push('--render', stagedOutputs.png) }
   if (formats.includes('svg')) { stagedOutputs.svg = path.join(stageDir, OUTPUT_FILES.svg); args.push('--draw', stagedOutputs.svg) }
-  args.push(scriptPath)
+  args.push(snapshotPath)
 
   const proc = await runProcess({ command: found.command, args, cwd: projectDir, timeoutMs: timeout, signal, logPath })
   const durationMs = proc.durationMs
   const scultaInfo = { path: probe.path, version: probe.version, durationMs }
-  const common = { action: 'sculta', projectDir, runId, script: scriptRel, scriptSha256, scriptSnapshot: snapshotPath, runDir, logPath, summaryPath, sculta: scultaInfo, timeoutMs: timeout }
+  const common = { action: 'sculta', projectDir, runId, script: scriptRel, scriptSha256, scriptSnapshot: snapshotPath, runDir, logPath, summaryPath, sculta: scultaInfo, durationMs, timeoutMs: timeout }
   const relativeSnapshot = relativePath(projectDir, snapshotPath)
   const relativeLog = relativePath(projectDir, logPath)
-  const relativeSummary = relativePath(projectDir, summaryPath)
 
   async function fail(code, message, extra = {}) {
     await rm(stageDir, { recursive: true, force: true }).catch(() => {})
@@ -206,8 +216,11 @@ export async function scultaAction(options) {
     }
   }
 
+  if (proc.aborted || signal?.aborted) {
+    await rm(stageDir, { recursive: true, force: true }).catch(() => {})
+    throw signal?.reason ?? new Error('Aborted')
+  }
   if (proc.timedOut) return await fail('SCULTA_TIMEOUT', 'Sculta timed out after ' + formatDuration(durationMs) + '.')
-  if (proc.aborted) return await fail('SCULTA_FAILED', 'Sculta was cancelled.')
   if (proc.exitCode !== 0) {
     const message = commandTail(proc)
     return await fail(proc.exitCode === 3 ? 'SCULTA_STRICT_FAILED' : 'SCULTA_FAILED', message)
@@ -232,10 +245,15 @@ export async function scultaAction(options) {
   if (missing.length > 0) return await fail('SCULTA_OUTPUT_MISSING', 'Sculta did not write requested output(s): ' + missing.join(', '), { glbReadback })
 
   const outputs = {}
-  for (const fmt of formats) {
-    const target = path.join(runDir, OUTPUT_FILES[fmt])
-    await rename(stagedOutputs[fmt], target)
-    outputs[fmt] = target
+  try {
+    for (const fmt of formats) {
+      const target = path.join(runDir, OUTPUT_FILES[fmt])
+      await rename(stagedOutputs[fmt], target)
+      outputs[fmt] = target
+    }
+  } catch (error) {
+    for (const file of Object.values(outputs)) await rm(file, { force: true }).catch(() => {})
+    return await fail('SCULTA_FAILED', 'Could not publish Sculta outputs: ' + (error instanceof Error ? error.message : String(error)), { glbReadback })
   }
   await rm(stageDir, { recursive: true, force: true }).catch(() => {})
   const outputsRelative = Object.fromEntries(Object.entries(outputs).map(([fmt, file]) => [fmt, relativePath(projectDir, file)]))

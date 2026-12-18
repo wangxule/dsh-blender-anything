@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.7.1] — 2026-12-18
+
+### Fixed
+- **Doctor probe cwd.** `doctor` no longer passes `project_dir` as the optional Sculta `--version` probe's cwd; a not-yet-created project directory can no longer make an available CLI look broken (`spawn ... ENOENT`).
+- **Cancellation contract.** `action=sculta` now rejects with `signal.reason` when aborted before probing or during a run, matching the other actions, instead of returning a misleading `SCULTA_UNAVAILABLE` / `SCULTA_FAILED` result. Staging is removed on mid-run abort.
+- **Windows npm discovery.** PATH discovery ignores npm's extensionless sh shim, prefers a native `sculta.exe`/`.com` or `.mjs` CLI, and turns `.cmd`/`.bat`/`.ps1` shims into an actionable diagnostic (point at `sculta.exe` or `node_modules/sculta-3d/bin/sculta.mjs`) instead of an ENOENT spawn failure. Explicit absolute script paths inside the project remain accepted; the `..` name false positive is fixed.
+- **Sculta run integrity/duration.** Sculta runs the frozen `script.sculta` snapshot and hashes that snapshot, so `scriptSha256` matches what ran. Publish renames roll back published files if a later rename fails. Failed run results now include top-level `durationMs` (success already did), and timeline duration uses it.
+- **Optional helper.** `optional-sculta.mjs` reports an explicit bad `--path` as exit 1 (not a skip), and `--smoke` requires non-empty PNG and SVG output as well as exit 0 + valid GLB readback (`outputBytes` recorded).
+
+### Tests and docs
+- Expanded Sculta fake-CLI tests: abort before/during the probe/run, `SCULTA_PATH` and PATH discovery (including Windows npm-shim diagnostics), strict failure after partial writes (staging cleanup), `SCULTA_FAILED` exit 1, zero-triangle GLB, `SCULTA_OUTPUT_MISSING`, snapshot execution, `durationMs` and doctor cwd. Node suite: **92 tests / 25 files — 90 pass, 2 optional live tests skipped without `SCULTA_PATH`**; both live tests pass with local Sculta 0.4.8-dev against the new independently written plate and shifted-Boolean examples.
+- Replaced upstream-like Sculta example snippets with independently written plate/shifted-Boolean fixtures (GPL text boundary audit); fixed documentation around shim support, script path rules, doctor warning scope, the external-tool exception, and removed a broken out-of-repo research link.
+
 ## [0.7.0] — 2026-12-18
 
 ### Added
@@ -156,6 +169,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - An original desk-lamp reference bundle (video, high-resolution stills, source `.blend`), an example plan and build, and a repeatable end-to-end test.
 - Bilingual README, architecture and usage guides, security policy, contribution guide, code of conduct, issue and PR templates, and CI.
 
+[0.7.1]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.7.1
 [0.7.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.7.0
 [0.6.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.6.0
 [0.5.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.5.0

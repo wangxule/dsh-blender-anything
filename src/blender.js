@@ -104,7 +104,7 @@ export async function doctorAction(config, options = {}) {
   if (typeof rawProjectDir === 'string' && rawProjectDir.trim()) projectDir = path.resolve(rawProjectDir)
   const result = await environmentDoctor(config, { projectDir, signal })
   let sculta
-  try { sculta = await probeSculta(config, { signal, cwd: projectDir || undefined }) } catch (error) { sculta = { available: false, skipped: false, path: null, version: null, reason: error instanceof Error ? error.message : String(error), durationMs: 0 } }
+  try { sculta = await probeSculta(config, { signal }) } catch (error) { sculta = { available: false, skipped: false, path: null, version: null, reason: error instanceof Error ? error.message : String(error), durationMs: 0 } }
   const scultaCheck = {
     name: 'sculta', required: false, ok: sculta.available === true,
     detail: sculta.available === true
@@ -112,7 +112,7 @@ export async function doctorAction(config, options = {}) {
       : `optional external backend: ${sculta.reason || 'not available'}`,
   }
   const warnings = [...(Array.isArray(result.warnings) ? result.warnings : [])]
-  if (sculta.available !== true && sculta.skipped !== true && config?.scultaPath) warnings.push('Optional Sculta backend is configured but unavailable: ' + (sculta.reason || 'unknown error'))
+  if (sculta.available !== true && sculta.skipped !== true) warnings.push('Optional Sculta backend is unavailable: ' + (sculta.reason || 'unknown error'))
   return { ...result, sculta, checks: [...(Array.isArray(result.checks) ? result.checks : []), scultaCheck], warnings, action: 'doctor', ...(projectDir ? { projectDir } : {}) }
 }
 

@@ -1,4 +1,4 @@
-# Verification record — 0.1.0 / 0.2.0 / 0.2.1 / 0.3.0 / 0.3.1 / 0.3.2 / 0.3.3 / 0.4.0 / 0.5.0 / 0.6.0 / 0.7.0
+# Verification record — 0.1.0 / 0.2.0 / 0.2.1 / 0.3.0 / 0.3.1 / 0.3.2 / 0.3.3 / 0.4.0 / 0.5.0 / 0.6.0 / 0.7.0 / 0.7.1
 
 Date: 2026-12-18 (Asia/Shanghai). This is the record of what was actually run and observed on the development machine before the first public release. It is not a promise that every environment behaves the same; reproduce with the commands in [testing.md](testing.md).
 
@@ -41,6 +41,38 @@ New Python tests cover EEVEE with scene lights + missing world (`test_04b`), no 
 The 0.2.0 features came directly from building [Shuyou Taishan](https://github.com/wangxule/shuyou-taishan) — a 512×512 SRTM terrain draped with satellite imagery and a 26-stop Hongmen route diorama — through the plugin workflow. The terrain scene's first build exposed negative zero in the report, and its Workbench previews could not show the satellite texture or PBR materials; the long reference video also wanted more than 12 keyframes. The case study in `docs/case-study-shuyou-taishan.md` records the exact project paths, measurements and limits.
 
 **Not re-verified for 0.2.0:** a fresh live DSH Desktop session after the schema change; the new parameters were exercised through the e2e harness against the real tool definitions. The linked plugin in the running Desktop session picks up the source files, but the session's tool schema was established at session start. Reload/re-enable the bundle before using `engine` or `max_video_frames` live.
+
+## 0.7.1 addendum — post-release review fixes (2026-12-18)
+
+A read-only review of the 0.7.0 Sculta integration found the following issues; all fixed in 0.7.1 with regression tests.
+
+### Fixes
+
+- **Doctor probe cwd (real bug).** doctor passed project_dir as cwd to the optional sculta --version probe. With a not-yet-created project_dir, a working configured CLI returned available:false with spawn ENOENT and a false warning. The probe now runs without that cwd; a regression test calls doctor with a missing project_dir.
+- **Cancellation semantics.** Pre-aborted and mid-run abort now reject with signal.reason (as other actions do) instead of returning SCULTA_UNAVAILABLE or SCULTA_FAILED; staging is removed on mid-run abort. Tested both paths.
+- **Windows npm discovery.** PATH discovery no longer returns npm's extensionless sh shim as an executable; native sculta.exe/.com and Node .mjs candidates are preferred, and .cmd/.bat/.ps1 shims yield an actionable message pointing to sculta.exe or node_modules/sculta-3d/bin/sculta.mjs instead of ENOENT. Explicit .mjs CLI paths still work on Windows.
+- **Failure durability.** Sculta executes the frozen script.sculta snapshot and hashes that snapshot (same file). Failed results include top-level durationMs (success already did) and the timeline uses it. A failed publish rename rolls back already-published outputs. The dot-dot-prefixed project file false positive in path containment is fixed; literal project-relative or absolute-inside-project paths accepted are now documented.
+- **Optional helper.** A bad explicit --path now exits 1 instead of soft-skipping; --smoke requires non-empty PNG and SVG plus valid GLB readback and records outputBytes.
+- **Docs / GPL-boundary accuracy.** Replaced upstream-like flange and shifted-Boolean snippets with an independently written plate script and reformatted strict-failure fixture. Corrected shim, warning-scope, external-tool exception and broken out-of-repo research link wording.
+- **Test gaps closed.** New fake-CLI coverage: abort, SCULTA_PATH and PATH discovery, Windows npm shim diagnostics, strict exit 3 after partial writes (staging cleanup), SCULTA_FAILED exit 1, zero-triangle GLB, SCULTA_OUTPUT_MISSING, snapshot execution, durationMs, doctor cwd, explicit bad --path.
+
+### Commands observed
+
+| Command | Result |
+| --- | --- |
+| Focused node --test (sculta, optional-sculta, config, tools) | 20/20 pass (Sculta 8, optional-sculta 3, config/tools 9). |
+| SCULTA_PATH=… node --test tests/js/sculta-live.test.mjs (Sculta 0.4.8-dev) | 2/2 pass with new fixtures: independently written plate → 160 triangles, 1 mesh, 1 material; reformatted shifted-Boolean → exit 3, SCULTA_STRICT_FAILED, no outputs. |
+| npm test (no SCULTA_PATH; ffmpeg 9.0.2 + ffprobe 4.0.2) | Node **92 tests / 25 files — 90 pass, 2 skipped (live Sculta only), 0 fail**; Python **105 tests OK** in 159 s. All unit tests passed. |
+| npm run test:e2e | PASS after 0.7.1 fixes: doctor optional sculta check present and not required; all earlier checks green. |
+| npm run validate | **128 passed, 0 failed.** |
+| node scripts/optional-sculta.mjs --smoke --json (new plate) | ok:true, 160 triangles, 1 material, PNG/SVG bytes present; outputBytes recorded. |
+| GitHub Actions CI / v0.7.1 release | recorded after the 0.7.1 push. |
+
+### Known limits
+
+- Live Sculta tests remain opt-in (SCULTA_PATH absent in CI); fake-CLI tests cover deterministic behavior on every platform. Windows npm-shim diagnostics are tested on Windows via a PATH temp dir; POSIX PATH discovery is tested on Ubuntu.
+- No real Sculta native .exe was available locally (local bin/sculta.mjs only); native .exe discovery is covered by path logic and tests, not a live executable.
+- Concurrent Sculta runs still share project.json state without a lock, and process timeout still kills only the direct child (existing process.js behavior, unchanged). Not part of this patch.
 
 ## 0.7.0 addendum — optional external Sculta backend (W5, 2026-12-18)
 

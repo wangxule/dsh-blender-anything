@@ -15,9 +15,9 @@ Do **not** use it for organic shapes, sculpting, UV/texture authoring, lighting,
 1. Install Sculta yourself from its upstream project (native binary or the `.mjs` CLI path). The plugin never downloads or installs it.
 2. Set `scultaPath` in the plugin config to the CLI file, or set `SCULTA_PATH` in the environment. With neither set, the plugin looks for `sculta` / `sculta.exe` on `PATH`.
 3. `BA_SCULTA_DISABLE=1` forces the optional backend off even when a path is configured.
-4. `.mjs`/`.cjs`/`.js` files are launched with the current Node executable. Native executables are run directly. `.cmd`/`.bat` shims are rejected because the action never uses a shell — point at `sculta.exe` or `bin/sculta.mjs` instead.
+4. `.mjs`/`.cjs`/`.js` files are launched with the current Node executable. Native executables are run directly. `.cmd`/`.bat`/`.ps1` shims are rejected because the action never uses a shell — point at `sculta.exe` or `bin/sculta.mjs` (for npm: `node_modules/sculta-3d/bin/sculta.mjs`). On Windows npm's extensionless shim is not treated as a native executable.
 
-Run `blender_anything_run` `{action: "doctor"}` once. It adds a **non-required** `sculta` check and top-level `sculta: {available, path?, version?, reason?, skipped?}`. A missing or broken optional CLI never changes `doctor.ok`, the required checks or the default workflow. Only an explicitly configured but unavailable path adds a warning.
+Run `blender_anything_run` `{action: "doctor"}` once. It adds a **non-required** `sculta` check and top-level `sculta: {available, path?, version?, reason?, skipped?}`. A missing or broken optional CLI never changes `doctor.ok`, the required checks or the default workflow. An unavailable, non-skipped path (from config, `SCULTA_PATH` or PATH) adds a warning.
 
 ## Run a script
 
@@ -33,7 +33,7 @@ Put the Sculta script in the project, for example `<project>/sculta/main.sculta`
 }
 ```
 
-- `script` is required, must be a project-relative `.sculta` file inside `project_dir`.
+- `script` is required and must be a `.sculta` file inside `project_dir` (use a project-relative path; an absolute path inside the project is also accepted).
 - `out` is an optional subset of `glb`, `png`, `svg`; the default is all three. It must include `glb` and cannot be empty or contain duplicates. `glb` is always required because success is defined by a real GLB readback.
 - `timeout_ms` is 1000–3600000; default `scultaTimeoutSeconds` (120 s).
 - The action always runs `sculta eval --strict --critique --scene` (plus `--out model.glb` / `--render preview.png` / `--draw blueprint.svg` for requested formats). There is no `--no-strict` escape hatch in this action.
@@ -44,7 +44,7 @@ Example script:
 
 ```text
 units("mm")
-flange = box(80, 40, 8) | cut(cyl(10, 20)) | bevel(vertical, 2.5) | mat("steel", color=(0.55, 0.68, 0.85), metallic=0.9, roughness=0.25)
+plate = box(64, 32, 6) | cut(cyl(6, 20)) | bevel(vertical, 1.5) | mat("aluminum", color=(0.62, 0.68, 0.72), metallic=0.6, roughness=0.35)
 ```
 
 ## Outputs and contract
