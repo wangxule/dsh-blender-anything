@@ -59,6 +59,8 @@ The 0.2.0 features came directly from building [Shuyou Taishan](https://github.c
 | npm run validate | 128 passed, 0 failed. |
 | npm run test:e2e | **PASS**; 14 objects / 61,676 triangles; Mesh QA clean; GLB readback: version 2, 1 scene, 14 nodes, 13 meshes, 13 primitives, 74,760 indexed triangles, 6 materials, 1,434,056 BIN bytes; lookdev render: EEVEE override, 3 area lights + backdrop, scene.blend byte-identical; prior silhouette/timeline/EEVEE assertions pass. |
 
+GitHub Actions run [50251658272](https://github.com/wangxule/dsh-blender-anything/actions/runs/50251658272) passed on Ubuntu and Windows for commit `d1dca6e`. Release [v0.3.3](https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.3) carries `dsh-blender-anything-0.3.3.tgz` (9,454,492 B; SHA-256 `f56cad4c2ae59c4666917eb7d7566fb0227a9d80dafb5a468c0c4fc21ab90645`).
+
 ## 0.3.2 addendum — read-only Mesh QA and weak plan/bounds reconciliation (2026-12-18)
 
 ### New in 0.3.2

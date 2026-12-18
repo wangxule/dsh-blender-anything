@@ -379,3 +379,12 @@ gh pr create --repo awesome-dsh-plugin/awesome-dsh-plugin \
 - PR fork 分支已更新到 `06ed52d02ca02f863d0fb2b57463588250b1a688`（entry tarball → v0.3.2）；PR 正文更新为 33 Node / 55 Python 并新增评论 <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208#issuecomment-7833818822>。PR 仍为 open / mergeable；年龄 gate 未过，**未合并 / 未上架 dsh-market**。
 - 0.3.2 新能力：每次 build/inspect 的只读 bmesh Mesh QA（`stats.meshAudit` — non-manifold、退化面、孤立点、非有限坐标、负缩放、空材质槽、闭合网格负体积；boundary edge 只记录不判失败）；Mesh QA warnings 进入 build/export；`status` 的 `meshAudit` checklist；`state.planReconciliation` 弱 plan↔bounds 对账；desk-lamp 示例的重复 lathe 环导致的 128 个零面积四边形已修复（三角形 62,188 → 61,676）。
 - 验证：Node 33 / Python 55（15 real-Blender）/ validate 128 / E2E PASS（Mesh QA clean；12 个 mesh、416 条 boundary edge、3 个 open surface；planReconciliation partial）；GitHub Actions run [50250060821](https://github.com/wangxule/dsh-blender-anything/actions/runs/50250060821) 在 Ubuntu 与 Windows 均通过。
+
+---
+
+## 0.3.3 更新（2026-12-18）
+
+- `main` 已推 **v0.3.3**（commit `d1dca6e`）；Release：<https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.3>；tarball `dsh-blender-anything-0.3.3.tgz`，**9,454,492 B**，SHA-256 `f56cad4c2ae59c4666917eb7d7566fb0227a9d80dafb5a468c0c4fc21ab90645`。
+- PR fork 分支已更新到 `26908afb31ffabe7e7f5747179093852fbcc3cfc`（entry tarball → v0.3.3）；PR 正文更新为 36 Node / 56 Python 并新增评论 <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208#issuecomment-7834120353>。PR 仍为 open / mergeable；年龄 gate 未过，**未合并 / 未上架 dsh-market**。
+- 0.3.3 新能力：可选 `lookdev` 影棚（3 盏按 half-diagonal 缩放的 AREA 灯、逐视图摆位、中性 world、接地平面、EEVEE + AgX；临时隐藏场景灯/换 world 后清理，`scene.blend` 不变；`renderLookdev` 配置）；导出后 GLB 回读 `glbReadback`（glTF 版本、scene/node/mesh/primitive/三角形/材质/bin 字节；进入 result / manifest / report / project.deliverables；失败或计数过低为 warning）。
+- 验证：Node 36 / Python 56（16 real-Blender）/ validate 128 / E2E PASS（glbReadback：1 scene、14 nodes、13 meshes、74,760 indexed triangles、6 materials；lookdev EEVEE override、3 灯 + backdrop、scene hash 不变）；GitHub Actions run [50251658272](https://github.com/wangxule/dsh-blender-anything/actions/runs/50251658272) 在 Ubuntu 与 Windows 均通过。
