@@ -62,6 +62,8 @@ The 0.2.0 features came directly from building [Shuyou Taishan](https://github.c
 
 The ffmpeg run test uses `--video-backend ffmpeg`; the default auto test asserts ffmpeg is preferred when available. The fallback test clears `PATH` and the tool env vars so only OpenCV remains. This local ffprobe build (4.0.2) is older than the ffmpeg 9.0.2 binary; both still agree on the video metadata used here. A fresh live DSH Desktop session after the config schema change was not re-opened; the new fields were verified through the Node `doctor` path and the E2E harness.
 
+GitHub Actions run [50241593961](https://github.com/wangxule/dsh-blender-anything/actions/runs/50241593961) passed on Ubuntu and Windows for commit `b3ee6dd`. Both jobs installed ffmpeg/ffprobe (Ubuntu 8.0.1, Windows 9.1), ran the ffmpeg backend cases (including rotation), and reported Node 25 / Python 44 tests and 128 validation checks passing. Release [v0.2.1](https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.2.1) carries `dsh-blender-anything-0.2.1.tgz` (9,365,819 B; SHA-256 `1032322bdb43ac73ad580662ba8329c876df1b5d83d9d46a835d9d15bc1c7d7e`).
+
 ## Unit and integration tests
 
 ### `npm test` — PASS

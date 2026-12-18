@@ -342,3 +342,12 @@ gh pr create --repo awesome-dsh-plugin/awesome-dsh-plugin \
 - `main` 已推 **v0.2.0**（commit `a77b105`），Release：<https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.2.0>；tarball `dsh-blender-anything-0.2.0.tgz`，9,319,396 B，SHA-256 `b640da3e7bf6e2cec299984f2e03fa1728ed93119380287fe3a7cde9fde8ddae`。
 - awesome-dsh-plugin PR [#24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) 的 fork 分支 `add-dsh-blender-anything` 已更新到 commit `a074276`（只把 `tarball` 从 v0.1.0 改到 v0.2.0）；并留了说明评论。PR 仍 mergeable；仓库年龄 gate 仍需等到 2026-12-19 04:34:27 UTC 后自动重跑，**尚未合并 / 未上架 dsh-market**。
 - 0.2.0 新能力：EEVEE 纹理预览、按次 `max_video_frames`、−0.0 lossless JSON 修复；测试 Node 22 / Python 35 / validate 128 / E2E 88.7s；实战案例见 `docs/case-study-shuyou-taishan.md`。
+
+---
+
+## 0.2.1 更新（2026-12-18）
+
+- `main` 已推 **v0.2.1**（commit `b3ee6dd`，含案例研究数据更正的 `28f2e04`）；Release：<https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.2.1>；tarball `dsh-blender-anything-0.2.1.tgz`，**9,365,819 B**，SHA-256 `1032322bdb43ac73ad580662ba8329c876df1b5d83d9d46a835d9d15bc1c7d7e`。
+- awesome-dsh-plugin PR [#24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) 的 fork 分支已更新到 `5784b880c16c9aaf3cd337f1831b9111b7312b21`（entry 的 tarball 与 description 更新到 v0.2.1）；PR 正文已改用当前测试数据，并新增说明评论 <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/issues/24208#issuecomment-7832589565>。PR 仍为 open / mergeable；仓库年龄 gate 仍需等 2026-12-19 04:34:27 UTC 后重跑，**尚未合并 / 未上架 dsh-market**。
+- 0.2.1 新能力：`videoBackend`（`auto` 默认 / `ffmpeg` / `opencv`）、`ffmpegPath` / `ffprobePath` 与 `FFMPEG_PATH` / `FFPROBE_PATH`、ffprobe 元数据（时长 / fps / 帧数 / 旋转）、每条视频源记录实际 `videoBackend`、`doctor` 报告 ffmpeg/ffprobe 与生效后端；`auto` 在缺少 ffmpeg 时回退 OpenCV。
+- 验证：Node 25 / Python 44 / validate 128 / E2E PASS（doctor 报告 `videoBackend: ffmpeg`）；GitHub Actions run [50241593961](https://github.com/wangxule/dsh-blender-anything/actions/runs/50241593961) 在 Ubuntu（ffmpeg 8.0.1）和 Windows（ffmpeg 9.1）均通过，日志确认 ffmpeg 后端用例执行；详见 `docs/verification.md`。
