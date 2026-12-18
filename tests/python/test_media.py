@@ -220,7 +220,7 @@ class MediaIngestTests(unittest.TestCase):
         self.assertEqual(doc["schemaVersion"], 1)
         self.assertTrue(doc["ok"])
         self.assertEqual(doc["title"], "Desk lamp | study")
-        self.assertEqual(os.path.normcase(doc["projectDir"]), os.path.normcase(str(project.resolve())))
+        self.assertEqual(os.path.normcase(str(Path(doc["projectDir"]).resolve())), os.path.normcase(str(project.resolve())))
         self.assertEqual(doc["manifestPath"], "references/reference.json")
         self.assertEqual(doc["evidencePath"], "references/EVIDENCE.md")
         for key in ("createdAt", "updatedAt"):
