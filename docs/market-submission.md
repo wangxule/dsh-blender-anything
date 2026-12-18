@@ -370,3 +370,12 @@ gh pr create --repo awesome-dsh-plugin/awesome-dsh-plugin \
 - PR fork 分支已更新到 `74802f326c8de0453b19d5293c98b0e683bb47df`（entry tarball → v0.3.1）；PR 正文更新为 29 Node / 54 Python 并新增评论 <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208#issuecomment-7833563193>。PR 仍为 open / mergeable；年龄 gate 未过，**未合并 / 未上架 dsh-market**。
 - 0.3.1 新能力：`compare` pairs 的 bbox 归一化轮廓诊断（IoU、boundaryMeanPx、areaRatio、aspectDelta）、灰/绿/粉 overlay、border-background mask 与 border-seeded GrabCut 回退（`grabcut-border-seeded`）、结果字段 `silhouetteOverlays` / `silhouetteAvailablePairs` / `silhouetteNote`；不可靠时明确 `available:false`。模型输出仍是“形状诊断，不是准确率/同机位”，无阈值判定。
 - 验证：Node 29 / Python 54 / validate 128 / E2E PASS（compare 报告 3 个 pair 的 silhouette 可用、overlay 存在；timeline、快照、EEVEE 断言通过）；GitHub Actions run [50248134627](https://github.com/wangxule/dsh-blender-anything/actions/runs/50248134627) 在 Ubuntu 与 Windows 均通过。
+
+---
+
+## 0.3.2 更新（2026-12-18）
+
+- `main` 已推 **v0.3.2**（commit `661724d`）；Release：<https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.2>；tarball `dsh-blender-anything-0.3.2.tgz`，**9,439,279 B**，SHA-256 `be9b536fd35ae7511662e0bf222bd7c7e57cc01f1915a7dae71dd923eaaead4f`。
+- PR fork 分支已更新到 `06ed52d02ca02f863d0fb2b57463588250b1a688`（entry tarball → v0.3.2）；PR 正文更新为 33 Node / 55 Python 并新增评论 <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208#issuecomment-7833818822>。PR 仍为 open / mergeable；年龄 gate 未过，**未合并 / 未上架 dsh-market**。
+- 0.3.2 新能力：每次 build/inspect 的只读 bmesh Mesh QA（`stats.meshAudit` — non-manifold、退化面、孤立点、非有限坐标、负缩放、空材质槽、闭合网格负体积；boundary edge 只记录不判失败）；Mesh QA warnings 进入 build/export；`status` 的 `meshAudit` checklist；`state.planReconciliation` 弱 plan↔bounds 对账；desk-lamp 示例的重复 lathe 环导致的 128 个零面积四边形已修复（三角形 62,188 → 61,676）。
+- 验证：Node 33 / Python 55（15 real-Blender）/ validate 128 / E2E PASS（Mesh QA clean；12 个 mesh、416 条 boundary edge、3 个 open surface；planReconciliation partial）；GitHub Actions run [50250060821](https://github.com/wangxule/dsh-blender-anything/actions/runs/50250060821) 在 Ubuntu 与 Windows 均通过。

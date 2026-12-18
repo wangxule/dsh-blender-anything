@@ -61,6 +61,8 @@ The 0.2.0 features came directly from building [Shuyou Taishan](https://github.c
 | `npm run validate` | 128 passed, 0 failed. |
 | `npm run test:e2e` | **PASS**; 14 objects / 61,676 triangles; “Mesh QA clean”; checklists include `meshAudit`; `planReconciliation.level = partial`; compare silhouette (3 pairs), timeline, build snapshot and EEVEE assertions still pass. |
 
+GitHub Actions run [50250060821](https://github.com/wangxule/dsh-blender-anything/actions/runs/50250060821) passed on Ubuntu and Windows for commit `661724d`. Release [v0.3.2](https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.2) carries `dsh-blender-anything-0.3.2.tgz` (9,439,279 B; SHA-256 `be9b536fd35ae7511662e0bf222bd7c7e57cc01f1915a7dae71dd923eaaead4f`).
+
 ## 0.3.1 addendum — bbox-normalized silhouette diagnostics (2026-12-18)
 
 ### New in 0.3.1
