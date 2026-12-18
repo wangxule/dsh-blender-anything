@@ -28,7 +28,7 @@ Ran 32 tests in 56.931s
 OK
 ```
 
-These 32 Python tests are 12 media-ingest tests, 9 comparison tests and 11 real-Blender tests. The Blender tests executed against Blender 5.2.1 LTS (not skipped).
+These 32 Python tests are 12 media-ingest tests, 9 comparison tests and 11 real-Blender tests. The Blender tests executed against Blender 5.2.1 LTS (not skipped). The full suite was rerun after the Windows-short-path assertion fix: 32 tests in 39.248s, OK; the 18 Node tests also passed.
 
 ### `npm run validate` — PASS
 
@@ -74,7 +74,7 @@ The bundle manifest, `cordis.patch.yml`, `locale/en.json`, `locale/zh.json`, `do
 - Repository: <https://github.com/wangxule/dsh-blender-anything>, public, created 2026-12-18 04:34:27 UTC; default branch `main`; license MIT.
 - Initial release `v0.1.0`: <https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.1.0>. Tarball asset: `dsh-blender-anything-0.1.0.tgz`, 9,282,626 bytes, SHA-256 `d746ca824fd464488b21bb9d7a4a798313e8085228a277b14afae54e3c07dea7`.
 - Topics set: `dsh-plugin`, `blender`, `deepseek-harness`, `ai-agent`, `3d-modeling`, `image-to-3d`, `video-to-3d`. The raw icon URL (`https://raw.githubusercontent.com/wangxule/dsh-blender-anything/main/assets/icon-180.png`) returned HTTP 200 (16,617 bytes).
-- GitHub Actions CI on `main` passed for **both** `ubuntu-latest` and `windows-latest` (Python 3.12) at commit `52a385d` (run <https://github.com/wangxule/dsh-blender-anything/actions/runs/50227343040>). The first Windows run exposed a short-vs-long temp path comparison in one test; the assertion was fixed and the rerun passed. Blender tests skip in CI because Blender is not installed on the GitHub runners; they ran locally on Windows and are recorded above.
+- GitHub Actions CI on `main` passed for **both** `ubuntu-latest` and `windows-latest` (Python 3.12) at commit `52a385d` and every later push through `4f5a2bb` (latest run at the time of writing: <https://github.com/wangxule/dsh-blender-anything/actions/runs/50228060377>). The first Windows run exposed a short-vs-long temp path comparison in one test; the assertion was fixed and the rerun passed. Blender tests skip in CI because Blender is not installed on the GitHub runners; they ran locally on Windows and are recorded above.
 - `main` also contains the market submission draft with the release tarball URL (`market/awesome-dsh-plugin-entry.yml`) and the refreshed [market submission notes](market-submission.md).
 
 - Market submission: [awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) opened on 2026-12-18, one file (`data/plugins/wangxule__dsh-blender-anything.yml`). The repository is younger than 24 h at submission; the submission age gate is expected to re-run automatically after 2026-12-19 04:34:27 UTC. Merge is an external review decision and is not claimed here.
