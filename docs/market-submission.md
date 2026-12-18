@@ -351,3 +351,13 @@ gh pr create --repo awesome-dsh-plugin/awesome-dsh-plugin \
 - awesome-dsh-plugin PR [#24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) 的 fork 分支已更新到 `5784b880c16c9aaf3cd337f1831b9111b7312b21`（entry 的 tarball 与 description 更新到 v0.2.1）；PR 正文已改用当前测试数据，并新增说明评论 <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/issues/24208#issuecomment-7832589565>。PR 仍为 open / mergeable；仓库年龄 gate 仍需等 2026-12-19 04:34:27 UTC 后重跑，**尚未合并 / 未上架 dsh-market**。
 - 0.2.1 新能力：`videoBackend`（`auto` 默认 / `ffmpeg` / `opencv`）、`ffmpegPath` / `ffprobePath` 与 `FFMPEG_PATH` / `FFPROBE_PATH`、ffprobe 元数据（时长 / fps / 帧数 / 旋转）、每条视频源记录实际 `videoBackend`、`doctor` 报告 ffmpeg/ffprobe 与生效后端；`auto` 在缺少 ffmpeg 时回退 OpenCV。
 - 验证：Node 25 / Python 44 / validate 128 / E2E PASS（doctor 报告 `videoBackend: ffmpeg`）；GitHub Actions run [50241593961](https://github.com/wangxule/dsh-blender-anything/actions/runs/50241593961) 在 Ubuntu（ffmpeg 8.0.1）和 Windows（ffmpeg 9.1）均通过，日志确认 ffmpeg 后端用例执行；详见 `docs/verification.md`。
+
+---
+
+## 0.3.0 更新（2026-12-18）
+
+- `main` 已推 **v0.3.0**（commit `71ee587`）；Release：<https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.0>；tarball `dsh-blender-anything-0.3.0.tgz`，**9,389,335 B**，SHA-256 `39a67255de1e6ca9d64f9a9e9c23a6a39395cd823189d34f6e42860a0fa13826`。
+- awesome-dsh-plugin PR [#24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) 的 fork 分支已更新到 `b540f8dc9fe8312e78ac1178b1bb69bdcdd27dad`（entry tarball 指向 v0.3.0）；PR 正文已更新到当前验证数字，并新增说明评论 <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208#issuecomment-7833278271>。PR 仍为 open / mergeable；仓库年龄 gate 仍需等 2026-12-19 04:34:27 UTC 后重跑，**尚未合并 / 未上架 dsh-market**。
+- 0.3.0 新能力：`videoSampleFps` / `video_sample_fps` 采样控制；ramp 时序回归；stream duration 优先与尾帧容错；运行期 ffmpeg → OpenCV 回退；creation_time / color / rotation 元数据与 HDR warning；`project.json.timeline`；build.py 快照 + SHA-256 与 stale-script warning。
+- 调研与后续计划：[development-plan.md](development-plan.md) — 对照 blender-anything 的 FFmpeg 做法、评估 dsh-blender-studio 的工作流录制 / 配方 / 回放，并给出写实建模（轮廓对比 / Mesh QA / lookdev / 迭代协议 / 可选相机）的优先级；NOTICE 已补充 dsh-blender-studio（MIT）的设计归属。
+- 验证：Node 29 / Python 51 / validate 128 / E2E PASS（timeline = ingest→plan→build→compare→export，build.py 快照一致，stale warning 生效）；GitHub Actions run [50246212668](https://github.com/wangxule/dsh-blender-anything/actions/runs/50246212668) 在 Ubuntu 与 Windows 均通过。

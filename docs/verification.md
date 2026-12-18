@@ -64,6 +64,8 @@ The 0.2.0 features came directly from building [Shuyou Taishan](https://github.c
 
 New Python cases: sample FPS density/validation, gradient-ramp timing, stream-duration priority with a longer audio track, 270° rotation metadata, runtime auto fallback, and forced-ffmpeg failure. New Node tests: timeline sequencing/cap/legacy handling, build-script hash/state, plus videoSampleFps config/schema validation and E2E timeline/snapshot/stale assertions. A fresh live DSH Desktop session after the schema change was not re-opened; the fields were verified through the Node tool harness.
 
+GitHub Actions run [50246212668](https://github.com/wangxule/dsh-blender-anything/actions/runs/50246212668) passed on Ubuntu and Windows for commit `71ee587`, with ffmpeg/ffprobe installed on both runners (same 8.0.1 / 9.1 versions). Release [v0.3.0](https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.0) carries `dsh-blender-anything-0.3.0.tgz` (9,389,335 B; SHA-256 `39a67255de1e6ca9d64f9a9e9c23a6a39395cd823189d34f6e42860a0fa13826`).
+
 ## 0.2.1 addendum — ffmpeg-first video ingestion (2026-12-18)
 
 ### New in 0.2.1
