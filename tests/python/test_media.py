@@ -1246,11 +1246,19 @@ class MediaIngestTests(unittest.TestCase):
         self.assertIn("avgFrameRate=" + str(source["avgFrameRate"]), vfr_warnings[0])
         self.assertIn("rFrameRate=30", vfr_warnings[0])
         frames = doc["derived"]["frames"]
-        self.assertEqual([frame["timeSeconds"] for frame in frames], [0.25, 0.75, 1.25, 1.75])
+        self.assertEqual(len(frames), 4)
+        duration = float(source["durationSeconds"])
+        # The VFR fixture's reported stream duration varies slightly with the ffmpeg build
+        # (2.0 s on Windows, ~1.967 s on Ubuntu), so derive the midpoint targets from it.
+        for index, frame in enumerate(frames):
+            self.assertAlmostEqual(frame["timeSeconds"], round((index + 0.5) * duration / len(frames), 3), places=3)
+        targets = [frame["timeSeconds"] for frame in frames]
+        self.assertEqual(targets, sorted(targets))
+        self.assertEqual(len(set(targets)), len(targets))
         described = _ffprobe_frame_times(self.vfr)
-        expected = [round(next(value for value in described if value >= target - 1e-6), 3) for target in (0.25, 0.75, 1.25, 1.75)]
+        expected = [round(next(value for value in described if value >= target - 1e-6), 3) for target in targets]
         self.assertEqual([frame["sourceTimeSeconds"] for frame in frames], expected)
-        for target, actual in zip((0.25, 0.75, 1.25, 1.75), expected):
+        for target, actual in zip(targets, expected):
             self.assertGreaterEqual(actual, target - 1e-3)
             self.assertLess(actual, target + 0.5)
         self.assertEqual([frame["timeConfidence"] for frame in frames], ["pts"] * 4)
