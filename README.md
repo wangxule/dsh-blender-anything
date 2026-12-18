@@ -13,7 +13,7 @@
 
 English | [简体中文](README.zh.md)
 
-> **Status:** 0.3.1 — bbox-normalized silhouette compare diagnostics and overlays, building on 0.3.0's video sampling, runtime ffmpeg fallback, project timeline and build-script snapshots. Builds on 0.2.1's ffmpeg-first ingestion and 0.2.0's EEVEE previews. Field-tested on a 26-stop Mount Tai scene. Tested on Windows with DSH 0.3.0-rc.3, Blender 5.2.1 LTS and Python 3.12. The plugin is a DSH host bundle (four tools + one bundled skill) with no GUI panel and no network client. Submitted to the community catalog: [awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) (pending review).
+> **Status:** 0.3.2 — read-only Mesh QA (non-manifold, degenerate faces, loose vertices, materials, negative scale, inward normals) and weak plan↔bounds reconciliation in `status`, on top of 0.3.1's silhouette diagnostics and 0.3.0's video sampling, runtime ffmpeg fallback, project timeline and build-script snapshots. Field-tested on a 26-stop Mount Tai scene. Tested on Windows with DSH 0.3.0-rc.3, Blender 5.2.1 LTS and Python 3.12. The plugin is a DSH host bundle (four tools + one bundled skill) with no GUI panel and no network client. Submitted to the community catalog: [awesome-dsh-plugin PR #24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208) (pending review).
 
 ## What you get
 
@@ -22,6 +22,7 @@ English | [简体中文](README.zh.md)
 | **Reference ingest that respects resolution** | Extracts timecoded video frames and a contact sheet (ffmpeg first, OpenCV fallback), indexes every image, makes four overlapping detail crops for each high-resolution still, detects near-duplicate images, and writes a manifest and human-readable evidence ledger. |
 | **An evidence-backed plan before geometry** | Records what was observed, how the real-world scale is known, and which parts are `measured`, `estimated` or `guessed`. Validation keeps part references and metric vectors honest. |
 | **A reproducible Blender build** | Your DSH agent writes `build.py`; the plugin runs it in background Blender from an empty scene, saves `scene.blend`, computes stats, and renders auto-framed preview views. No GUI bridge or Blender addon is needed. |
+| **Mesh QA before beauty** | Every build audits evaluated meshes read-only with bmesh: non-manifold edges, degenerate faces, loose vertices, non-finite coordinates, negative scale, missing/empty material slots and inward normals on closed meshes. Boundary edges are reported for open surfaces without failing the audit. `status` adds a `meshAudit` checklist item and a weak plan↔bounds reconciliation. |
 | **A reproducible trail** | Every mutating tool action appends to `project.json.timeline`; each build keeps `runs/<runId>/build.py` plus its SHA-256, and `status` warns when `build.py` changed since the last successful build. |
 | **Comparison, not vibes** | Builds side-by-side reference/render sheets with reference ids, numbered pairs and pixel diagnostics. When the image border is a uniform background, it also adds bbox-normalized silhouette IoU, boundary distance and green/pink missing/extra overlays (shape diagnostics, not accuracy). Earlier iterations and sheets are kept. |
 | **Deliverables with limits stated** | Exports `<slug>.blend`, `<slug>.glb`, `manifest.json` and `REPORT.md` with the plan, scene statistics, warnings and what is uncertain. |
@@ -63,7 +64,7 @@ python -m pip install opencv-python-headless
 Install the prebuilt GitHub release tarball through **Plugins → Add plugin** in DSH, or on the command line for a CLI/Web profile:
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.3.1/dsh-blender-anything-0.3.1.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.3.2/dsh-blender-anything-0.3.2.tgz
 ```
 
 Or install the repository source (the plugin is plain ESM JavaScript and has no build step):

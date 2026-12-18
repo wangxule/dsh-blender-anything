@@ -35,12 +35,13 @@ Every loop goes back through the model: tools prepare evidence and run determini
 | `src/project.js` | Project directory layout and durable `project.json` state. |
 | `src/journal.js` | Compact project timeline (`project.json.timeline`) and build-script SHA-256 / snapshot state helpers. |
 | `src/blender.js` | Discovers Blender/Python; runs doctor, build, inspect/render and export; snapshots the build script and writes run logs and delivery files. |
-| `src/review.js` | Resolves reference/render pairs, calls `ba_compare.py`, updates review state, implements status. |
+| `src/review.js` | Resolves reference/render pairs, calls `ba_compare.py`, updates review state, implements status (including the meshAudit checklist item and plan bounds fields). |
+| `src/audit.js` | Weak plan-dimensions-vs-build-bounds reconciliation used by status (`consistent` / `partial` / `check` / `unavailable`). |
 | `src/runtime.js` | Cross-platform executable discovery (Blender, Python, ffmpeg, ffprobe) and environment probing, including the effective video backend. |
 | `src/process.js` | Spawn helper with timeout, abort signal propagation, output capture and log writing. |
 | `src/skill.js` | Reads the bundled `SKILL.md` and registers a DSH 0.3 skill provider. |
 | `scripts/ba_media.py` | Pillow/NumPy media ingest with ffmpeg-first video decoding (ffprobe metadata when available; OpenCV fallback): probe, videoSampleFps sampling, metadata, contact sheets, 2×2 high-resolution crops, dHash duplicate groups, `reference.json` + `EVIDENCE.md`. |
-| `scripts/ba_blender.py` | Runs inside Blender: clean `build`, scene inspection, auto-framed Workbench or EEVEE previews, GLB export. |
+| `scripts/ba_blender.py` | Runs inside Blender: clean `build`, scene inspection incl. bmesh Mesh QA, auto-framed Workbench or EEVEE previews, GLB export. |
 | `scripts/ba_compare.py` | Pillow/NumPy/OpenCV comparison sheets and render galleries with heuristic pixel diagnostics and conservative bbox-normalized silhouette metrics/overlays. |
 
 ## DSH integration
@@ -85,6 +86,12 @@ Every loop goes back through the model: tools prepare evidence and run determini
 - `project.json.timeline` is a compact append-only journal (last 200 events). Mutating tool actions record `id`, `seq`, `at`, `kind`, `ok`, `summary`, optional `runId` / `iteration` / `durationMs` and a small `data` payload. Kinds are `ingest`, `plan`, `build`, `render`, `compare`, `export`. Failed actions record `ok: false`; read-only `status`, `plan get` and `doctor` calls do not append. Legacy projects without a timeline are read as empty. `recordTimelineEvent` is best-effort: a journal write failure never changes the action result.
 - Every build copies the script that ran to `runs/<runId>/<script name>` (normally `build.py`) before Blender starts and stores `scriptSha256` and `scriptSnapshot` in `latestBuild` and the build result (the result's `scriptSnapshot` is absolute; the persisted one is project-relative).
 - `review action=status` includes the last 10 events (`timeline`), `state.timelineTotal` and `state.buildScript` (`exists`, `sha256`, `latestBuildSha256`, `changed`). If `build.py` changed since the latest successful build, it adds a stale-script warning; it does not block export.
+
+## Mesh QA and plan bounds (0.3.2)
+
+`collect_scene_report()` adds a top-level `meshAudit` object. It is a read-only bmesh audit of each evaluated mesh (`eval_obj.to_mesh()` then `bmesh.from_mesh`), so modifiers are included and the scene is not rewritten. Per mesh it records `vertices`, `edges`, `faces`, `boundaryEdges`, `nonManifoldEdges`, `degenerateFaces` (area < 1e-10 m²), `looseVertices`, `nonFiniteVertices`, `closed`, `negativeVolume`, `negativeScale`, `materialSlots` and `emptyMaterialSlots`. The summary has `ok`, `topologyOk`, `checkedMeshObjects`, `counts`, `objects`, `warnings` and a note. `boundaryEdges` / `openSurfaceObjects` describe open surfaces and do not fail the audit; `ok` is also false when `missingImageTextures > 0`. Negative volume is judged only for closed manifold meshes via signed volume; per-face winding is not asserted.
+
+Mesh QA warnings are appended to `stats.warnings`, so `build` reports them and `export` carries them into the manifest/report. `review action=status` adds a `meshAudit` checklist item (`state.meshAudit`) and, when plan and build exist, `state.planReconciliation` from `src/audit.js`. The reconciliation treats `dimensions_m` as a box, `position_m` as the part centre and ignores rotation; it compares the declared envelope only when every part has both fields (`level: consistent` when all per-axis ratios are 0.67–1.5, otherwise `check` with a warning). Missing dimensions/positions yield `partial`, missing bounds/dimensions `unavailable`; it is advisory and never blocks export.
 
 ## Silhouette diagnostics (0.3.1)
 

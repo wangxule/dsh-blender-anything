@@ -28,6 +28,13 @@ The tool's report numbers (mean luminance, contrast, edge density and colour mea
 
 When `compare` returns `silhouette.available: true`, open its overlay(s) `reviews/compare-NN-silhouette-NN.png`: **grey = overlap, green = reference only (missing), pink = render only (extra)**. Masks are cropped to their bounding box and uniformly scaled to one 256×256 canvas (bbox-normalized), so they are useful for outline/proportion differences, not for camera alignment or a pass/fail score. When a light object sits on a light backdrop, the mask may come from the border-seeded GrabCut fallback (`maskSource: grabcut-border-seeded`); verify its overlay edge before relying on it. Use a near-uniform background reference when you need a trustworthy mask; if `available: false`, don't interpret it. Fix the largest green or pink region first, then rebuild and compare again.
 
+### Mesh QA checklist
+
+- Check `build.stats.meshAudit` after every build (also summarized as “Mesh QA clean” vs a warning count). `ok` means no topology/material/normal warnings and no missing image textures; `topologyOk` ignores missing images.
+- Fix any non-manifold edges, degenerate faces, loose vertices, non-finite coordinates, negative scale, missing/empty material slots or negative volume (closed mesh normals inward) before spending rounds on appearance. `meshAudit.objects` names the object and counts.
+- Boundary edges are expected on open shade shells/planes and do not fail the audit. Do not close a shade just to silence the count.
+- `status.state.planReconciliation` is a weak sanity check, not a validator: `partial` is common (some parts lack dimensions/positions); `check` means the complete declared envelope differs from build bounds by more than 0.67–1.5× per axis. Use it to notice a wrong scale or missing part, not as proof.
+
 ## 3. Triage the differences
 
 | Priority | What to fix |

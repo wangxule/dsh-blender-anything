@@ -297,6 +297,42 @@ sys.exit(0)
 '''
 
 
+AUDIT_DEFECT_BUILD_SCRIPT = '''import bpy
+
+def make_mat():
+    mat = bpy.data.materials.new('AuditMat')
+    mat.diffuse_color = (0.5, 0.2, 0.1, 1.0)
+    return mat
+
+def add_mesh(name, verts, faces, material=None, empty_slot=False, scale=None):
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    if material is not None:
+        mesh.materials.append(material)
+    if empty_slot:
+        mesh.materials.append(None)
+    ob = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(ob)
+    if scale is not None:
+        ob.scale = scale
+    return ob
+
+mat = make_mat()
+verts = [(0,0,0),(1,0,0),(0,1,0),(0,0,1),(1,1,1),(5,5,5),(0,2,0),(1,2,0),(2,2,0)]
+faces = [(0,1,2),(0,1,3),(1,0,4),(6,7,8)]
+add_mesh('AuditDefect', verts, faces)
+
+h = 0.5
+cv = [(-h,-h,-h),(h,-h,-h),(h,h,-h),(-h,h,-h),(-h,-h,h),(h,-h,h),(h,h,h),(-h,h,h)]
+cf = [(0,3,2,1),(4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7)]
+cf_inv = [tuple(reversed(f)) for f in cf]
+add_mesh('AuditInverted', cv, cf_inv, mat)
+add_mesh('AuditNegScale', cv, cf, mat, scale=(-1.0, 1.0, 1.0))
+add_mesh('AuditEmptySlot', cv, cf, empty_slot=True)
+'''
+
+
 @unittest.skipUnless(
     BLENDER is not None and SCRIPT_PATH.is_file(),
     "Blender executable (BLENDER_PATH / %s) or scripts/ba_blender.py is not available"
@@ -398,6 +434,16 @@ class BlenderPipelineTests(unittest.TestCase):
         )
         self.assertGreater(stats["triangleCount"], 100)
 
+        audit = stats["meshAudit"]
+        self.assertEqual(audit["checkedMeshObjects"], 2)
+        self.assertTrue(audit["topologyOk"])
+        self.assertFalse(audit["ok"], "the fixture's missing image should fail the overall audit")
+        self.assertEqual(audit["counts"]["missingImageTextures"], 1)
+        for key in ("boundaryEdges", "nonManifoldEdges", "degenerateFaces", "looseVertices", "nonFiniteVertices", "negativeScaleObjects", "negativeVolumeObjects", "objectsWithoutMaterial", "emptyMaterialSlots", "openSurfaceObjects"):
+            self.assertEqual(audit["counts"][key], 0, msg=key)
+        self.assertEqual(audit["warnings"], [])
+        self.assertEqual(audit["checkedMeshObjects"], 2)
+
         names = {item["name"] for item in stats["objects"]}
         self.assertEqual(names, {"FixtureCube", "FixtureCylinder", "FixtureCam", "FixtureLight"})
         # The empty factory scene must not contribute a default cube/camera/light.
@@ -422,6 +468,50 @@ class BlenderPipelineTests(unittest.TestCase):
         self.assertEqual(norm_path(marker["ba_project_dir"]), norm_path(self.tmp))
         self.assertEqual(norm_path(marker["ba_scene_path"]), norm_path(self.scene_path))
         self.assertEqual(marker["helper"], "project-dir-import-ok")
+
+    def test_01b_mesh_audit_detects_defects_without_touching_geometry(self):
+        defect_dir = self.tmp / "audit-defects"
+        defect_dir.mkdir()
+        script = defect_dir / "defect_build.py"
+        script.write_text(AUDIT_DEFECT_BUILD_SCRIPT, encoding="utf-8")
+        scene = defect_dir / "defect.blend"
+        proc = run_blender(
+            [
+                "-b", "--factory-startup", "-P", str(SCRIPT_PATH), "--", "build",
+                "--script", str(script), "--scene", str(scene), "--project-dir", str(defect_dir),
+            ],
+            cwd=defect_dir,
+        )
+        result = self._expect_ok(proc, "defect audit build")
+        audit = result["stats"]["meshAudit"]
+        self.assertFalse(audit["ok"])
+        self.assertFalse(audit["topologyOk"])
+        self.assertEqual(audit["checkedMeshObjects"], 4)
+        counts = audit["counts"]
+        self.assertEqual(counts["nonManifoldEdges"], 1)
+        self.assertEqual(counts["degenerateFaces"], 1)
+        self.assertEqual(counts["looseVertices"], 1)
+        self.assertEqual(counts["negativeScaleObjects"], 1)
+        self.assertEqual(counts["negativeVolumeObjects"], 1)
+        self.assertEqual(counts["objectsWithoutMaterial"], 1)
+        self.assertEqual(counts["emptyMaterialSlots"], 1)
+        self.assertEqual(counts["openSurfaceObjects"], 1)
+        self.assertGreater(counts["boundaryEdges"], 0)
+        joined = "\n".join(audit["warnings"])
+        for needle in ("non-manifold edge", "degenerate face", "loose vertex", "negative scale", "signed volume is negative", "no material slots", "empty material slot"):
+            self.assertIn(needle, joined)
+        self.assertIn("Mesh QA", "\n".join(result["warnings"]))
+        by_name = {item["name"]: item for item in audit["objects"]}
+        self.assertEqual(by_name["AuditDefect"]["nonManifoldEdges"], 1)
+        self.assertEqual(by_name["AuditDefect"]["degenerateFaces"], 1)
+        self.assertEqual(by_name["AuditDefect"]["looseVertices"], 1)
+        self.assertEqual(by_name["AuditNegScale"]["negativeScale"], True)
+        self.assertEqual(by_name["AuditInverted"]["negativeVolume"], True)
+        self.assertEqual(by_name["AuditEmptySlot"]["emptyMaterialSlots"], 1)
+        # The audit is read-only: inspect the saved scene again and get identical stats.
+        inspect_proc = run_blender(["-b", str(scene), "-P", str(SCRIPT_PATH), "--", "inspect"])
+        inspected = self._expect_ok(inspect_proc, "defect audit inspect")
+        self.assertEqual(inspected["report"]["meshAudit"], audit)
 
     def test_02_inspect_writes_report(self):
         out = self.tmp / "inspect.json"
@@ -449,6 +539,8 @@ class BlenderPipelineTests(unittest.TestCase):
         self.assertEqual(report["materialCount"], 2)
         self.assertEqual(report["triangleCount"], self.build_result["stats"]["triangleCount"])
         self.assertEqual(report["bounds"], self.build_result["stats"]["bounds"])
+        self.assertEqual(report["meshAudit"], self.build_result["stats"]["meshAudit"])
+        self.assertTrue(report["meshAudit"]["topologyOk"])
         self.assertAlmostEqual(report["bounds"]["size"][0], 3.35, places=4)
 
         objects = {item["name"]: item for item in report["objects"]}

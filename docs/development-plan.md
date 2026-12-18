@@ -8,7 +8,7 @@
 2. **`dsh-blender-studio` 值得借的是工程账本、build 脚本快照、确定性验收与（以后）项目本地的验收预设；不值得整套搬。** 它的约 4.4 万行里大部分是 Workbench UI、模板/范例生成器、Live Bridge 和资产库，与本工程“host-only、`project_dir` 即边界、无 UI、无网络、模型写 `build.py`”的定位冲突。
 3. **写实度最该先补的是可测性：轮廓对比 → Mesh QA → Lookdev 预设 → 迭代协议/参考相机。** 不需要引入 PyTorch；Pillow + NumPy + Blender 自带 bmesh 就能做出可操作的版本。外部生态仅作为方法论来源（并注意 GPL 只借思路、不拷代码）。
 
-本轮已经落地（0.3.0）的视频与工作流改进见 §2.1 和 §3.3；0.3.1 又落地了 §4 的第一项 P0（轮廓对比 v1）；其余按 §5 的路线图推进。
+本轮已经落地（0.3.0）的视频与工作流改进见 §2.1 和 §3.3；0.3.1 落地了 §4 第一项 P0 的轮廓对比 v1；0.3.2 落地了 §4 第二项 P0 的 Mesh QA v1 与 plan↔bounds 弱对账（GLB 回读可选，尚未做）；其余按 §5 的路线图推进。
 
 ## 1. 许可与引用边界
 
@@ -133,7 +133,7 @@ studio 是含 Workbench UI、项目全局库、8 模板 + 5 个 Pro Exemplar 大
 | --- | --- | --- |
 | **0.3.0（已完成）** | `videoSampleFps` / `video_sample_fps`；时序 ramp 测试；stream duration 优先、尾帧容错；运行期 auto 回退；时间/色彩/rotation 元数据与 HDR warning；project timeline；build.py 快照 + SHA-256；stale build.py warning；本计划。 | 已实施：Node 29 / Python 51，validate 128，E2E 通过；详见 `docs/verification.md`。 |
 | **0.3.1（已完成）** | 轮廓对比 v1：自动 border-background 前景 mask、bbox-normalized IoU / 边界距离 / areaRatio / aspectDelta、`compare-NN-silhouette-NN.png`（灰重叠 / 绿 reference-only / 粉 render-only）、`silhouetteOverlays`/`silhouetteAvailablePairs`/`silhouetteNote`；review checklist 与 skill 更新。 | 已实施：新增 compare 测试与 fixture（可用/不可用 mask、颜色通道、命名）；无新依赖；既有 compare 字段与布局保持兼容；E2E 验证 per-pair `silhouette.available` 与 overlay 存在。 |
-| 0.3.2 | Mesh QA v1（bmesh 非破坏检查）+ plan↔bbox 弱对账；status audit checklist；GLB 回读可选。 | desk-lamp 无误报；注入坏 mesh fixture 能命中。 |
+| **0.3.2（已完成）** | Mesh QA v1（bmesh 非破坏检查）：non-manifold / boundary / 退化面 / 松散顶点 / 非有限坐标 / 负缩放 / 空材质槽 / 闭合网格负体积；`meshAudit` 进入 build stats/warnings 与 status checklist；`planReconciliation` 弱对账（consistent/check/partial/unavailable）；修复 desk-lamp 示例 `base` 的重复 lathe 点导致的 128 个退化面。 | 已实施：baseline + 注入缺陷 fixture、JS 对账测试、E2E 均通过；desk-lamp Mesh QA clean。GLB 回读尚未做，留后续。 |
 | 0.4.0 | Lookdev 预设 + `lookdev` 文档：三点 area light、AgX、中性背景、PBR 表；clay/wire QA 与 beauty 分轨。 | 不改变默认 Workbench；EEVEE/beauty 可复现；测试只做结构断言。 |
 | 0.4.x | 迭代协议（rubric / defect ledger / 独立 critic）与 `review-preset.json` + dryRun；`build.lock`。 | 预设 round-trip；dryRun 零写入；并发 build 第二次明确失败。 |
 | 0.5.0 | 项目本地 recipe 导入导出 / 受限回放（compare / views / export / 可选 build）；参考相机块与 `refcam`（如时间允许）。 | 不写全局目录；跨项目同一 recipe dry-run 计划一致；相机需明确 source/confidence。 |

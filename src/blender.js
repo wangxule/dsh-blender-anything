@@ -129,7 +129,8 @@ export async function buildAction(options) {
   const proc = await runProcess({ command: runtime.blender, args, cwd: projectDir, env: { BA_PROJECT_DIR: projectDir, BA_SCENE_PATH: paths.sceneBlend, BA_ITERATION: String(nextIteration) }, timeoutMs: timeoutSeconds * 1000, signal, logPath })
   if (proc.aborted) throw signal?.reason ?? new Error('Aborted')
   const parsed = parseBaResult(proc.stdout)
-  const warnings = []
+  const parsedWarnings = Array.isArray(parsed?.warnings) ? parsed.warnings.filter((warning) => typeof warning === 'string') : []
+  const warnings = [...parsedWarnings]
   const buildOk = proc.exitCode === 0 && parsed?.ok === true && existsSync(paths.sceneBlend)
   let renderResult = null
   if (buildOk && autoRender) {
@@ -175,8 +176,11 @@ export async function buildAction(options) {
     }
   }
   const statsText = stats ? ` ${stats.objectCount} objects, ${stats.triangleCount} triangles.` : ''
+  const audit = stats && isRecord(stats.meshAudit) ? stats.meshAudit : null
+  const auditText = audit ? (audit.ok ? ' Mesh QA clean.' : ` Mesh QA: ${Array.isArray(audit.warnings) ? audit.warnings.length : 0} warning(s).`) : ''
   const renderText = renderResult && renderResult.ok ? ` Rendered ${renderResult.renders.length} view(s) to ${renderResult.renderDir}.` : (autoRender ? ' Preview render did not complete; see warnings.' : ' Automatic preview render was skipped.')
   const nextSteps = []
+  if (audit && audit.ok === false) nextSteps.push('Review the meshAudit warnings (non-manifold edges, degenerate faces, loose vertices, materials, negative scale) and fix build.py before export.')
   if (renderResult && renderResult.ok) {
     nextSteps.push(`Inspect the new renders with read_image: ${renderResult.renders.map((r) => r.path).join(', ')}`)
     nextSteps.push('Call blender_anything_review action=compare with reference/render pairs to build a side-by-side sheet before changing the model again.')
@@ -185,7 +189,7 @@ export async function buildAction(options) {
   }
   return {
     ok: true, action: 'build', projectDir, runId, iteration: nextIteration, script: scriptFile, scriptSha256, scriptSnapshot: scriptSnapshotPath,
-    summary: `Build iteration ${nextIteration} succeeded in ${formatDuration(durationMs)}.${statsText}${renderText}`,
+    summary: `Build iteration ${nextIteration} succeeded in ${formatDuration(durationMs)}.${statsText}${auditText}${renderText}`,
     exitCode: proc.exitCode, timedOut: false, durationMs, logPath,
     scenePath: paths.sceneBlend,
     renderDir: renderResult?.renderDir || null,

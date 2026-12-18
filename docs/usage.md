@@ -23,10 +23,10 @@ Run `doctor` after changing any of these settings.
 
 ### From a GitHub release tarball
 
-Download the `dsh-blender-anything-0.3.1.tgz` asset from the [latest release](https://github.com/wangxule/dsh-blender-anything/releases) and install it through DSH's Plugins page, or in a terminal:
+Download the `dsh-blender-anything-0.3.2.tgz` asset from the [latest release](https://github.com/wangxule/dsh-blender-anything/releases) and install it through DSH's Plugins page, or in a terminal:
 
 ```sh
-dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.3.1/dsh-blender-anything-0.3.1.tgz
+dsh plugin --profile <profile> add https://github.com/wangxule/dsh-blender-anything/releases/download/v0.3.2/dsh-blender-anything-0.3.2.tgz
 ```
 
 The tarball is prebuilt (the plugin is plain ESM JavaScript) and has no install scripts.
@@ -135,6 +135,15 @@ The validation rules are in the skill's `references/plan-and-evidence.md`; the s
 
 `views`, `size` and `engine` override the config for one call. The default preview is Workbench with material viewport colours (synced from Principled BSDF Base Color where possible), auto-framed orthographic cameras, and a neutral background. Pass `engine: "eevee"` (or set `renderEngine: "eevee"`) to render the scene's own materials and textures with EEVEE instead. EEVEE previews use AgX with the Medium High Contrast look, a 24 fps 8-bit RGB PNG output and 32 samples. The scene's own world and light objects are preserved: a scene without a world gets a temporary dark blue-grey world, and a scene without light objects gets temporary key, fill and rim sun lights. Temporary helpers are removed after rendering and never saved to the `.blend`; `report.json` records `engine`, `engineRequested`, and a `lighting` summary (`sceneWorld`, `sceneLightCount`, `temporaryWorld`, `temporaryLights`). It is a QA preview; add lights, world or cameras in `build.py` when you need controlled lighting or your own final renders. EEVEE needs a working GPU/OpenGL context for Blender's background render; if the machine cannot provide one, fall back to Workbench. The exporter excludes cameras and lights.
 
+### Mesh QA and plan/bounds check
+
+Every build/inspect report includes `meshAudit`: a read-only bmesh audit over each evaluated mesh (modifiers included, scene not rewritten). Per mesh it records `boundaryEdges`, `nonManifoldEdges`, `degenerateFaces` (area below 1e-10 m²), `looseVertices`, `nonFiniteVertices`, `negativeVolume` (closed manifold meshes only), `negativeScale`, `materialSlots` and `emptyMaterialSlots`; the summary has `ok`, `topologyOk`, `checkedMeshObjects`, `counts`, `objects` and `warnings`.
+
+- Warnings cover non-manifold edges, degenerate faces, loose vertices, non-finite coordinates, negative scale, missing material slots, empty material slots and inward normals on closed meshes. `ok` is also false when an image texture is missing (`counts.missingImageTextures`). Warnings are advisory QA, not a geometry rewrite.
+- `boundaryEdges` / `openSurfaceObjects` are reported for open surfaces (shade shells, planes) but do not fail the audit. Per-face winding is not asserted; negative volume is computed only for closed manifold meshes.
+- Build output shows `Mesh QA clean` or the warning count, includes `stats.meshAudit`, and carries the warnings in `warnings`. `review action=status` adds a `meshAudit` checklist item and `state.meshAudit`.
+- `state.planReconciliation` (computed when a saved plan and a successful build exist) is a **weak** check: it treats `dimensions_m` as an axis-aligned box, `position_m` as the part centre, ignores rotation, and builds an envelope only when every part has both fields. Levels: `consistent` (per-axis actual/declared 0.67–1.5), `check` (outside that range — warning), `partial` (common when a part such as a cable lacks dimensions), `unavailable`. It does not block export or replace plan validation.
+
 ### Compare
 
 `pairs` accepts at most six entries. Reference tokens: `image-01`, a frame id, a detail-crop id, or paths. Render tokens: latest view names (`front`, `iso`, ...) or paths. The result is `reviews/compare-NN.jpg` plus a JSON report. The report's mean_luma / contrast / mean_saturation / edge_density / mean_rgb are pixel diagnostics only. Without `pairs`, the tool makes `reviews/render-sheet-NN.jpg`, explicitly not a reference comparison.
@@ -164,6 +173,9 @@ Export always produces `<slug>.blend`, `<slug>.glb`, `manifest.json`, and `REPOR
 | Silhouette comparison is unavailable | The image border is not a uniform background (or foreground separation is ambiguous). Compare still succeeds. Use a plain-background reference, or judge shape from the side-by-side sheet; silhouette is a shape diagnostic, not a requirement. |
 | Build output has wrong scale | Check `plan.scale` and the dimensions in `build.py`; remember the preview is in metres. Update the plan if the scale assumption changed. |
 | `export` warns that the plan or review is missing | Save the plan / make a comparison sheet first if the deliverable needs traceability; or accept a draft export. |
+| Mesh QA warns about degenerate faces or non-manifold edges | These are real topology defects from duplicate/collapsed faces, open edges or faces sharing an edge with three or more faces. Inspect the named object, remove duplicates/overlaps, close the mesh or use a boolean/remesh cleanup, then rebuild. `meshAudit.objects` lists counts per object. |
+| Mesh QA warns that a closed mesh has negative volume | Its face normals point inward. Recalculate normals outside (`bmesh.ops.recalc_face_normals`) or reverse the faces, then rebuild. |
+| `planReconciliation` is `partial` | Not an error: the plan lacks dimensions or positions for some parts. Add missing `dimensions_m` / `position_m` only when you have evidence; the maximum-dimension ratio is still shown. `check` means the complete declared envelope differs from build bounds (per-axis ratio outside 0.67–1.5). |
 | Two agents or two terminals on one project | Don't. There is no lock; wait for the current build to finish before starting another. |
 
 ## 8. What this is not

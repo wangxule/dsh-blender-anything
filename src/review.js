@@ -8,6 +8,7 @@ import { ensureProjectDir, loadProject, readPlan, readReference, projectPaths, i
 import { requireRuntime, scriptPath } from './runtime.js'
 import { validatePlan, planStats } from './plan.js'
 import { recentTimeline, timelineEvents, buildScriptState } from './journal.js'
+import { reconcilePlanBounds } from './audit.js'
 
 function toRel(projectDir, filePath) {
   return path.relative(projectDir, filePath).split(path.sep).join('/')
@@ -232,12 +233,29 @@ export async function statusAction(options) {
   const sources = Array.isArray(reference?.sources) ? reference.sources : []
   const derived = reference?.derived || {}
   checklist.push({ id: 'references', ok: Boolean(reference && sources.length > 0), detail: reference ? `${sources.length} source(s), ${Array.isArray(derived.frames) ? derived.frames.length : 0} video frame(s), ${Array.isArray(derived.closeups) ? derived.closeups.length : 0} detail crop(s)` : 'No references/reference.json; call blender_anything_ingest first' })
-  checklist.push({ id: 'plan', ok: Boolean(plan && planValidation?.ok), detail: plan ? (planValidation?.ok ? `${planValidation ? planStats(plan).parts : 0} parts, ${planStats(plan).evidence} evidence items` : `plan.json has ${planValidation.errors.length} validation error(s)`) : 'No plan.json; call blender_anything_plan action=save' })
+  const planDetailBase = plan ? (planValidation?.ok ? `${planValidation ? planStats(plan).parts : 0} parts, ${planStats(plan).evidence} evidence items` : `plan.json has ${planValidation.errors.length} validation error(s)`) : 'No plan.json; call blender_anything_plan action=save'
+  checklist.push({ id: 'plan', ok: Boolean(plan && planValidation?.ok), detail: planDetailBase })
   if (planValidation && !planValidation.ok) warnings.push(...planValidation.errors)
   if (planValidation?.warnings?.length) warnings.push(...planValidation.warnings)
   const sceneExists = existsSync(paths.sceneBlend)
   const buildOk = Boolean(project?.latestBuild?.ok && sceneExists)
+  const latestStats = project?.latestBuild?.stats || null
+  const meshAudit = isRecord(latestStats?.meshAudit) ? latestStats.meshAudit : null
+  const meshAuditOk = Boolean(buildOk && meshAudit && meshAudit.ok === true)
+  const planReconciliation = plan && buildOk ? reconcilePlanBounds(plan, latestStats?.bounds ?? null) : null
+  if (Array.isArray(meshAudit?.warnings)) warnings.push(...meshAudit.warnings)
+  if (Array.isArray(planReconciliation?.warnings)) warnings.push(...planReconciliation.warnings)
+  if (plan && planValidation?.ok && planReconciliation ) {
+    const planItem = checklist.find((item) => item.id === 'plan')
+    if (planItem) planItem.detail += `; plan/bounds check: ${planReconciliation.level}`
+  }
   checklist.push({ id: 'build', ok: buildOk, detail: buildOk ? `iteration ${project.latestBuild.iteration}, ${project.latestBuild.stats?.objectCount ?? '?'} objects, ${project.latestBuild.stats?.triangleCount ?? '?'} triangles` : (project?.latestBuild?.ok === false ? 'Latest build failed; read its log' : (sceneExists ? 'scene.blend exists but no successful build is recorded' : 'No scene.blend; call blender_anything_run action=build')) })
+  let meshAuditDetail
+  if (!buildOk) meshAuditDetail = 'No successful build to audit yet'
+  else if (!meshAudit) meshAuditDetail = 'Latest build stats have no meshAudit; rebuild with the current version to run Mesh QA'
+  else if (meshAudit.ok) meshAuditDetail = `${meshAudit.checkedMeshObjects ?? 0} mesh(es) audited; no blocking findings; ${meshAudit.counts?.boundaryEdges ?? 0} boundary edge(s) on ${meshAudit.counts?.openSurfaceObjects ?? 0} open surface(s)`
+  else meshAuditDetail = `${meshAudit.warnings?.length ?? 0} warning(s): ${(meshAudit.warnings || []).join(' ')}`.slice(0, 1200)
+  checklist.push({ id: 'meshAudit', ok: meshAuditOk, detail: meshAuditDetail })
   checklist.push({ id: 'renders', ok: latest.files.length > 0, detail: latest.files.length > 0 ? `${latest.files.length} view(s) in ${latest.iteration ? iterationLabel(latest.iteration) : 'a render directory'}` : 'No preview renders; run action=build or action=render' })
   const review = project?.latestReview
   const reviewOk = Boolean(review && existsSync(path.resolve(projectDir, review.sheet)))
@@ -256,6 +274,7 @@ export async function statusAction(options) {
     if (item.id === 'references') nextSteps.push('Call blender_anything_ingest with video and/or image paths.')
     else if (item.id === 'plan') nextSteps.push('Call blender_anything_plan action=save with an evidence-backed plan.')
     else if (item.id === 'build') nextSteps.push('Write build.py and call blender_anything_run action=build.')
+    else if (item.id === 'meshAudit') nextSteps.push('Fix the Mesh QA warnings (non-manifold edges, degenerate faces, loose vertices, materials, negative scale) and rebuild.')
     else if (item.id === 'renders') nextSteps.push('Call blender_anything_run action=render.')
     else if (item.id === 'review') nextSteps.push('Call blender_anything_review action=compare with reference/render pairs.')
     else if (item.id === 'deliverables') nextSteps.push('Call blender_anything_run action=export when the model and review are acceptable.')
@@ -265,6 +284,8 @@ export async function statusAction(options) {
   if (project?.latestBuild?.ok) summaryParts.push(`latest build iteration ${project.latestBuild.iteration} (${latest.files.length} render(s))`)
   else summaryParts.push('no successful build yet')
   summaryParts.push(plan ? `${planStats(plan).parts} planned part(s), ${planStats(plan).evidence} evidence item(s)` : 'no plan saved')
+  if (meshAudit) summaryParts.push(meshAudit.ok ? 'Mesh QA clean' : `Mesh QA ${meshAudit.warnings?.length ?? 0} warning(s)`)
+  if (planReconciliation?.available) summaryParts.push(`plan/bounds check: ${planReconciliation.level}`)
   if (deliveryOk) summaryParts.push(`exported ${deliverables.glb}`)
   const result = {
     ok: true, action: 'status', projectDir, title: project?.title || path.basename(projectDir),
@@ -281,6 +302,8 @@ export async function statusAction(options) {
       readyForExport: buildOk && latest.files.length > 0,
       timelineTotal,
       buildScript,
+      meshAudit,
+      planReconciliation,
     },
     timeline,
     checklist,

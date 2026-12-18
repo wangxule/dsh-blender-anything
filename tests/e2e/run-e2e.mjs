@@ -108,6 +108,17 @@ async function main() {
   assert.ok(await exists(build.reportPath), 'render report missing')
   assert.equal(build.engine, 'workbench')
   assert.equal(build.engineId, 'BLENDER_WORKBENCH')
+  const buildAudit = build.stats.meshAudit
+  assert.ok(buildAudit, 'build stats must include meshAudit')
+  assert.equal(buildAudit.ok, true, 'clean desk-lamp mesh should pass Mesh QA: ' + (buildAudit.warnings || []).join('; '))
+  assert.equal(buildAudit.topologyOk, true)
+  assert.equal(buildAudit.checkedMeshObjects, 12)
+  for (const key of ['nonManifoldEdges', 'degenerateFaces', 'looseVertices', 'nonFiniteVertices', 'negativeScaleObjects', 'negativeVolumeObjects', 'objectsWithoutMaterial', 'emptyMaterialSlots', 'missingImageTextures']) {
+    assert.equal(buildAudit.counts[key], 0, 'unexpected Mesh QA count: ' + key)
+  }
+  assert.ok(buildAudit.counts.boundaryEdges > 0, 'open shade surfaces should still be reported as boundary edges')
+  assert.equal(buildAudit.counts.openSurfaceObjects, 3)
+  assert.equal(buildAudit.warnings.length, 0)
   const projectAfterBuild = JSON.parse(await readFile(path.join(projectDir, 'project.json'), 'utf8'))
   assert.equal(projectAfterBuild.iteration, 1)
   assert.equal(projectAfterBuild.latestBuild.ok, true)
@@ -118,7 +129,7 @@ async function main() {
   assert.deepEqual(await readFile(build.scriptSnapshot), buildBytes, 'snapshot should equal the build.py that ran')
   assert.equal(projectAfterBuild.latestBuild.scriptSha256, buildHash)
   assert.deepEqual(projectAfterBuild.timeline.map((event) => event.kind), ['ingest', 'plan', 'build'])
-  log(`   iteration 1: ${build.stats.objectCount} objects, ${build.stats.triangleCount} triangles; script snapshot saved`)
+  log(`   iteration 1: ${build.stats.objectCount} objects, ${build.stats.triangleCount} triangles; Mesh QA clean; script snapshot saved`)
 
   bold('5. Compare references with renders')
   const compare = await call('blender_anything_review', {
@@ -151,9 +162,14 @@ async function main() {
   assert.equal(beforeById.references, true)
   assert.equal(beforeById.plan, true)
   assert.equal(beforeById.build, true)
+  assert.equal(beforeById.meshAudit, true)
   assert.equal(beforeById.renders, true)
   assert.equal(beforeById.review, true)
   assert.equal(beforeById.deliverables, false)
+  assert.equal(statusBeforeExport.state.meshAudit.ok, true)
+  assert.equal(statusBeforeExport.state.planReconciliation.available, true)
+  assert.equal(statusBeforeExport.state.planReconciliation.level, 'partial')
+  assert.equal(statusBeforeExport.state.planReconciliation.complete, false)
   log('   status before export: references/plan/build/renders/review verified; deliverables still missing as expected')
 
   bold('6. Export deliverables')
@@ -185,7 +201,10 @@ async function main() {
   bold('7. Final status')
   const status = await call('blender_anything_review', { action: 'status', project_dir: projectDir })
   assert.equal(status.ok, true)
-  assert.deepEqual(status.checklist.map((item) => item.ok), [true, true, true, true, true, true])
+  assert.deepEqual(status.checklist.map((item) => item.id), ['references', 'plan', 'build', 'meshAudit', 'renders', 'review', 'deliverables'])
+  assert.deepEqual(status.checklist.map((item) => item.ok), [true, true, true, true, true, true, true])
+  assert.equal(status.state.meshAudit.ok, true)
+  assert.equal(status.state.planReconciliation.level, 'partial')
   assert.equal(status.state.readyForExport, true)
   assert.equal(status.timeline.length, 5)
   assert.equal(status.state.timelineTotal, 5)

@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.2] — 2026-12-18
+
+### Added
+
+- **Read-only Mesh QA on every build/inspect.** `stats.meshAudit` audits evaluated meshes with bmesh: non-manifold edges, degenerate faces (<1e-10 m²), loose vertices, non-finite coordinates, negative scale, missing/empty material slots and negative signed volume on closed manifold meshes. Per-object counts and summary `counts`; boundary edges on open surfaces are reported without failing the audit (`topologyOk`). `ok` is also false when image textures are missing. No geometry is modified.
+- **Mesh QA warnings in build output and export.** `stats.warnings` now include `Mesh QA:` messages; Node `build` includes parsed stats warnings (previously stored only in stats), adds “Mesh QA clean / N warning(s)” to the summary, and status has a `meshAudit` checklist item. `export` carries the warnings into the manifest/report.
+- **Weak plan↔bounds reconciliation.** `review status` returns `state.planReconciliation` from the new `src/audit.js`: declared max dimension, envelope and per-axis ratio vs build bounds when all parts have dimensions and centre positions; levels `consistent` / `check` (warning) / `partial` / `unavailable`. It is advisory, ignores rotation, assumes `position_m` is a centre, and never blocks export.
+- Tests: JS reconciliation tests (complete match, out-of-range warning, partial, unavailable); Blender defect fixture asserts all Mesh QA counts/warnings and read-only re-inspection; baseline fixture checks clean topology (missing texture fails overall `ok`); E2E asserts Mesh QA clean, boundary-edge reporting, checklist item and partial plan reconciliation.
+- Fixed the desk-lamp example's duplicate lathe ring: the lower arc already ends at `(88, 17)`, so the upper arc's duplicate start point produced 128 degenerate quads in `base`. Mesh QA caught this; removing the duplicate point makes the example audit clean.
+- README, usage, architecture, testing, tool reference, review checklist, SKILL and development-plan updated for Mesh QA and plan reconciliation.
+
 ## [0.3.1] — 2026-12-18
 
 ### Added
@@ -82,6 +93,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - An original desk-lamp reference bundle (video, high-resolution stills, source `.blend`), an example plan and build, and a repeatable end-to-end test.
 - Bilingual README, architecture and usage guides, security policy, contribution guide, code of conduct, issue and PR templates, and CI.
 
+[0.3.2]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.2
 [0.3.1]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.1
 [0.3.0]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.3.0
 [0.2.1]: https://github.com/wangxule/dsh-blender-anything/releases/tag/v0.2.1

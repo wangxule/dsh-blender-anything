@@ -27,6 +27,7 @@ import sys
 import time
 import traceback
 
+import bmesh
 import bpy
 from mathutils import Vector
 
@@ -50,6 +51,12 @@ VIEW_OFFSETS = {
 # Principled BSDF's stock Base Color (Blender 4.x / 5.x). A Base Color this
 # close to default grey is not applied over mat.diffuse_color for previews.
 _DEFAULT_BASE_COLOR = (0.8, 0.8, 0.8)
+
+
+# Read-only Mesh QA thresholds. Tiny but non-zero faces from bevels stay above
+# the area threshold; duplicate/zero-area faces are reported.
+MESH_AUDIT_AREA_EPSILON = 1e-10
+MESH_AUDIT_VOLUME_EPSILON = 1e-12
 
 EXPORT_OPTIONS = {
     "export_format": "GLB",
@@ -326,6 +333,160 @@ def _collect_missing_images():
     return sorted(missing)
 
 
+def _mesh_audit_single(obj, depsgraph, warnings):
+    """Read-only bmesh audit of one evaluated mesh object."""
+    entry = {
+        "name": obj.name,
+        "vertices": 0,
+        "edges": 0,
+        "faces": 0,
+        "boundaryEdges": 0,
+        "nonManifoldEdges": 0,
+        "degenerateFaces": 0,
+        "looseVertices": 0,
+        "nonFiniteVertices": 0,
+        "closed": False,
+        "negativeVolume": False,
+        "negativeScale": False,
+        "materialSlots": 0,
+        "emptyMaterialSlots": 0,
+    }
+    issues = []
+    try:
+        scales = [float(value) for value in obj.scale]
+        entry["negativeScale"] = any(value < -1e-9 for value in scales)
+        if entry["negativeScale"]:
+            issues.append("Mesh QA: %s has negative scale %s; apply the transform or fix the sign before export." % (obj.name, _round_list(scales)))
+    except Exception:
+        pass
+    try:
+        slots = list(obj.material_slots)
+        entry["materialSlots"] = len(slots)
+        entry["emptyMaterialSlots"] = sum(1 for slot in slots if getattr(slot, "material", None) is None)
+        if entry["materialSlots"] == 0:
+            issues.append("Mesh QA: %s has no material slots." % obj.name)
+        elif entry["emptyMaterialSlots"] > 0:
+            issues.append("Mesh QA: %s has %d empty material slot(s)." % (obj.name, entry["emptyMaterialSlots"]))
+    except Exception as exc:
+        warnings.append("Could not inspect material slots for %s: %s" % (obj.name, exc))
+
+    eval_obj = None
+    bm = None
+    try:
+        eval_obj = obj.evaluated_get(depsgraph)
+        mesh = eval_obj.to_mesh()
+        if mesh is None:
+            raise RuntimeError("evaluated mesh is None")
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        try:
+            bm.normal_update()
+        except Exception:
+            pass
+        entry["vertices"] = len(bm.verts)
+        entry["edges"] = len(bm.edges)
+        entry["faces"] = len(bm.faces)
+        entry["boundaryEdges"] = sum(1 for edge in bm.edges if edge.is_boundary)
+        entry["nonManifoldEdges"] = sum(
+            1 for edge in bm.edges if not edge.is_manifold and not edge.is_boundary
+        )
+        entry["looseVertices"] = sum(1 for vert in bm.verts if len(vert.link_edges) == 0)
+        entry["nonFiniteVertices"] = sum(
+            1
+            for vert in bm.verts
+            if not all(math.isfinite(float(vert.co[axis])) for axis in range(3))
+        )
+        degenerate = 0
+        for face in bm.faces:
+            try:
+                area = float(face.calc_area())
+            except Exception:
+                continue
+            if math.isfinite(area) and area < MESH_AUDIT_AREA_EPSILON:
+                degenerate += 1
+        entry["degenerateFaces"] = degenerate
+        entry["closed"] = bool(
+            entry["faces"] > 0 and entry["boundaryEdges"] == 0 and entry["nonManifoldEdges"] == 0
+        )
+        if entry["closed"]:
+            try:
+                volume = float(bm.calc_volume(signed=True))
+                if math.isfinite(volume):
+                    entry["signedVolumeM3"] = _round_list([volume])[0]
+                    entry["negativeVolume"] = volume < -MESH_AUDIT_VOLUME_EPSILON
+            except Exception:
+                pass
+    except Exception as exc:
+        warnings.append("Could not audit mesh for %s: %s" % (obj.name, exc))
+        issues.append("Mesh QA could not inspect %s: %s" % (obj.name, exc))
+        return entry, issues
+    finally:
+        try:
+            if bm is not None:
+                bm.free()
+        except Exception:
+            pass
+        try:
+            if eval_obj is not None:
+                eval_obj.to_mesh_clear()
+        except Exception:
+            pass
+
+    if entry["nonManifoldEdges"] > 0:
+        issues.append(
+            "Mesh QA: %s has %d non-manifold edge(s) (shared by more than two faces or wire edges)."
+            % (obj.name, entry["nonManifoldEdges"])
+        )
+    if entry["degenerateFaces"] > 0:
+        issues.append(
+            "Mesh QA: %s has %d degenerate face(s) (area below %.0e m²); remove duplicate or collapsed faces."
+            % (obj.name, entry["degenerateFaces"], MESH_AUDIT_AREA_EPSILON)
+        )
+    if entry["looseVertices"] > 0:
+        issues.append("Mesh QA: %s has %d loose vertex/vertices." % (obj.name, entry["looseVertices"]))
+    if entry["nonFiniteVertices"] > 0:
+        issues.append("Mesh QA: %s has %d vertex coordinate(s) that are not finite." % (obj.name, entry["nonFiniteVertices"]))
+    if entry["negativeVolume"]:
+        issues.append("Mesh QA: %s is closed but its signed volume is negative (normals likely point inward)." % obj.name)
+    return entry, issues
+
+
+def _collect_mesh_audit(mesh_objects, depsgraph, missing_images, warnings):
+    """Summarise read-only mesh checks for the build/inspect report."""
+    entries = []
+    issues = []
+    for obj in mesh_objects:
+        entry, entry_issues = _mesh_audit_single(obj, depsgraph, warnings)
+        entries.append(entry)
+        issues.extend(entry_issues)
+    counts = {
+        "boundaryEdges": sum(entry["boundaryEdges"] for entry in entries),
+        "nonManifoldEdges": sum(entry["nonManifoldEdges"] for entry in entries),
+        "degenerateFaces": sum(entry["degenerateFaces"] for entry in entries),
+        "looseVertices": sum(entry["looseVertices"] for entry in entries),
+        "nonFiniteVertices": sum(entry["nonFiniteVertices"] for entry in entries),
+        "negativeScaleObjects": sum(1 for entry in entries if entry["negativeScale"]),
+        "negativeVolumeObjects": sum(1 for entry in entries if entry["negativeVolume"]),
+        "objectsWithoutMaterial": sum(1 for entry in entries if entry["materialSlots"] == 0),
+        "emptyMaterialSlots": sum(entry["emptyMaterialSlots"] for entry in entries),
+        "openSurfaceObjects": sum(1 for entry in entries if entry["boundaryEdges"] > 0),
+        "missingImageTextures": len(missing_images),
+    }
+    return {
+        "ok": not issues and not missing_images,
+        "topologyOk": not issues,
+        "checkedMeshObjects": len(entries),
+        "counts": counts,
+        "objects": entries,
+        "warnings": issues,
+        "note": (
+            "Read-only bmesh audit over evaluated meshes. boundaryEdges are reported for open surfaces "
+            "and do not fail the audit. negativeVolume is judged only for closed manifold meshes via "
+            "signed volume; per-face winding is not asserted. Warnings are advisory QA, not a geometry rewrite."
+        ),
+    }
+
+
 def _collect_cameras(scene, objects):
     cameras = []
     for obj in objects:
@@ -458,6 +619,9 @@ def collect_scene_report():
     for missing in missing_images:
         warnings.append("Missing image texture: %s" % missing)
 
+    mesh_audit = _collect_mesh_audit(mesh_objects, depsgraph, missing_images, warnings)
+    warnings.extend(mesh_audit["warnings"])
+
     report = {
         "ok": True,
         "blenderVersion": bpy.app.version_string,
@@ -475,6 +639,7 @@ def collect_scene_report():
         "lights": _collect_lights(all_objects),
         "collections": _collect_collections(scene),
         "missingImages": missing_images,
+        "meshAudit": mesh_audit,
         "warnings": warnings,
     }
     return report

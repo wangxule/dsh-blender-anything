@@ -333,8 +333,9 @@ def build_lamp(mats):
     # ---- base (warm ivory ceramic puck) --------------------------------
     base_profile = ([(0.0, 0.0)]
                     + arc(83.0, 5.0, 5.0, -90.0, 0.0, 8)
-                    + [(88.0, 17.0)]
-                    + arc(83.0, 17.0, 5.0, 0.0, 90.0, 8)
+                    # The lower arc already ends at (88, 17); skip the upper arc's
+                    # duplicate start point so the lathe has no zero-area quad ring.
+                    + arc(83.0, 17.0, 5.0, 0.0, 90.0, 8)[1:]
                     + [(0.0, 22.0)])
     lathe_object("base", base_profile, mats["base"], lamp, segments=128,
                  sharp_angle=54.0)

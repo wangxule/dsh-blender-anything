@@ -1,4 +1,4 @@
-# Verification record — 0.1.0 / 0.2.0 / 0.2.1 / 0.3.0 / 0.3.1
+# Verification record — 0.1.0 / 0.2.0 / 0.2.1 / 0.3.0 / 0.3.1 / 0.3.2
 
 Date: 2026-12-18 (Asia/Shanghai). This is the record of what was actually run and observed on the development machine before the first public release. It is not a promise that every environment behaves the same; reproduce with the commands in [testing.md](testing.md).
 
@@ -41,6 +41,25 @@ New Python tests cover EEVEE with scene lights + missing world (`test_04b`), no 
 The 0.2.0 features came directly from building [Shuyou Taishan](https://github.com/wangxule/shuyou-taishan) — a 512×512 SRTM terrain draped with satellite imagery and a 26-stop Hongmen route diorama — through the plugin workflow. The terrain scene's first build exposed negative zero in the report, and its Workbench previews could not show the satellite texture or PBR materials; the long reference video also wanted more than 12 keyframes. The case study in `docs/case-study-shuyou-taishan.md` records the exact project paths, measurements and limits.
 
 **Not re-verified for 0.2.0:** a fresh live DSH Desktop session after the schema change; the new parameters were exercised through the e2e harness against the real tool definitions. The linked plugin in the running Desktop session picks up the source files, but the session's tool schema was established at session start. Reload/re-enable the bundle before using `engine` or `max_video_frames` live.
+
+## 0.3.2 addendum — read-only Mesh QA and weak plan/bounds reconciliation (2026-12-18)
+
+### New in 0.3.2
+
+- `stats.meshAudit` (build, inspect, and all stats snapshots) is a read-only bmesh audit of each evaluated mesh (modifiers included). Per object: `boundaryEdges`, `nonManifoldEdges`, `degenerateFaces` (area < 1e-10 m²), `looseVertices`, `nonFiniteVertices`, `closed`, `negativeVolume`, `negativeScale`, `materialSlots`, `emptyMaterialSlots`. Summary: `ok`, `topologyOk`, `checkedMeshObjects`, `counts`, `objects`, `warnings`. Boundary edges/open surfaces are reported but do not fail the audit; `ok` is also false when `missingImageTextures > 0`. No geometry is modified or rewritten.
+- Mesh QA warnings are appended to `stats.warnings`; Node build now includes parsed stats warnings (before it stored them only in stats), adds `Mesh QA clean` / warning count to its summary, and returns them in `warnings`. Status has a `meshAudit` checklist item plus `state.meshAudit`. Export carries the warnings into manifest/report.
+- `review status` adds `state.planReconciliation` from the new `src/audit.js`. It compares the plan's declared dimensions envelope (position assumed centre; rotation ignored; complete only if every part has both fields) with build bounds: `consistent` (per-axis ratio 0.67–1.5), `check` (warning), `partial` (missing dimensions/positions), `unavailable`. It also exposes the declared max part, max-dimension ratio, per-axis ratios and is advisory only (never blocks export).
+- Tests: 4 JS reconciliation tests; a real-Blender defect fixture covers non-manifold edge, degenerate face, loose vertex, negative scale, negative volume, missing and empty material slots and asserts re-inspection gives identical audit; the baseline fixture checks clean topology (missing texture makes `ok` false but `topologyOk` true). E2E asserts Mesh QA clean (12 meshes; 416 boundary edges on 3 open shade surfaces; zero blocking findings) and `planReconciliation.level = partial` (7/8 parts with dimensions/positions, envelope ratio 1.038, max-dimension ratio 1.482).
+- Mesh QA found a real defect in the desk-lamp example: the first arc of `base_profile` already ends at (88, 17), so the second arc's duplicate start point made 128 zero-area quads. Removing the duplicate point makes the example audit clean; its triangle count is now 61,676 (the earlier 62,188 value in older addenda was before this fix).
+- NOTICE credits EL4CTEO/blender-skills (MIT) for the Mesh QA defect categories; no source code is copied. README/usage/architecture/testing/tool reference/review checklist/SKILL/development-plan updated.
+
+### Commands observed
+
+| Command | Result |
+| --- | --- |
+| `npm test` (ffmpeg 9.0.2 + ffprobe 4.0.2 via env) | Node **33 tests** across 10 files, 33 pass; Python **55 tests** in 55.800 s, OK — 28 media-ingest, 12 compare, 15 real-Blender. |
+| `npm run validate` | 128 passed, 0 failed. |
+| `npm run test:e2e` | **PASS**; 14 objects / 61,676 triangles; “Mesh QA clean”; checklists include `meshAudit`; `planReconciliation.level = partial`; compare silhouette (3 pairs), timeline, build snapshot and EEVEE assertions still pass. |
 
 ## 0.3.1 addendum — bbox-normalized silhouette diagnostics (2026-12-18)
 

@@ -23,6 +23,11 @@ This project is original code, not a fork. Its design was informed by the follow
    License: MIT (Copyright (c) 2026 stardustlc)
    Ideas adopted: a compact project timeline/journal; reproducible build-script snapshots with hashes; deterministic acceptance presets and conservative quality warnings. No source code or assets from dsh-blender-studio are copied; this project's implementation is original and does not include its UI, bridge, templates or exemplars.
 
+4. EL4CTEO/blender-skills
+   Repository: https://github.com/EL4CTEO/blender-skills
+   License: MIT
+   Ideas adopted: the Mesh QA defect categories (non-manifold and boundary edges, degenerate faces, loose vertices, negative scale, material slots, inward normals) and the idea of optional GLB re-import checks. No source code is copied; this project's bmesh audit, plan reconciliation and GLB handling are original implementations.
+
 Blender is a trademark of the Blender Foundation. This project is not affiliated with or endorsed by the Blender Foundation.
 
 Arrow, checkbox, film and cube symbols in the bundled artwork are original geometric SVG drawings by this project.
