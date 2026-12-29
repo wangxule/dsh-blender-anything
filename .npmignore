@@ -1,5 +1,11 @@
 **/__pycache__
+**/__pycache__/**
 **/*.pyc
+**/*.pyo
+__pycache__/
+__pycache__/**
+*.pyc
+*.pyo
 *.tgz
 .tmp/
 .test-tmp/

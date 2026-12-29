@@ -10,6 +10,18 @@ function lastOkIndex(events, kind) {
   return found
 }
 
+/** Pair reviews write latestReview; render-gallery compares (mode=gallery) do not. */
+function lastPairReviewIndex(events) {
+  let found = -1
+  for (let index = 0; index < events.length; index += 1) {
+    const event = events[index]
+    if (!isRecord(event) || event.kind !== 'compare' || event.ok === false) continue
+    if (event.data?.mode === 'gallery') continue
+    found = index
+  }
+  return found
+}
+
 function timeAt(value) {
   if (typeof value !== 'string') return null
   const time = Date.parse(value)
@@ -26,7 +38,7 @@ function timeAt(value) {
 export function deriveAcceptance({ planValid = false, latestBuild = null, buildScript = null, latestReview = null, deliverables = null, timeline = [] } = {}) {
   const events = Array.isArray(timeline) ? timeline : []
   const buildIndex = lastOkIndex(events, 'build')
-  const compareIndex = lastOkIndex(events, 'compare')
+  const compareIndex = lastPairReviewIndex(events)
   const exportIndex = lastOkIndex(events, 'export')
   const hasSequenceEvents = buildIndex >= 0 || compareIndex >= 0 || exportIndex >= 0
   const buildOk = isRecord(latestBuild) && latestBuild.ok === true
@@ -36,22 +48,23 @@ export function deriveAcceptance({ planValid = false, latestBuild = null, buildS
   )
   const meshAuditOk = Boolean(buildOk && latestBuild.stats?.meshAudit?.ok === true)
 
+  const reviewIterationMatches = !Number.isInteger(latestReview?.buildIteration) || !Number.isInteger(latestBuild?.iteration) || latestReview.buildIteration === latestBuild.iteration
   let reviewAfterBuild = false
   let exportAfterReview = false
   if (hasSequenceEvents) {
-    reviewAfterBuild = buildIndex >= 0 && compareIndex > buildIndex && Boolean(latestReview)
+    reviewAfterBuild = buildIndex >= 0 && compareIndex > buildIndex && Boolean(latestReview) && reviewIterationMatches
     exportAfterReview = compareIndex >= 0 && exportIndex > compareIndex && Boolean(deliverables)
   } else {
     const buildTime = timeAt(latestBuild?.at)
     const reviewTime = timeAt(latestReview?.at)
     const exportTime = timeAt(deliverables?.at)
-    reviewAfterBuild = Boolean(buildTime !== null && reviewTime !== null && reviewTime >= buildTime && latestReview)
+    reviewAfterBuild = Boolean(buildTime !== null && reviewTime !== null && reviewTime >= buildTime && latestReview) && reviewIterationMatches
     exportAfterReview = Boolean(reviewTime !== null && exportTime !== null && exportTime >= reviewTime && deliverables)
   }
   const glbReadbackOk = Boolean(deliverables?.glbReadback?.ok === true)
   const checks = [
     { id: 'plan', ok: Boolean(planValid), detail: planValid ? 'plan.json is valid' : 'No valid plan.json' },
-    { id: 'buildMatchesScript', ok: scriptMatches, detail: scriptMatches ? 'latest build was produced by the current build.py' : 'No matching build for the current build.py' },
+    { id: 'buildMatchesScript', ok: scriptMatches, detail: scriptMatches ? `latest build was produced by the current ${buildScript?.path || 'build.py'}` : `No matching build for the current ${buildScript?.path || 'build.py'}` },
     { id: 'meshAudit', ok: meshAuditOk, detail: meshAuditOk ? 'latest meshAudit is clean' : 'No clean meshAudit in the latest build' },
     { id: 'reviewAfterBuild', ok: reviewAfterBuild, detail: reviewAfterBuild ? 'a reference/render review exists after the latest build' : 'No reference/render review after the latest build' },
     { id: 'exportAfterReview', ok: exportAfterReview, detail: exportAfterReview ? 'deliverables were exported after the latest review' : 'No export after the latest review' },

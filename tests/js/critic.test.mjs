@@ -273,8 +273,8 @@ test('critic_prepare validates pair input and pair count', async () => {
     await makeCriticProject(root)
     await assert.rejects(() => criticPrepareAction({ rawProjectDir: root, pairs: [] }), /needs pairs/)
     await assert.rejects(
-      () => criticPrepareAction({ rawProjectDir: root, pairs: Array.from({ length: 7 }, () => ({ reference: 'image-01', render: 'iso' })) }),
-      /at most 6 pairs/,
+      () => criticPrepareAction({ rawProjectDir: root, pairs: Array.from({ length: 9 }, () => ({ reference: 'image-01', render: 'iso' })) }),
+      /at most 8 pairs/,
     )
     await assert.rejects(
       () => criticPrepareAction({ rawProjectDir: root, pairs: ['nope'] }),

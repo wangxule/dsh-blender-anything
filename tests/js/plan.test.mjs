@@ -115,3 +115,17 @@ test('validatePlan requires source and confidence for external reconstruction in
   assert.match(markdown, /External reconstruction provenance/)
   assert.match(markdown, /TRELLIS coarse mesh/)
 })
+
+test('validatePlan rejects drive-relative and absolute build inputs and reconstruction files', () => {
+  for (const badPath of ['C:model.py', 'D:references\\part.glb', 'C:/model.py', 'C:\\model.py', '/etc/model.py', '\\server\\share\\model.py', '../model.py']) {
+    const plan = validPlan()
+    plan.buildInputs = [badPath]
+    assert.match(validatePlan(plan).errors.join('\n'), /buildInputs must be a non-empty array/, badPath)
+    const reconstructed = validPlan()
+    reconstructed.reconstruction = { kind: 'mesh', source: 'external mesh', confidence: 'estimated', license: 'MIT', files: [badPath] }
+    assert.match(validatePlan(reconstructed).errors.join('\n'), /reconstruction\.files/, badPath)
+  }
+  const accepted = validPlan()
+  accepted.buildInputs = ['scripts/model.py']
+  assert.equal(validatePlan(accepted).ok, true, validatePlan(accepted).errors.join('\n'))
+})

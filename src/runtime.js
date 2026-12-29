@@ -6,7 +6,9 @@ import { runProcess } from './process.js'
 import { parseLastJsonObject } from './util.js'
 
 export const BUNDLED_SCRIPTS_DIR = path.resolve(fileURLToPath(new URL('../scripts/', import.meta.url)))
+export const BUNDLED_SKILLS_DIR = path.resolve(fileURLToPath(new URL('../skills/', import.meta.url)))
 export const BUNDLED_SKILL_DIR = path.resolve(fileURLToPath(new URL('../skills/blender-anything/', import.meta.url)))
+export const BUNDLED_SKILL_MANIFEST = path.join(BUNDLED_SKILLS_DIR, 'manifest.json')
 
 export function scriptPath(name) {
   return path.join(BUNDLED_SCRIPTS_DIR, name)
@@ -266,9 +268,9 @@ export async function doctor(config, options = {}) {
     const item = modules?.modules?.[name]
     checks.push({ name: name === 'PIL' ? 'pillow' : name, required, ok: Boolean(item?.available), detail: item?.available ? `${label} ${item.version || ''}`.trim() : `${label} is not installed for ${python || 'the selected Python'}` })
   }
-  const scriptChecks = ['ba_media.py', 'ba_blender.py', 'ba_compare.py'].map((name) => ({ name: `script:${name}`, required: true, ok: isFile(scriptPath(name)), detail: isFile(scriptPath(name)) ? scriptPath(name) : `missing bundled script ${name}` }))
+  const scriptChecks = ['ba_media.py', 'ba_blender.py', 'ba_compare.py', 'ba_engine.py', 'ba_precision.py', 'ba_local_metrics.py', 'ba_camera.py'].map((name) => ({ name: `script:${name}`, required: true, ok: isFile(scriptPath(name)), detail: isFile(scriptPath(name)) ? scriptPath(name) : `missing bundled script ${name}` }))
   checks.push(...scriptChecks)
-  if (blenderProbe.version && !blenderProbe.version.startsWith('5.')) warnings.push(`Blender ${blenderProbe.version} is untested; dsh-blender-anything is tested with Blender 5.2.1.`)
+  if (blenderProbe.version && !/^5\.(?:2|3)\./.test(blenderProbe.version)) warnings.push(`Blender ${blenderProbe.version} is untested; dsh-blender-anything is tested with Blender 5.2.1 and 5.3.1.`)
   const requiredOk = checks.filter((check) => check.required).every((check) => check.ok)
   let videoBackend = null
   if (mode === 'opencv') videoBackend = opencvAvailable ? 'opencv' : null

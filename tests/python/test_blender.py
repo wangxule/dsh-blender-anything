@@ -5,7 +5,7 @@ Run from the repository root::
     python -m unittest discover -s tests/python -p "test_blender.py" -v
 
 The tests are skipped when no Blender executable is found (BLENDER_PATH env
-var, then the D:/tool/Blender 5.2/blender.exe install, then PATH). All build
+var, then D:/tool/Blender 5.3 and 5.2 installs, then PATH). All build
 scripts and outputs live in a temporary directory; project files are never
 modified.
 """
@@ -23,7 +23,7 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = PROJECT_ROOT / "scripts" / "ba_blender.py"
-DEFAULT_BLENDER = Path("D:/tool/Blender 5.2/blender.exe")
+DEFAULT_BLENDERS = [Path("D:/tool/Blender 5.3/blender.exe"), Path("D:/tool/Blender 5.2/blender.exe")]
 
 VALID_VIEWS = ("front", "right", "back", "left", "top", "iso", "iso_back")
 
@@ -34,7 +34,7 @@ def find_blender():
     env_value = os.environ.get("BLENDER_PATH")
     if env_value:
         candidates.append(Path(env_value))
-    candidates.append(DEFAULT_BLENDER)
+    candidates.extend(DEFAULT_BLENDERS)
     for candidate in candidates:
         if candidate.is_file():
             return str(candidate)
@@ -370,7 +370,7 @@ add_mesh('AuditEmptySlot', cv, cf, empty_slot=True)
 @unittest.skipUnless(
     BLENDER is not None and SCRIPT_PATH.is_file(),
     "Blender executable (BLENDER_PATH / %s) or scripts/ba_blender.py is not available"
-    % DEFAULT_BLENDER,
+    % DEFAULT_BLENDERS,
 )
 class BlenderPipelineTests(unittest.TestCase):
     maxDiff = None

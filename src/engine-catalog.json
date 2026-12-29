@@ -1,0 +1,377 @@
+{
+  "schemaVersion": 1,
+  "engine": "dsh_blender_runtime",
+  "families": {
+    "reference": {
+      "description": "Reference-image inspection, calibration and annotation using the pure-bpy+numpy image tools. These operations do not modify the scene.",
+      "ops": {
+        "img_digest": {
+          "address": "render.imgtools",
+          "op": "digest",
+          "mode": "empty",
+          "summary": "Read one reference image and return contour, symmetry, lines, holes, scale cues and an annotated/cropped pack.",
+          "signature": "img_digest(path, views=None, known_len=None, scale_bar=True, rois=None, invert=False, threshold=None, max_px=16000000, out_dir=None, crop_max_px=900, attach=1)",
+          "outputs": {
+            "out_dir": "dir"
+          }
+        },
+        "img_scan": {
+          "address": "render.imgtools",
+          "op": "scan",
+          "mode": "empty",
+          "summary": "Measure silhouette bbox, aspect, fill, principal axis, prominent lines and optional sample points.",
+          "signature": "img_scan(path, rois=None, invert=False, threshold=None, top_lines=5, sample_points=None)"
+        },
+        "img_probe": {
+          "address": "render.imgtools",
+          "op": "probe",
+          "mode": "empty",
+          "summary": "Measure edges, circles/holes, distances and profiles at requested pixels on a reference image.",
+          "signature": "img_probe(image_id=None, path=None, op=\"scan_y\", roi=None, y_px=None, x_px=None, p1_px=None, p2_px=None)"
+        },
+        "img_measure": {
+          "address": "render.imgtools",
+          "op": "measure",
+          "mode": "empty",
+          "summary": "Convert pixel measurements to millimetres from a scale and optionally compare against expected values.",
+          "signature": "img_measure(image_id=None, path=None, px_per_mm=None, targets=None, pairs=None, out_dir=None)",
+          "outputs": {
+            "out_dir": "dir"
+          }
+        },
+        "img_calib": {
+          "address": "render.imgtools",
+          "op": "calib",
+          "mode": "empty",
+          "summary": "Fit per-view px/mm from known lengths and cross-check shared dimensions across views.",
+          "signature": "img_calib(views=None, shared=None, auto_ortho=False, assert_same_scale=False)"
+        },
+        "img_crop": {
+          "address": "render.imgtools",
+          "op": "crop",
+          "mode": "empty",
+          "summary": "Crop and upscale a reference ROI without inventing detail.",
+          "signature": "img_crop(path, x, y, w, h, scale=2.0, out=None, label=None)",
+          "outputs": {
+            "out": "png"
+          }
+        },
+        "img_annotate": {
+          "address": "render.imgtools",
+          "op": "annotate",
+          "mode": "empty",
+          "summary": "Draw lines, boxes, crosses and a grid back onto a reference image.",
+          "signature": "img_annotate(path, lines=None, boxes=None, crosses=None, grid=None, out=None, thickness=2)",
+          "outputs": {
+            "out": "png"
+          }
+        },
+        "img_diff": {
+          "address": "render.imgtools",
+          "op": "diff",
+          "mode": "empty",
+          "summary": "Compare two silhouette images after alignment; returns IoU, area differences, profile deltas and an overlay image.",
+          "signature": "img_diff(a, b, out=None, align=True, invert_a=False, invert_b=False)",
+          "outputs": {
+            "out": "png"
+          }
+        },
+        "img_rectify": {
+          "address": "render.imgtools",
+          "op": "rectify",
+          "mode": "empty",
+          "summary": "Rectify a photographed quadrilateral to a front-on rectangle for subsequent 2D measurement.",
+          "signature": "img_rectify(path=None, quad=None, out=None, out_w=None, out_h=None, aspect=None, known_w_mm=None, invert=False, threshold=None)",
+          "outputs": {
+            "out": "png"
+          }
+        },
+        "planar_pose": {
+          "address": "local.camera",
+          "op": "planar_pose",
+          "mode": "empty",
+          "summary": "Solve a planar homography and (with focal/intrinsics) an OpenCV-convention camera pose from image/world point correspondences on Z=0. Analysis only; never writes plan.camera.",
+          "signature": "planar_pose(image_points, world_points, focal_px=None, principal_point=None, image_width=None, image_height=None, focal_length_mm=None, sensor_width_mm=None, refine=True)"
+        }
+      }
+    },
+    "fit": {
+      "description": "Numerical fitting against reference silhouettes. Results are evidence for the modeller, never an automatic quality pass.",
+      "ops": {
+        "shapesolve_solve": {
+          "address": "geometry.shapesolve",
+          "op": "solve",
+          "mode": "scene",
+          "summary": "Fit parameterised geometry to one or more orthographic reference silhouettes and return best parameters, per-view scores and sensitivity.",
+          "signature": "shapesolve_solve(setup=None, params=None, views=None, objective=None, iterations=200, budget_ms=10000, seed=0, out_dir=None, resolution=256, init=None, max_tris=300000)",
+          "outputs": {
+            "out_dir": "dir"
+          }
+        }
+      }
+    },
+    "planning": {
+      "description": "Read-only planning and measurement helpers that return data for build.py. Geometry-creating and export operations remain build-only.",
+      "ops": {
+        "shape_draft": {
+          "address": "geometry.shapegen",
+          "op": "draft",
+          "mode": "empty",
+          "summary": "Produce a revisable draft assessment table for an object class before exact dimensions.",
+          "signature": "shape_draft(object_class=None, hint=None)"
+        },
+        "shape_plan": {
+          "address": "geometry.shapegen",
+          "op": "plan",
+          "mode": "empty",
+          "summary": "Return a staged modelling plan with operation guidance for an object class.",
+          "signature": "shape_plan(object_class=\"generic\", family=None)"
+        },
+        "shape_sections": {
+          "address": "geometry.shapegen",
+          "op": "sections",
+          "mode": "empty",
+          "summary": "Extract section data from reference views for downstream lofting in build.py.",
+          "signature": "shape_sections(**kw)"
+        },
+        "shape_draft_check": {
+          "address": "geometry.shapegen",
+          "op": "draft_check",
+          "mode": "empty",
+          "summary": "Validate that a draft record contains evidence and confirmations instead of invented exact dimensions.",
+          "signature": "shape_draft_check(record=None)"
+        },
+        "vehicle_spec": {
+          "address": "assembly.vehicle",
+          "op": "spec",
+          "mode": "empty",
+          "summary": "Normalise vehicle dimensions and proportions into a specification.",
+          "signature": "vehicle_spec(**kw)"
+        },
+        "vehicle_package": {
+          "address": "assembly.vehicle",
+          "op": "package",
+          "mode": "empty",
+          "summary": "Check vehicle proportions (wheel/body ratio, wheelbase, height, track) before building a shell.",
+          "signature": "vehicle_package(spec=None, **kw)"
+        },
+        "vehicle_sections": {
+          "address": "assembly.vehicle",
+          "op": "sections",
+          "mode": "empty",
+          "summary": "Extract side/front/top section tables with millimetre scale from vehicle reference images.",
+          "signature": "vehicle_sections(side, front=None, top=None, mm_per_px=None, known_len_mm=None, ...)"
+        },
+        "human_spec": {
+          "address": "assembly.human",
+          "op": "spec",
+          "mode": "empty",
+          "summary": "Extract a human proportion specification from a reference image.",
+          "signature": "human_spec(image, samples=9, invert=False, threshold=None)"
+        },
+        "human_measure": {
+          "address": "assembly.human",
+          "op": "measure",
+          "mode": "scene",
+          "summary": "Measure a human base in the current scene and report height, head units and shoulder width.",
+          "signature": "human_measure(objects=None, scope=\"ACTIVE\", name=None)"
+        },
+        "face_ratios": {
+          "address": "geometry.faceeval",
+          "op": "ratios",
+          "mode": "empty",
+          "summary": "Compare facial landmarks against canonical ratios.",
+          "signature": "face_ratios(landmarks, canon=None, tol=None)"
+        }
+      }
+    },
+    "audit": {
+      "description": "Read-only mesh, connectivity and assembly checks on the saved scene. Gate checks return a verdict; data-only checks do not.",
+      "ops": {
+        "audit_mesh": {
+          "address": "workflow.audit",
+          "op": "mesh",
+          "mode": "scene",
+          "summary": "Audit mesh topology, normals, self-intersections and per-object health.",
+          "signature": "audit_mesh(objects=None, scope=None, envelope=None, eps_area=1e-09, self_intersect=True, max_issues=20, min_dist=1e-06, summary_only=False, island_split=False, min_island_verts=0)",
+          "verdict": "audit_mesh",
+          "contract": true
+        },
+        "audit_scene": {
+          "address": "workflow.audit",
+          "op": "scene",
+          "mode": "scene",
+          "summary": "Aggregate scene-level mesh health and identify the worst objects.",
+          "signature": "audit_scene(envelope=None, limit=40, eps_area=1e-09, summary_only=False, top_k=None, self_intersect=False)",
+          "verdict": "audit_clean",
+          "contract": true
+        },
+        "audit_duplicates": {
+          "address": "workflow.audit",
+          "op": "duplicates",
+          "mode": "scene",
+          "summary": "Find duplicate-named mesh/material data blocks whose contents may have diverged.",
+          "signature": "audit_duplicates(limit=30, top_k=None)",
+          "verdict": "audit_duplicates",
+          "contract": true
+        },
+        "audit_connectivity": {
+          "address": "workflow.audit",
+          "op": "connectivity",
+          "mode": "scene",
+          "summary": "Analyse connected components, floating parts and micro-gaps; returns a connectivity gate.",
+          "signature": "audit_connectivity(objects=None, scope=None, include_hidden=False, visible_frac=0.01, micro_gap_mm=0.3, precision=5, limit=24, max_tris=None, file=None, per_object=False)",
+          "verdict": "audit_connectivity",
+          "contract": true
+        },
+        "audit_gate": {
+          "address": "workflow.audit",
+          "op": "gate",
+          "mode": "scene",
+          "summary": "Run the mesh/connectivity ship gate (tri-state: unanalysed is never a pass).",
+          "signature": "audit_gate(objects=None, scope=None, include_hidden=False, envelope=None, visible_frac=0.01, micro_gap_mm=0.3, max_floater_span_fraction=None, max_tris=None, file=None)",
+          "verdict": "audit_gate",
+          "contract": true
+        },
+        "audit_drift": {
+          "address": "workflow.audit",
+          "op": "drift",
+          "mode": "scene",
+          "summary": "Measure symmetric Chamfer drift between two mesh objects.",
+          "signature": "audit_drift(a, b, samples=20000, seed=24233, normalize=True, fast=True)"
+        },
+        "audit_measure": {
+          "address": "workflow.audit",
+          "op": "measure",
+          "mode": "scene",
+          "summary": "Return world-space AABBs, per-axis gaps/overlaps and neighbouring-part relations.",
+          "signature": "audit_measure(objects=None, scope=None, include_hidden=False, neighbors=True, k=4, max_pairs=200, file=None)"
+        },
+        "audit_overlap": {
+          "address": "workflow.audit",
+          "op": "overlap",
+          "mode": "scene",
+          "summary": "Detect triangle-pair intersections between parts and return overlap coverage details.",
+          "signature": "audit_overlap(a=None, b=None, file_a=None, file_b=None, objects_a=None, objects_b=None, limit=200, include_hidden=False, max_tris=None)",
+          "verdict": "audit_overlap",
+          "contract": true
+        },
+        "audit_interference": {
+          "address": "workflow.audit",
+          "op": "interference",
+          "mode": "scene",
+          "summary": "Estimate intersection volume between parts using Monte-Carlo ray parity and return supported/refuted/unresolved.",
+          "signature": "audit_interference(a=None, b=None, file_a=None, file_b=None, objects_a=None, objects_b=None, samples=200000, seed=0, limit=200, include_hidden=False, material_mm3=1.0, max_tris=None, rays=1)",
+          "verdict": "audit_interference",
+          "contract": true
+        }
+      }
+    },
+    "assembly": {
+      "description": "Read-only clearance and assembly-state checks on the saved scene. Mutating merge, fix and export operations are build-only.",
+      "ops": {
+        "clear_check": {
+          "address": "assembly.clearance",
+          "op": "check",
+          "mode": "scene",
+          "summary": "Evaluate explicit pairwise part clearances/interference against min_mm and allow_overlap rules.",
+          "signature": "clear_check(pairs=None, samples=1200, seed=0, include_hidden=True)",
+          "verdict": "clear_check",
+          "contract": true
+        },
+        "asm_scan": {
+          "address": "assembly.assembly",
+          "op": "scan",
+          "mode": "scene",
+          "summary": "Scan assembly gaps, contacts, floaters and contract relationships without changing the scene.",
+          "signature": "asm_scan(scope=None, objects=None, file=None, manifest=None, spec=None, limit=0, max_pairs=20000, depth_eps_mm=0.2, contact_eps_mm=0.3, report_gap_mm=5.0, summary_only=False, use_contract=True, floor_mm3=1.0, include_hidden=False, budget_ms=0)",
+          "verdict": "asm_scan",
+          "contract": true
+        },
+        "asm_gate": {
+          "address": "assembly.assembly",
+          "op": "gate",
+          "mode": "scene",
+          "summary": "Run the assembly gate and report pass/fail/degraded with export_allowed.",
+          "signature": "asm_gate(scope=None, objects=None, manifest=None, spec=None, require=None, summary_only=True, shots=False, strict=True, depth_eps_mm=0.2, contact_eps_mm=0.3, report_gap_mm=5.0, max_pairs=20000, tolerance_mm=0.5, include_hidden=False, use_contract=True, budget_ms=0)",
+          "verdict": "asm_gate",
+          "contract": true
+        }
+      }
+    },
+    "visual": {
+      "description": "Reference-versus-render visual diagnostics. These do not modify geometry; visualreport_report returns its own verdict while QC measurements are diagnostics only.",
+      "ops": {
+        "visualreport_report": {
+          "address": "render.visualreport",
+          "op": "report",
+          "mode": "empty",
+          "summary": "Build same-view visual QC with IoU/Dice, defect crops and a pass/fail/degraded verdict.",
+          "signature": "visualreport_report(ref=None, render=None, views=None, px_per_mm=None, targets=None, out_dir=None, max_defects=3, ref_box_px=None, render_box_px=None, label=None, iou_pass=0.95, iou_fail=0.85, max_missing_frac=0.02, max_extra_frac=0.02, save_images=True)",
+          "outputs": {
+            "out_dir": "dir"
+          },
+          "verdict": "visualreport",
+          "reviewContract": true,
+          "reviewArgs": ["px_per_mm", "targets", "max_defects", "ref_box_px", "render_box_px", "label", "iou_pass", "iou_fail", "max_missing_frac", "max_extra_frac", "save_images"]
+        },
+        "qc_compare": {
+          "address": "render.qc",
+          "op": "compare",
+          "mode": "empty",
+          "summary": "Auto-mask and align two images, then return IoU/Dice/profile diagnostics and comparison images.",
+          "signature": "qc_compare(ref_path, ref_box=None, render_path=None, label=\"qc\", out_dir=None, render_box=None, search=True, work=384, bins=24, sat=0.13, v=0.74, mask_mode=\"auto\", rotate=False)",
+          "outputs": {
+            "out_dir": "dir"
+          }
+        },
+        "qc_compare_basic": {
+          "address": "render.qc",
+          "op": "compare_basic",
+          "mode": "empty",
+          "summary": "Mask and compare two images without the automatic alignment search.",
+          "signature": "qc_compare_basic(ref_path, ref_box=None, render_path=None, label=\"qc\", sat=0.13, v=0.74, bins=24, out_dir=None, render_box=None, mode=\"align\")",
+          "outputs": {
+            "out_dir": "dir"
+          }
+        },
+        "qc_align_iou": {
+          "address": "render.qc",
+          "op": "align_iou",
+          "mode": "empty",
+          "summary": "Load two image files, auto-mask, align, and return the alignment IoU.",
+          "signature": "qc_align_iou_op(ref_path, ref_box=None, render_path=None, render_box=None, pad_frac=0.05)"
+        },
+        "qc_mask_sweep": {
+          "address": "render.qc",
+          "op": "mask_sweep",
+          "mode": "empty",
+          "summary": "Sweep mask thresholds on a reference/render pair to report IoU sensitivity and a recommended mask.",
+          "signature": "qc_mask_sweep(ref_path, ref_box=None, render_path=None, sats=(0.10, 0.13, 0.16), vs=(0.68, 0.74, 0.80), label=\"sweep\")"
+        },
+        "qc_robustness_check": {
+          "address": "render.qc",
+          "op": "robustness_check",
+          "mode": "empty",
+          "summary": "Shift and zoom a render mask to compare direct IoU against alignment-search IoU.",
+          "signature": "qc_robustness_check(ref_path, ref_box=None, render_path=None, dx=12, dy=-8, zoom=1.06, work=384)"
+        }
+      }
+    }
+  },
+  "denyArgs": [
+    "file",
+    "file_a",
+    "file_b",
+    "manifest"
+  ],
+  "buildOnly": {
+    "note": "Generating or modifying geometry, materials, rigs, renders and final exports is not available through this engine tool. Put those calls in build.py using ba_precision.api(...) or kit.api(...).",
+    "examples": [
+      "geometry.shapegen loft/revolve/regions/panels/fit and other geometry creation",
+      "geometry.surface construction, geometry.geo booleans, geometry.mesh_fix, geometry.sculpt, geometry.uv_tools",
+      "assembly.vehicle base/loft, assembly.human base/head, assembly.assembly merge/repair/export",
+      "render.material, render.view/render_guard, export.deliver, workflow.gate delivery and other scene-changing operations"
+    ]
+  }
+}

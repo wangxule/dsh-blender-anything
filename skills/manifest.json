@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "skills": [
+    {
+      "name": "blender-anything",
+      "dir": "blender-anything",
+      "enabled": true
+    },
+    {
+      "name": "blender-precision",
+      "dir": "blender-precision",
+      "enabled": true
+    },
+    {
+      "name": "blender-craft",
+      "dir": "blender-craft",
+      "enabled": true
+    },
+    {
+      "name": "blender-production",
+      "dir": "blender-production",
+      "enabled": false,
+      "pack": "full"
+    }
+  ]
+}

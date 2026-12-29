@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { normalizeConfig } from '../../src/config.js'
@@ -83,6 +84,30 @@ test('build and render validate qaStyle and lookdevHdri before requiring Blender
     () => renderAction({ rawProjectDir: dir, lookdevHdri: 'nope.hdr', config }),
     /lookdevHdri file not found/,
   )
+})
+
+test('refcam plans, invalid timeouts and unnamed directories fail before Blender starts', async () => {
+  const dir = await fixtureProject()
+  const missingBlender = path.join(dir, 'missing-blender')
+  const config = normalizeConfig({ blenderPath: missingBlender })
+  try {
+    await writeFile(path.join(dir, 'plan.json'), JSON.stringify({ title: 'No camera plan' }) + '\n')
+    await assert.rejects(
+      () => buildAction({ rawProjectDir: dir, autoRender: true, views: ['front', 'refcam'], config }),
+      /plan\.camera is missing/,
+    )
+    await assert.rejects(
+      () => renderAction({ rawProjectDir: dir, views: ['refcam'], config }),
+      /plan\.camera is missing/,
+    )
+    assert.equal(existsSync(path.join(dir, 'renders')), false, 'prevalidation must not create render directories')
+    for (const timeoutMs of [999, 3600001, 1500.5]) {
+      await assert.rejects(
+        () => buildAction({ rawProjectDir: dir, timeoutMs, config }),
+        /timeout_ms must be between 1000 and 3600000/,
+      )
+    }
+  } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
 test('compare resolves style-prefixed QA render names from latestBuild.renders', async () => {

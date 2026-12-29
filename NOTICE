@@ -5,38 +5,64 @@ This project is licensed under the MIT License; see LICENSE.
 
 Prior work and ideas
 ---------------------
-This project is original code, not a fork. Its design was informed by the following open-source projects; no source code from them is copied into this repository.
+This project contains original code and the clearly identified third-party source listed below. Its design was also informed by other open-source projects; unless a component is listed under Bundled third-party source, no source code from the projects in Prior work and ideas is copied into this repository.
 
-1. blender-anything
+Bundled third-party source
+--------------------------
+1. dsh_blender_runtime (from dsh-blender-plugin 3.1.0-alpha.2.1)
+   Repository: https://github.com/sixtysevenlf/dsh-blender-plugin
+   License: BSD-3-Clause (Copyright (c) 2026, sixtyseven67)
+   Included: the Python runtime under blender/python/dsh_blender_runtime, copied unmodified to vendor/python/dsh_blender_runtime. The bundled license text is vendor/licenses/dsh-blender-plugin.LICENSE; version, file list, hashes and modification status are recorded in vendor/VENDOR.json.
+   Not included: the GPL-3.0-or-later Blender addon under blender/addon, bytecode caches, and the rest of the upstream package.
+   Manifest/digest normalization (1.0.0): vendor/VENDOR.json is ordered by Unicode code point and the current treeDigest is sha256:b1f1023d47fdd4ec55d216e38e2d476c4f90f3e1b8a88180ea2f85e20fc2de26 (186 files); VENDOR.json hashes to ee44f4c119ccd612dff654894f65a605b677aa0560eb8df98c41632fb0168d55. Earlier 0.8.0 documentation recorded sha256:e49604308baf0e437b32f25458578d5a4ff063d147f3f876cc9c1599fdf05a2d under the previous ordering; the bundled source files themselves are unchanged.
+   Optional shared runtime: when BLENDER_ANYTHING_ENGINE_RUNTIME points at an operator-installed dsh_blender_runtime tree, that copy is not bundled by this project; the plugin records its source digest and license:null (no license asserted for an unverified shared tree) and does not relicense it. The vendored copy above remains BSD-3-Clause.
+
+2. blender-precision (adapted from the blender-modeling skill in dsh-blender-plugin 3.1.0-alpha.2.1)
+   Upstream repository: https://github.com/sixtysevenlf/dsh-blender-plugin
+   Upstream skill: skills/blender-modeling (3.1.0-alpha.2.1 snapshot; MIT, Copyright (c) 2026 sixtyseven67). The upstream skill itself derives from RobLe3/cc-blender-skill (MIT) and arjun988/blender-skills (MIT).
+   License: MIT; the upstream MIT license text is retained at skills/blender-precision/LICENSE, and provenance is recorded in skills/blender-precision/NOTICE.md.
+   Included and modified: skills/blender-precision/, a derivative rewritten for this plugin's headless five-tool workflow. Major changes: renamed and rewritten as blender-precision; mapped to blender_anything_ingest/plan/engine/run/review and build.py ba_precision or dsh_blender_runtime.kernel kit entry; added 2D calibration/measurement, plan.contract, evidence-lock, blind-critic control-pair/health and cross-round ledger methods; removed interactive GUI/plugin-operator instructions; kept selected formulas, thresholds and helper scripts copied from the MIT upstream skill. Upstream LICENSE and NOTICE are retained. No GPL addon or other GPL code is copied into this skill.
+
+3. blender-anything
    Repository: https://github.com/TiElixir/blender-anything
    License: MIT (Copyright (c) 2026 BLENDER-ANYTHING contributors)
    Ideas adopted: the reference-first workflow; measured / estimated / guessed evidence grading; video frames and contact sheets as reading aids; a build-render-compare loop against the references; and a delivery report that states what is uncertain.
 
-2. dsh-blender-plugin
+4. dsh-blender-plugin
    Repository: https://github.com/sixtysevenlf/dsh-blender-plugin
    License: BSD-3-Clause (Copyright (c) 2026, sixtyseven67)
    Ideas adopted: DSH bundle and bundled-skill integration patterns; tool design conventions for DSH 0.3; and the separation between low-level Blender operations and a higher-level workflow.
-   dsh-blender-plugin is a complementary, optional GUI-oriented Blender bridge. This project does not bundle, depend on, or include its code.
+   Its Python runtime is reused as the bundled source component identified above, and its MIT-licensed blender-modeling skill is the source of the adapted blender-precision skill. The GPL-3.0-or-later Blender addon is not bundled, and this project does not depend on the GUI bridge at runtime.
 
-3. dsh-blender-studio
+5. dsh-blender-studio
    Repository: https://github.com/STARDUSTLC666/dsh-blender-studio
    License: MIT (Copyright (c) 2026 stardustlc)
    Ideas adopted: a compact project timeline/journal; reproducible build-script snapshots with hashes; deterministic acceptance presets and conservative quality warnings. No source code or assets from dsh-blender-studio are copied; this project's implementation is original and does not include its UI, bridge, templates or exemplars.
 
-4. EL4CTEO/blender-skills
+6. EL4CTEO/blender-skills
    Repository: https://github.com/EL4CTEO/blender-skills
    License: MIT
    Ideas adopted: the Mesh QA defect categories (non-manifold and boundary edges, degenerate faces, loose vertices, negative scale, material slots, inward normals), the idea of optional GLB re-import checks and the use of three-point area-light lookdev lighting for preview renders. No source code is copied; this project's bmesh audit, plan reconciliation, lookdev rig and GLB handling are original implementations.
 
-5. achimala/dream-loop
+7. achimala/dream-loop
    Repository: https://github.com/achimala/dream-loop
    License: MIT
    Ideas adopted: the independent-critic discipline and stopping/iteration-loop framing behind the P0–P3 iteration ledger and stop advice. No source code is copied.
 
-6. wrong-nebula/sculta
+8. wrong-nebula/sculta
    Repository: https://github.com/wrong-nebula/sculta
    License: GPL-3.0-or-later
    Relationship: optional external CLI backend, not a dependency. Users may install Sculta separately and invoke it through blender_anything_run action=sculta. No Sculta source code, library, WASM or skill text is bundled or copied into this repository; the plugin only calls the user-installed CLI through argv. Sculta is not required for any default feature.
+
+Original bundled skills (first-party, MIT)
+------------------------------------------
+9. blender-craft
+   Location: skills/blender-craft/ (SKILL.md, references/form-and-proportion.md, surface-and-material.md, lighting-and-presentation.md, review-iteration.md).
+   License: MIT (project root LICENSE). This is an original craft guide written for this project's five-tool and headless build.py workflow; no GPL or unlicensed upstream skill text, scripts, tables or assets were copied, adapted or translated. See skills/blender-craft/NOTICE.md for the scope and limits of its guidance.
+
+10. blender-production
+   Location: skills/blender-production/ (SKILL.md, references/render-and-materials.md, export-and-readback.md, handoff-and-team.md).
+   License: MIT (project root LICENSE). This is an original production/delivery guide written for this project; it is loaded only when the optional full skill pack is enabled (BLENDER_ANYTHING_SKILL_PACK=full). No GPL or unlicensed upstream skill text, scripts, tables or assets were copied, adapted or translated. See skills/blender-production/NOTICE.md for the scope and limits of its guidance.
 
 Blender is a trademark of the Blender Foundation. This project is not affiliated with or endorsed by the Blender Foundation.
 

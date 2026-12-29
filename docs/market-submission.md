@@ -4,11 +4,15 @@
 >
 > 范围：只说明怎样让 dsh-blender-anything 被收录、怎样在 dsh-market 与 DSH 插件页上正确展示；不修改任何外部仓库。
 >
-> **发布状态（最近更新：2026-12-18 13:00 +08:00）**：GitHub 仓库已 public 并推送 `main`（HEAD `4f5a2bb`；阅读时以 GitHub 最新为准），topics、Release v0.1.0、tarball、README/locale/screenshots/验证记录均已发布。**已向 awesome-dsh-plugin 提交 PR [#24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)**（fork 分支 `wangxule:add-dsh-blender-anything`，单文件 commit `cbd7fde`）。仓库创建于 2026-12-18 04:34:27 UTC，提交时不足 1 天，因此 Submission gate 的年龄检查需要等到 2026-12-19 04:34:27 UTC（12:34:27 +08:00）之后自动重跑；PR 正文已如实注明。详见 §6–§8。
+> **历史发布状态（截至 2026-12-18 13:00 +08:00，保留原记录）**：GitHub 仓库已 public 并推送 `main`（HEAD `4f5a2bb`；阅读时以 GitHub 最新为准），topics、Release v0.1.0、tarball、README/locale/screenshots/验证记录均已发布。**已向 awesome-dsh-plugin 提交 PR [#24208](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208)**（fork 分支 `wangxule:add-dsh-blender-anything`，单文件 commit `cbd7fde`）。仓库创建于 2026-12-18 04:34:27 UTC，提交时不足 1 天，因此 Submission gate 的年龄检查需要等到 2026-12-19 04:34:27 UTC（12:34:27 +08:00）之后自动重跑；PR 正文已如实注明。详见 §6–§8。以下 §1–§8 的日期、Release、tarball 与 PR 记录均为历史事实，本次不重写。
+>
+> **当前工作树状态（2026-12-29，1.0.0 — 本地工作树，未发布）**：`package.json` / `package-lock.json` 版本为 **1.0.0**；v0.9 与 v1.0 合并交付（**不存在 0.9.0 发布**，v0.9 功能计入 1.0.0）。产品表面为 **五个工具**（`ingest` / `plan` / `engine` / `run` / `review`）、**三个默认随包技能**（`blender-anything` 核心 + `blender-precision` 精度方法 + `blender-craft` 原创手艺）以及内嵌 BSD-3 精度运行时（186 文件、**39 个只读操作**，新增 `reference.planar_pose`）；设置 `BLENDER_ANYTHING_SKILL_PACK=full` 额外加载 `blender-production`；设置 `BLENDER_ANYTHING_ENGINE_RUNTIME` 可选用共享运行时。1.0.0 新增部件坐标系 OBB（`builtDimensionsMode`）、评审阶段 `visualreport_report` 契约门与回执绑定、`review action=handoff` 团队交接、平面相机位姿与 `npm run benchmark` 已知真值基准。审查修复后的最终实测：Node **227 tests / 41 files（225 pass，2 个可选 live-Sculta skipped，0 fail）**、Python **132 tests OK（skipped=16，含 24 个相机位姿测试与 3 个本地量测测试）**、`PRECISION_E2E_PASS`（含评审阶段门、handoff、篡改评审回执阻断）、`E2E PASS`、`BENCHMARK_PASS`（新增公开相机门禁：单应 RMS ≤ 0.01 px、位置 ≤ 0.001 m、旋转 ≤ 0.001，步骤计时已填充）、`npm run validate` **128 passed**；vendor 摘要规范化为 `b1f102…`（`VENDOR.json` SHA-256 `ee44f4c1…`）；共享运行时 `license:null`、相对 env 按仓库根解析；`doctor` 当前检查 7 个随包脚本；`denyArgs` 含 `manifest`；OBB 精确匹配名称/有限 rotation；`suggestedPlanCamera` 在仅 `focal_px` 时不含毫米字段（需换算）。当前 DSH profile 在审查修复前重载过：live 技能目录出现三个默认技能（`full` 加载 production），live `engine catalog`（**39 op/六族**，`reference` 10 个含 `planar_pose`）与 `run doctor`（required `precisionEngine=ok`，当时显示 5 个脚本检查）通过；修复后未重载，未在 live DSH 重跑完整 `plan→build→compare→export` 链路，未做外部目录/集成验证。共享运行时完整 E2E（`vendor/python`）在审查修复前通过，修复后由 `runtime-shared` 单元测试覆盖、未重跑全链路。**本版本尚未 push、提交 git、打 tag、制作 tarball、发布 npm，也未更新 awesome-dsh-plugin PR #24208**；最新公开 Release 仍是 **v0.7.1**。因此 `market/awesome-dsh-plugin-entry.yml` 的 `description` 已更新为 1.0.0 产品面，**`tarball:` 仍移除**，避免把 0.7.1 资产当作 1.0.0 安装包；等 1.0.0 Release 资产真正存在后再按 §5.4 钉回。该 entry 只是本地草稿，未提交到任何外部仓库。详见文末“1.0.0 更新”（审查修复前快照）与“1.0.0 审查修复更新”。
 
 **一句话**：向 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 提一个只新增 `data/plugins/wangxule__dsh-blender-anything.yml` 的 PR（内容＝本仓库 [`market/awesome-dsh-plugin-entry.yml`](../market/awesome-dsh-plugin-entry.yml)）。合并后 dsh-market 自动读取同一份目录，**不要**向 dsh-market 提插件条目。
 
-## 0. 一页结论
+## 0. 历史一页结论（截至 2026-12-18）
+
+> 本节及 §1–§8 是 2026-12-18 的投稿/发布快照，日期与事实保持不变；0.8.0 与 1.0.0 的更新见上文“当前工作树状态”与文末“0.8.0 更新”“1.0.0 更新”“1.0.0 审查修复更新”（0.8.0 与初始 1.0.0 段落保留为历史）。
 
 | 项 | 结论 |
 |---|---|
@@ -103,7 +107,9 @@ CI 通过只是**前置条件**，不是决定（contributing 原话：a green C
 
 参考数量（同快照 README 行数）：`tools` 2383、`skill` 590、`workflow` 1055、`vision` 273、`ui` 3231。数量只是背景，不是选择依据。
 
-### 4.2 现有 Blender 相关条目（README 全文检索 `/blender/i`，17 条）
+### 4.2 现有 Blender 相关条目（2026-12-18 快照：README 全文检索 `/blender/i`，17 条）
+
+> 表内“4 个工具”等是 2026-12-18 快照时的产品事实；该快照为 0.8.0 时期，当前 1.0.0 为五工具 + 三默认技能（`full` 包四技能）+ 内嵌/可选共享运行时，见文档顶部“当前工作树状态”与 §4.3。
 
 | 条目 | 分类 | 做什么 | 与我们的关系 |
 |---|---|---|---|
@@ -129,15 +135,19 @@ CI 通过只是**前置条件**，不是决定（contributing 原话：a green C
 
 2026-12-18 的检索没有发现 `dsh-blender-anything` 的已有条目；GitHub 搜索 `dsh-blender-anything` 也为 0。
 
-### 4.3 建议在 PR 正文写清的差异（英文，可直接改写）
+### 4.3 当前产品差异说明（1.0.0 草稿，尚未提交或更新到 PR）
+
+> 下面文案对应 1.0.0 本地工作树；历史 PR #24208 的正文是更早版本，未因 0.8.0/1.0.0 更新。等 1.0.0 真正发布并产生 tarball 后，再更新 entry/PR 与本节；0.8.0 的发布更新记录保留在文末历史段。
 
 ```text
-Add wangxule/dsh-blender-anything — reference-driven Blender modeling for DSH.
+Add wangxule/dsh-blender-anything — evidence-first, contract-verifiable high-precision modeling for DSH.
 
-It is a narrow four-tool workflow around evidence: ingest turns videos and high-resolution stills into labelled contact sheets and detail crops; plan saves a confidence-graded evidence ledger; run executes a reproducible headless build.py and exports .blend/.glb with a report; review makes reference/render comparison sheets and checks the evidence state. A bundled blender-anything skill carries the workflow. No camera solving, no GUI addon or bridge.
+It is a five-tool workflow around evidence: ingest turns videos and high-resolution stills into labelled contact sheets and detail crops; plan calibrates and measures 2D reference distances, records confidence and declares an optional plan.contract; engine exposes 39 read-only reference/planning/fit/audit/assembly/visual operations from a bundled BSD-3 precision runtime (or an opt-in shared runtime selected by BLENDER_ANYTHING_ENGINE_RUNTIME) and records receipts; run executes a reproducible headless build.py, seals an evidence lock around the plan, references, inputs, script, scene, renders, engine receipts and selected runtime, and enforces the contract before writing deliverables (strict failure = CONTRACT_NOT_MET, no files written/overwritten); review binds comparison pairs to the current lock, runs declared review-stage checks, evaluates the contract in status, records a cross-round P0–P3 defect registry, supports blind review with hidden control pairs, provenance health and independent-session declarations, and writes numbered hashed team handoff snapshots. 1.0.0 adds part-frame OBB built dimensions (builtDimensionsMode auto/oriented/world; not minimum-volume), review-stage visualreport_report gates with hash-bound receipts, reference.planar_pose (bounded single-view planar homography/pose; never writes plan.camera; no lens distortion or multi-view SfM), and npm run benchmark known-truth checks. Three default bundled skills carry the method: blender-anything (core workflow), blender-precision (adapted from the MIT-licensed upstream blender-modeling skill) and blender-craft (original craft guidance); setting BLENDER_ANYTHING_SKILL_PACK=full adds the original blender-production delivery skill. The vendored runtime is Python-only BSD-3-Clause; the upstream GPL Blender addon is not bundled. No multi-view SfM, no GUI addon or bridge; optional external Sculta remains user-installed GPL and is never bundled.
 
-Nearest existing entries: CheshireJCat/blender is a broad Blender production suite (30 skills, 13 tools, 26 helpers); pearjelly/deep-blend is an editable recipe/revision workbench; sixtysevenlf/dsh-blender-plugin is a GUI-first direct Blender bridge; STARDUSTLC666/dsh-blender-studio is a rendering workbench. This is a smaller loop that starts from reference media, records what is measured vs estimated vs guessed, and compares renders against the same references.
+Nearest existing entries: CheshireJCat/blender is a broad Blender production suite (30 skills, 13 tools, 26 helpers); pearjelly/deep-blend is an editable recipe/revision workbench; sixtysevenlf/dsh-blender-plugin is a GUI-first direct Blender bridge; STARDUSTLC666/dsh-blender-studio is a rendering workbench. This project stays a smaller evidence-first loop: it starts from reference media, records measured vs estimated vs guessed items, seals what the build used, and treats the declared plan contract as an acceptance gate rather than a quality score.
 ```
+
+> 提交口径注意：当前只有本地工作树与验证记录；没有 1.0.0 Release/tarball、没有 npm 包、没有 git 提交/tag、没有更新后的 PR、也没有完成外部集成验证。不要在 PR 中声称这些已发生；待发布后再把 `tarball:` 与验证数字补上。
 
 ## 5. 展示层与安装体验（推荐，不是收录硬门槛）
 
@@ -207,13 +217,13 @@ tarball: https://github.com/wangxule/dsh-blender-anything/releases/download/v0.1
 ### 5.5 其它仓库卫生
 
 - `dsh-plugin` topic（必需）已加；topics 共 7 个：`dsh-plugin`、`blender`、`deepseek-harness`、`ai-agent`、`3d-modeling`、`image-to-3d`、`video-to-3d`。License 可见（本仓库 MIT）。
-- README.md 是评审第一入口：写清安装命令、依赖要求（Blender 5.2 / Python 3.10+ / Pillow / NumPy / OpenCV for video）、四个工具、`blender-anything` skill、限制（不做相机求解、非摄影测量、无 GUI 桥接）。**README.md / README.zh.md 已存在并已 push**（13,529 / 12,668 字节）。
+- README.md 是评审第一入口：写清安装命令、依赖要求（Blender 5.2–5.3 / Python 3.10+ / Pillow / NumPy / OpenCV for video）、四个工具、`blender-anything` skill、限制（不做相机求解、非摄影测量、无 GUI 桥接）。**README.md / README.zh.md 已存在并已 push**（13,529 / 12,668 字节）。
 - `package.json` 的 `files` 列了 `README.md`、`README.zh.md`、`CHANGELOG.md`、`SECURITY.md`、`CONTRIBUTING.md`、`CODE_OF_CONDUCT.md`、`screenshots.json` 等；这些现在都已存在。
 - 验证记录：`docs/verification.md`（`0.1.0`）：`npm test` 18 个 Node + 32 个 Python 测试 PASS；`npm run validate` 127 passed / 0 failed；`npm run test:e2e` PASS；已安装 DSH 会话内四工具、skill 与 `doctor` 实测 PASS。
 - `engines.dsh` 现在是 `>=0.3.0-rc.3 <0.4.0-0`，能匹配本机 DSH 0.3.0-rc.3（`engines.dsh` 存在时它单独决定兼容性）。官方 `@deepseek-ai/*` 用 `peerDependencies`，符合 contributing 的推荐；peer range 必须带可匹配 running 的 prerelease 分支（contributing 的警告），不要随便改成 `>=0.0.1-rc.1 <0.2.0` 这种宽范围。
 - 不要提交 `node_modules/`、`.test-tmp/`、`examples/**/work/` 等；`.gitignore` 已覆盖，但注意 `examples/**/truth/` 不被忽略（示例真值可以保留）。
 
-## 6. 当前状态（2026-12-18 12:49 +08:00 更新：已发布，只等满 1 天）
+## 6. 历史状态（2026-12-18 12:49 +08:00 更新：当时已发布，只等满 1 天）
 
 上一版（12:23 快照）列出的缺口已全部关闭。以下状态以 GitHub API、`git ls-remote` 与本地文件复核为准：
 
@@ -433,3 +443,34 @@ gh pr create --repo awesome-dsh-plugin/awesome-dsh-plugin \
 - PR fork 分支更新：entry commit **435b587dfdcf8997ebc6a692f811da743bbe95a9**（→ v0.7.1），PR 正文更新，最新评论 <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24208#issuecomment-7838072335>；PR 仍 open / mergeable，未合并 / 未上架。
 - 修复：doctor Sculta probe 不再用不存在的 project_dir 当 cwd；abort 抛 signal.reason；Windows npm extensionless shim/.cmd PATH 发现给可操作诊断；失败结果补 durationMs；执行冻结快照并按快照哈希；publish 中途失败回滚；两个点开头文件名误拒；optional smoke 校验 PNG/SVG；文档校正与独立重写示例 fixture。
 - 验证：Node **92 tests / 25 files**（90 pass，2 live skip；有 SCULTA_PATH 时 live 2/2）；Python 105；validate 128；E2E PASS；GitHub Actions run [50278698986](https://github.com/wangxule/dsh-blender-anything/actions/runs/50278698986) Ubuntu + Windows 通过。
+
+---
+
+## 0.8.0 更新（2026-12-29，本地工作树 — 未发布）
+
+- **版本与产品面：** `package.json` 已升为 **0.8.0**；当前是 **五个工具**（`ingest` / `plan` / `engine` / `run` / `review`）、**两个随包技能**（`blender-anything` + `blender-precision`）与内嵌 BSD-3 精度运行时（186 文件，38 个只读操作）。新增 `plan.contract`、`evidence/lock.json`、严格/建议导出语义、盲评隐藏控制对/健康/绑定、schemaVersion 2 跨轮缺陷注册表、`parts[].objects`、`buildInputs`、带 `part`+`dimension` 的量测、自动 build `audit_measure`/契约 `engineChecks`、`doctor` 必需 `precisionEngine` 检查；文档、locale、NOTICE、CHANGELOG 与精度技能同步更新。
+- **DSH 与标定：** DSH 兼容范围从 `>=0.3.0-rc.3 <0.4.0-0` 放宽到 `>=0.3.0-rc.3 <0.5.0-0`（`engines.dsh` 与可选 `@deepseek-ai/dsh-tools` peer 同步），已在 **DSH 0.4.0-rc.1** 下重新启用验证（该次为四工具快照，历史记录见上）；新增 `blender_anything_plan` 的 `action=calibrate` / `action=measure`（参考平面 2D 标定量测，非相机求解）。
+- **entry/PR 状态：** `market/awesome-dsh-plugin-entry.yml` 的 `description.en/zh` 已更新到 0.8.0、五工具、内嵌引擎与双技能，并注明本地工作树/未发布；为避免把 0.7.1 安装包冒充 0.8.0，`tarball:` 在 0.8.0 Release 资产真实存在前暂移除。历史发布记录（v0.1.0–v0.7.1、PR #24208 的既有 commit/评论/tarball 记录）保留在上面，未改写。
+- **本工作树验证：** `node scripts/vendor_engine.mjs --check` → 186 文件/treeDigest 通过；engine smoke `ok:true`；DSH 当前 0.4.0-rc.1 profile 已重载，live 目录出现五工具与双技能；首轮 `engine catalog` 的共享输出 schema 缺陷（`engine` 被声明为 string）已用专用 `ENGINE_RESULT_SCHEMA` 修复并重载，随后 live `engine catalog`（38 op/六族）与 `run doctor`（required `precisionEngine=ok`、5 个脚本检查）成功（其他 live 流程未重新 live 调用）；Node **187 tests / 34 files — 185 pass, 2 optional live-Sculta skipped, 0 fail**（含两个 `ENGINE_RESULT_SCHEMA` 回归用例：schema 声明检查 + 实际执行 `catalog`/`help` 并用小校验器验证）；Python **105 tests OK (skipped=16)**；`npm run test:e2e:precision` → `PRECISION_E2E_PASS`（五工具 + 真实 engine call + 七类显式契约 + 隐式 evidenceCurrent + 严格导出阻断/不覆盖 + 输入篡改 stale）；`npm run test:e2e` → `E2E PASS`；`npm run validate` → 128 passed。详见 `docs/verification.md` 的 0.8.0 addendum 与 `docs/testing.md`。
+- **尚未发生：** 未 push、未打 v0.8.0 tag、未制作或上传 0.8.0 tarball、未发布 npm、未更新 awesome-dsh-plugin PR #24208、未重新执行外部集成/上架验证。最新公开 Release 仍是 v0.7.1。v0.9（`blender-craft` 技能、评审阶段契约检查、有向包围盒、团队交接）与 v1.0（共享运行时、相机求解/基准、可选完整技能包）只是计划，当前未实现。
+
+---
+
+## 1.0.0 更新（2026-12-29，本地工作树 — 未发布；初始快照，审查修复前）
+
+> 本节是审查修复前的初始 1.0.0 快照（205/203 Node、129 Python、`e496…` 摘要、共享 `BSD-3` 等）；最终口径见下一节“1.0.0 审查修复更新”。
+
+- **版本与产品面：** `package.json` / `package-lock.json` 为 **1.0.0**；v0.9 与 v1.0 合并交付（**不存在 0.9.0 发布**，v0.9 功能计入 1.0.0）。仍是 **五个工具**（`ingest` / `plan` / `engine` / `run` / `review`）和内嵌 BSD-3 精度运行时（186 文件）；engine 增至 **39 个只读操作**（`reference` 10 个，新增 `reference.planar_pose`）。默认技能变为 **三个**（`blender-anything` / `blender-precision` / `blender-craft`），设置 `BLENDER_ANYTHING_SKILL_PACK=full` 后加载第四个 `blender-production`（rank 604）。
+- **新增能力：** 部件坐标系 OBB（`plan.contract.builtDimensionsMode = auto|oriented|world`，`local.metrics.oriented_extents` 与 `audit_measure` 同回执；旧 0.8 回执无 `oriented` 槽位时 auto 回退世界 AABB 并告警、显式 oriented 仍失败）；评审阶段契约检查（`engineChecks[]` 的 `stage:"build"|"review"` 与 1 起始 `pair`，目前仅 `visualreport_report`，`compare` 运行并写 `reviews/engine/` 回执、绑定 `latestReview`/critic binding，严格导出校验并拦截篡改评审回执）；团队交接（`review action=handoff` 写 `reviews/handoffs/handoff-NN.json`/`.md`，点时刻快照、不改证据）；共享运行时（`BLENDER_ANYTHING_ENGINE_RUNTIME`，`source:"shared"`、绝对路径、源文件 `treeDigest`、`kernelVersion`、BSD-3、`manifestSha256:null`，`doctor`/证据锁校验；默认仍 vendored）；平面相机位姿（`reference.planar_pose`，单视图 `Z=0` 平面单应+有界 LM 细化，完整内参下 OpenCV 约定位姿，`suggestedPlanCamera` 为 estimated 且不写 `plan.json`；非多视 SfM、不含畸变标定）；已知真值基准（`npm run benchmark`，旋转立方体 OBB 与世界 AABB 对比 + 合成平面相机；只写 `.tmp/benchmark/`）。
+- **entry/PR 状态：** `market/awesome-dsh-plugin-entry.yml` 的 `description.en/zh` 更新到 1.0.0、39 操作、三默认技能 + 可选 full pack 与上述新能力，并注明本地工作树/未发布。**未添加 tarball 字段**：最新公开 Release 仍是 v0.7.1，不把旧安装包冒充 1.0.0；历史发布记录（v0.1.0–v0.7.1、PR #24208 的既有 commit/评论/tarball 记录）保留在上面，未改写。
+- **本工作树验证：** Node **205 tests / 39 files — 203 pass，2 个可选 live-Sculta skipped，0 fail**；Python **129 tests OK (skipped=16，均为 ffmpeg/ffprobe)**，其中 `tests/python/test_camera_pose.py` 24 tests；`npm run test:e2e:precision` → **`PRECISION_E2E_PASS`**（五工具 + 真实 engine call + 七类显式契约 + 隐式 evidenceCurrent + 评审阶段 visualreport 门 + **handoff 快照** + 严格导出阻断/不覆盖 + 构建输入篡改 stale + **评审回执篡改阻断且不覆盖 manifest**）；以 `BLENDER_ANYTHING_ENGINE_RUNTIME=vendor/python` 重跑 precision E2E 也 **`PRECISION_E2E_PASS`**；`npm run test:e2e` → **`E2E PASS`**（台灯主流程无回归）；`npm run benchmark` → **`BENCHMARK_PASS`**（世界 AABB 误差 x=+43.923/y=+43.923/z=0 mm；part-frame OBB 误差 0/0/0 mm；严格契约与评审阶段门通过；合成相机单应 RMS ≈9.57e-14 px、位置误差 ≈2.05e-15 m、旋转最大误差 ≈2.95e-15）；`npm run validate` → **128 passed, 0 failed**；vendor check **VENDOR OK 186 files**、treeDigest `e496…`；`git diff --check` 干净、无字节码、`npm pack --dry-run` 含 vendor/技能且无 `.pyc`/`__pycache__`。live DSH：profile 已重载，live 技能目录显示三个默认技能（`full` 加载 production），live `blender_anything_engine action=catalog` 成功返回 **39 操作/六族**（`reference` 10 个含 `planar_pose`），live `blender_anything_run action=doctor` 成功（required `precisionEngine=ok`、五个脚本检查）；**未在 live DSH 跑完整 plan→build→compare→export 链路**（由五工具 harness + 真实 Blender E2E 覆盖），未做外部目录/集成验证。详见 `docs/verification.md` 的 1.0.0 addendum、`docs/testing.md` 与 `docs/v0.9-v1.0-plan.md`。
+- **尚未发生：** 未 push、未打 v1.0.0 tag、未制作或上传 1.0.0 tarball、未发布 npm、未提交 git、未更新 awesome-dsh-plugin PR #24208、未重新执行外部集成/上架验证。最新公开 Release 仍是 v0.7.1。0.8.0 更新段落中“v0.9/v1.0 只是计划”的描述属于当时历史；v0.9 与 v1.0 已在 1.0.0 工作树实现（v0.9 功能计入 1.0.0，无 0.9.0 发布）。
+---
+
+## 1.0.0 审查修复更新（2026-12-29，仍为本地工作树 — 未发布）
+
+- **版本不变：** 仍为 **1.0.0**；未提交 git、未打 tag、未制作 tarball、未发布 npm、未更新 awesome-dsh-plugin PR #24208；最新公开 Release 仍是 v0.7.1。
+- **审查修复要点：** `vendor/VENDOR.json` 与运行时摘要改为按 Unicode 码点排序（当前 treeDigest `sha256:b1f1023d47fdd4ec55d216e38e2d476c4f90f3e1b8a88180ea2f85e20fc2de26`，186 文件；`VENDOR.json` SHA-256 `ee44f4c119ccd612dff654894f65a605b677aa0560eb8df98c41632fb0168d55`；旧 `e496…` 为历史）；共享运行时 `license:null`、相对 env 按仓库根解析、原地变化重算出处；`doctor` 检查 **7 个**随包脚本并标注共享失败；`denyArgs` 含 `manifest`（契约 build/review 检查递归拒绝）；`requiredReferences`/`minComparePairs` 由 review、critic 与 review-stage 检查执行（无执行者时 warning）；`ledger` 要求最新轮次等于当前 build；`buildInputs`/`reconstruction.files` 拒绝盘符相对路径、UNC/前导反斜杠与 `..`；`imageOverview` 别名 + derived 路径进入 `pairRefs.referenceIds`；advisory 契约失败时 status 的 `contract` 清单项 ok、`readyForExport` 可为 true、summary 写 `plan contract not met (advisory)`，但 `contract.ok=false` 且不阻断导出；legacy `reviewAfterBuild` 忽略 gallery compare、跨 build 的 review 判 stale；构建脚本按 `latestBuild.script` 跟踪；handoff 产物含真实构建脚本哈希并保留 `__proto__` 等 owner key；OBB 保留原始空白/精确名称、rotation 须 3 个有限数；仅 `focal_px` 的 `suggestedPlanCamera` 不含毫米字段、需换算或传毫米三件套；`refcam` 缺相机在 Blender 启动前拒绝、`build.timeout_ms` 为 1000–3600000 整数；engine `call` 内联 Result（6000 字符截断）、顶层 `help` 显示 usage/族计数/denyArgs/buildOnly、空目录失败调用不创建 `project.json`；benchmark 新增公开相机门禁与步骤计时。
+- **最终验证：** Node **227 tests / 41 files — 225 pass，2 个可选 live-Sculta skipped，0 fail**；Python **132 tests OK（skipped=16；24 相机 + 3 本地量测）**；`PRECISION_E2E_PASS`、`E2E PASS`、`BENCHMARK_PASS`（相机门禁 pass，13 步 / 7846 ms；已知真值数值不变：AABB +43.923/+43.923/0 mm、OBB 0/0/0、RMS 9.568173158301911e-14 px、位置误差 2.0498542813631327e-15 m、旋转误差 2.9525623527184415e-15）、`npm run validate` **128 passed**。共享运行时完整 E2E 与 live DSH 重载未在审查修复后重跑（分别由更新后的单元测试与修复前 live 记录覆盖）。
+- **entry 状态：** `market/awesome-dsh-plugin-entry.yml` 的 `description.en/zh` 已同步到审查修复后的 1.0.0 口径（227/41、132、相机门禁、共享 `license:null`、七脚本、`manifest` 拒绝等），仍不添加 `tarball:`，并注明本地工作树/未发布。
+- **详见：** `CHANGELOG.md` 的 1.0.0 review-fixes 小节、`docs/verification.md` 的 1.0.0 review-fixes addendum、`docs/testing.md` 与 `docs/v0.9-v1.0-plan.md`。

@@ -19,6 +19,9 @@ export function projectPaths(projectDir) {
     reviewsDir: path.join(projectDir, 'reviews'),
     deliverablesDir: path.join(projectDir, 'deliverables'),
     runsDir: path.join(projectDir, 'runs'),
+    evidenceDir: path.join(projectDir, 'evidence'),
+    engineEvidenceDir: path.join(projectDir, 'evidence', 'engine'),
+    lockJson: path.join(projectDir, 'evidence', 'lock.json'),
   }
 }
 

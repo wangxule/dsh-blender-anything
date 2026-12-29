@@ -47,7 +47,7 @@ async function main() {
   assert.equal(doctor.ok, true, 'doctor failed; install Blender/Python or set BLENDER_PATH/PYTHON: ' + doctor.summary)
   assert.equal(doctor.canIngestVideo, true, 'install ffmpeg (preferred) or OpenCV for the video part of this example')
   assert.ok(['ffmpeg', 'opencv'].includes(doctor.video?.effective), 'doctor must report the effective video backend')
-  assert.equal(doctor.runtime.blenderVersion.startsWith('5.2'), true, 'expected Blender 5.2.x for this validation run; got ' + doctor.runtime.blenderVersion)
+  assert.match(doctor.runtime.blenderVersion, /^5\.(?:2|3)\./, 'expected a tested Blender 5.2.x/5.3.x for this validation run; got ' + doctor.runtime.blenderVersion)
   assert.equal(typeof doctor.sculta?.available, 'boolean', 'doctor must expose optional Sculta availability')
   const scultaCheck = doctor.checks.find((check) => check.name === 'sculta')
   assert.equal(scultaCheck?.required, false, 'Sculta check must be optional')

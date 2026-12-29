@@ -76,7 +76,7 @@ Unreal Engine notes that measured non-metal base colour is the colour seen throu
 | Acrylic / PMMA | 1.0, 1.0, 1.0 | 1.0 | 0.00-0.10 | 1.49 | |
 | Car clearcoat | paint colour | 0.0 | base 0.30-0.50 | 1.5 | Coat Weight 1.0, Coat Roughness 0.03 |
 
-Emission uses the same colour rule: **Emission Color** is linear RGB (the colour picker shows sRGB, the socket holds linear) and **Emission Strength** is a linear multiplier whose Blender 5.2 default is 0.0, so emission is off until you set it. Emission lights nothing by itself unless EEVEE's settings and a light object cooperate; add a real LIGHT if the part must illuminate the surroundings. The QA renders add no bloom, so a small emissive part looks like a flat bright patch.
+Emission uses the same colour rule: **Emission Color** is linear RGB (the colour picker shows sRGB, the socket holds linear) and **Emission Strength** is a linear multiplier whose Blender 5.2/5.3 default is 0.0, so emission is off until you set it. Emission lights nothing by itself unless EEVEE's settings and a light object cooperate; add a real LIGHT if the part must illuminate the surroundings. The QA renders add no bloom, so a small emissive part looks like a flat bright patch.
 
 | Use | Emission Color (sRGB) | Emission Strength | Notes |
 |---|---|---|---|
@@ -127,7 +127,7 @@ Poly Haven (https://polyhaven.com/, CC0) is the suggested source: download an HD
 
 * Unreal Engine - Physically Based Materials: https://dev.epicgames.com/documentation/en-us/unreal-engine/physically-based-materials-in-unreal-engine (measured metal base colours and non-metal intensities, metallic/roughness semantics).
 * EL4CTEO/blender-skills - `blender-pbr-materials/references/pbr-values.md`: https://github.com/EL4CTEO/blender-skills (MIT; dielectric sRGB/roughness starting points and texture sanity checks).
-* Blender Manual - Principled BSDF: https://docs.blender.org/manual/en/latest/render/shader_nodes/shader/principled.html (input semantics and ranges; defaults read from Blender 5.2.1: Base Color 0.8, Metallic 0, Roughness 0.5, IOR 1.5, Transmission Weight 0, Emission Strength 0, Coat Weight 0, Coat Roughness 0.03).
+* Blender Manual - Principled BSDF: https://docs.blender.org/manual/en/latest/render/shader_nodes/shader/principled.html (input semantics and ranges; defaults read from Blender 5.2.1 and re-checked on Blender 5.3.1: Base Color 0.8, Metallic 0, Roughness 0.5, IOR 1.5, Transmission Weight 0, Emission Strength 0, Coat Weight 0, Coat Roughness 0.03).
 * Blender Manual - Color Management: https://docs.blender.org/manual/en/latest/render/color_management.html and W3C CSS Color 4 (sRGB transfer function): https://www.w3.org/TR/css-color-4/#color-conversion-code
 * Khronos glTF 2.0 metallic-roughness material: https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html
 * Poly Haven license (CC0): https://polyhaven.com/license

@@ -1,6 +1,45 @@
-# Build guide (Blender 5.2)
+# Build guide (Blender 5.2–5.3)
 
 `build.py` runs inside `blender -b` through `scripts/ba_blender.py build`. It starts from an empty factory scene and receives: `BA_PROJECT_DIR`, `BA_SCENE_PATH`, `BA_ITERATION`. The runner imports the script with `runpy`, then saves the scene to the path from `--scene` (normally `<project_dir>/scene.blend`). You do not need to save the file yourself.
+
+## Vendored precision runtime (build-only)
+
+`scripts/ba_blender.py` boots the vendored `dsh_blender_runtime` before running your script. That makes the precision runtime available inside `build.py`; it is optional, and plain `bpy`/`bmesh` remains the right choice for simple hard-surface parts. Use the runtime for sections, lofts, revolves, sweeps, patches, surface validity and the assembly helpers:
+
+```python
+from ba_precision import api
+
+shapegen = api("geometry.shapegen")
+revolved = shapegen("revolve", {
+    "name": "Shade",
+    "profile": [[40, 0], [40, 6], [54, 18], [54, 36], [42, 52]],  # [r_mm, z_mm]
+    "segments": 64,
+})
+if not revolved.get("ok"):
+    raise RuntimeError(revolved)
+
+surface = api("geometry.surface")
+lofted = surface("loft", {
+    "name": "Cowl", "closed": False, "degree": 2, "continuity": "G1",
+    "tessellation": {"u": 24, "v": 16},
+    "sections": [{"z_mm": 0, "points_mm": [[0, 0], [40, 8], [80, 0]]},
+                 {"z_mm": 120, "points_mm": [[0, 0], [36, 10], [80, 0]]}],
+})
+if not lofted.get("ok"):
+    raise RuntimeError(lofted)
+check = surface("validate", {"spec_or_object": lofted["object"]})
+if check.get("verdict") != "pass":
+    raise RuntimeError((check.get("verdict"), check.get("defects")))
+```
+
+- **Entry points:** `from ba_precision import api` (boots once and returns `kernel.kit`) or, after boot, `from dsh_blender_runtime.kernel import kit` then `kit.api(address)(op, args)`. `api(address)` returns a module API; `api("geometry.shapegen")("revolve", {...})` and `api("geometry.surface")("loft", {...})` are the usual calls. Useful addresses include `geometry.shapegen`, `geometry.surface`, `geometry.geo`, `geometry.mesh_fix`, `geometry.sweep`, `assembly.vehicle`, `assembly.human`, `render.material`, `workflow.audit`.
+- **Units:** runtime geometry/helper lengths are millimetres and are converted through `scene.unit_settings.scale_length` (default 1 unit = 1 m). Keep the scene at metres so 40 mm becomes 0.04 m as expected.
+- **Check results:** inspect `ok` and any `verdict`; `surface.validate` can return `pass`/`fail`/`degraded`, and `degraded` is not a pass. `surface` `fit`/`blend`/`offset` are not implemented in the pure-Python runtime; do not rely on them.
+- **Build-only boundary:** `blender_anything_engine` is read-only (analysis/planning/fitting/audits); it never creates geometry, edits materials or exports. Any generation/modification used by the deliverable belongs in `build.py`, and the final delivery is `blender_anything_run action=export`.
+- **Plan linkage:** name generated objects to match `plan.parts[].objects` (or the default `part.id`); `builtDimensions` and contract checks use those names. Put parameter/section JSON files in the project and list them in `plan.buildInputs` so their hashes are locked.
+- **Helpers:** precision helper scripts (contact lines, joint gaps, plane seat, object fit, saddle joint, side profile, shape bands, clay edges) are documented in the sibling `blender-precision` skill; copy the ones you need into the project and load them in `build.py` (for example via `runpy.run_path`).
+
+If the runtime fails to initialize, `build` still runs and adds a warning; plain `bpy` code can proceed, but runtime-dependent code will fail with a clear traceback in the log.
 
 ## Scene conventions
 
@@ -87,6 +126,7 @@ The QA render makes its own orthographic camera. The default Workbench preview i
 1. Runs `blender -b --factory-startup -P scripts/ba_blender.py -- build --script <build.py> --scene <scene.blend> --project-dir <dir>`.
 2. `ba_blender.py` resets to an empty scene, sets env vars, runs your script with `runpy`, saves `scene.blend`, and prints stats as `BA_RESULT {...}`.
 3. The Node side checks the exit code and scene file, then runs `ba_blender.py render` with `--engine` (the `engine` argument or config `renderEngine`) to produce `renders/iter-NN/<view>.png` + `report.json`.
-4. On success, `project.json` records `latestBuild` and the iteration counter. A failed build does not increment the iteration; its log is under `runs/<runId>/build.log`.
+4. On success, the runner also runs a read-only `audit_measure` (sealed for `builtDimensions`) and any valid `plan.contract.engineChecks` against the saved scene, then writes the evidence lock (`evidence/lock.json`) over the script/inputs/plan/reference/measurements/scene/renders and receipts. Changing any sealed file later makes evidence stale until you rebuild/re-render/re-compare.
+5. `project.json` records `latestBuild` and the iteration counter. A failed build does not increment the iteration; its log is under `runs/<runId>/build.log`. If `plan.contract` is invalid, its `engineChecks` are skipped with a warning (fix the plan and rebuild); strict contracts are enforced at `export`, not by preventing a draft build.
 
 Remember: an automatic preview is orthographic and auto-framed. It is a QA view, not a claim of matching the reference camera.

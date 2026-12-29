@@ -47,3 +47,24 @@ test('acceptance falls back to timestamps for legacy projects without timeline e
   assert.equal(stale.ok, false)
   assert.ok(stale.missing.includes('buildMatchesScript'))
 })
+
+test('gallery-only compares do not satisfy review-after-build acceptance', () => {
+  const galleryTimeline = [
+    { kind: 'ingest', ok: true }, { kind: 'plan', ok: true }, { kind: 'build', ok: true },
+    { kind: 'compare', ok: true, data: { mode: 'gallery' } }, { kind: 'export', ok: true },
+  ]
+  const result = deriveAcceptance({ ...good, timeline: galleryTimeline })
+  assert.equal(result.ok, false)
+  assert.ok(result.missing.includes('reviewAfterBuild'))
+  assert.ok(result.missing.includes('exportAfterReview'))
+  const pairsTimeline = [...galleryTimeline.slice(0, 3), { kind: 'compare', ok: true, data: { mode: 'pairs' } }, { kind: 'export', ok: true }]
+  assert.equal(deriveAcceptance({ ...good, timeline: pairsTimeline }).ok, true)
+})
+
+test('acceptance rejects reviews for another build iteration and names the custom build script', () => {
+  const stale = deriveAcceptance({ ...good, latestReview: { ...good.latestReview, buildIteration: 1 }, latestBuild: { ...good.latestBuild, iteration: 2 } })
+  assert.ok(stale.missing.includes('reviewAfterBuild'))
+  const custom = deriveAcceptance({ ...good, buildScript: { path: 'scripts/custom.py', sha256: 'abc', latestBuildSha256: 'abc', changed: false } })
+  assert.equal(custom.ok, true)
+  assert.match(custom.checks.find((check) => check.id === 'buildMatchesScript').detail, /scripts\/custom\.py/)
+})

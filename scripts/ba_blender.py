@@ -31,6 +31,8 @@ import bmesh
 import bpy
 from mathutils import Vector
 
+sys.dont_write_bytecode = True
+
 
 BA_RESULT_PREFIX = "BA_RESULT "
 
@@ -811,6 +813,18 @@ def action_build(args, started):
     # Build scripts always start from an empty factory scene (no cube/camera/light).
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
+    runtime_warning = None
+    precision_runtime = None
+    try:
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        if script_dir not in sys.path:
+            sys.path.insert(0, script_dir)
+        import ba_precision
+        kit = ba_precision.boot()
+        precision_runtime = {"kernelVersion": getattr(kit, "__version__", None)}
+    except Exception as exc:
+        runtime_warning = "Bundled precision runtime failed to initialize: %s: %s" % (type(exc).__name__, str(exc)[:300])
+
     if project_dir:
         if project_dir not in sys.path:
             sys.path.insert(0, project_dir)
@@ -849,13 +863,17 @@ def action_build(args, started):
         raise
 
     stats = collect_scene_report()
+    warnings = list(stats.get("warnings") or [])
+    if runtime_warning:
+        warnings.insert(0, runtime_warning)
     return {
         "scenePath": scene_path,
         "scriptPath": script_path,
         "projectDir": project_dir,
         "stats": stats,
+        "precisionRuntime": precision_runtime,
         "durationMs": _elapsed_ms(started),
-        "warnings": list(stats.get("warnings") or []),
+        "warnings": warnings,
     }
 
 

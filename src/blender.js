@@ -8,10 +8,13 @@ import { runProcess, describeProcessFailure } from './process.js'
 import { parseBaResult, tailText, formatDuration, nowIso, slugifyTitle, isRecord, readJsonFile, sha256File } from './util.js'
 import { ensureProjectDir, loadProject, saveProject, readPlan, readReference, projectPaths, iterationLabel } from './project.js'
 import { requireRuntime, scriptPath, doctor as environmentDoctor } from './runtime.js'
-import { planStats, renderPlanMarkdown } from './plan.js'
+import { planStats, renderPlanMarkdown, knownReferenceIds } from './plan.js'
 import { readGlbReadback } from './glb.js'
 import { acquireBuildLock } from './build-lock.js'
 import { probeSculta } from './sculta.js'
+import { runBuildMeasure, runBuildEngineChecks, getEngineInfo, verifyEngineRuntime, ENGINE_RUNTIME_ENV } from './engine.js'
+import { resolveContract, evaluateContract } from './contract.js'
+import { createBuildEvidenceLock, refreshLockAfterRender, readEvidenceLock, currentLockSha256 } from './evidence-lock.js'
 
 function newRunId(prefix) {
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
@@ -113,7 +116,50 @@ export async function doctorAction(config, options = {}) {
   }
   const warnings = [...(Array.isArray(result.warnings) ? result.warnings : [])]
   if (sculta.available !== true && sculta.skipped !== true) warnings.push('Optional Sculta backend is unavailable: ' + (sculta.reason || 'unknown error'))
-  return { ...result, sculta, checks: [...(Array.isArray(result.checks) ? result.checks : []), scultaCheck], warnings, action: 'doctor', ...(projectDir ? { projectDir } : {}) }
+  const sharedRuntimeRequested = Boolean(typeof process.env[ENGINE_RUNTIME_ENV] === 'string' && process.env[ENGINE_RUNTIME_ENV].trim())
+  let runtimeKind = sharedRuntimeRequested ? 'shared' : 'vendored'
+  let precisionEngineInfo = null
+  let precisionEngineCheck
+  try {
+    precisionEngineInfo = getEngineInfo(true)
+    const integrity = verifyEngineRuntime()
+    runtimeKind = precisionEngineInfo?.source === 'shared' ? 'shared' : 'vendored'
+    precisionEngineCheck = {
+      name: 'precisionEngine', required: true, ok: integrity.ok === true,
+      detail: integrity.ok === true
+        ? `${runtimeKind} dsh_blender_runtime ${precisionEngineInfo.version || precisionEngineInfo.kernelVersion || '(version unknown)'} · ${precisionEngineInfo.fileCount || '?'} files · ${precisionEngineInfo.treeDigest}`
+        : `${runtimeKind} runtime failed integrity verification: ${(integrity.errors || []).slice(0, 4).join('; ')}`,
+    }
+    if (integrity.ok !== true) warnings.push('Precision engine runtime failed verification: ' + (integrity.errors || []).slice(0, 4).join('; '))
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    precisionEngineCheck = { name: 'precisionEngine', required: true, ok: false, detail: `${runtimeKind} runtime could not be loaded: ${reason}` }
+    warnings.push('Precision engine runtime could not be loaded: ' + reason)
+  }
+  const checks = [...(Array.isArray(result.checks) ? result.checks : []), precisionEngineCheck, scultaCheck]
+  const ok = checks.filter((check) => check.required).every((check) => check.ok)
+  const failedRequired = checks.filter((check) => check.required && !check.ok).map((check) => check.name)
+  const engineFailed = failedRequired.includes('precisionEngine')
+  let summary
+  if (!ok) {
+    const envFailed = failedRequired.filter((name) => name !== 'precisionEngine')
+    if (!result.ok && engineFailed) summary = `${result.summary || 'Environment is not ready.'} Additional failed required check(s): ${envFailed.concat('precisionEngine').join(', ')}.`
+    else summary = 'Environment is not ready: ' + failedRequired.join(', ') + ' failed.' + (!result.ok ? ' ' + (result.summary || '') : '')
+  } else summary = result.summary
+  let nextSteps = Array.isArray(result.nextSteps) ? [...result.nextSteps] : []
+  if (engineFailed) {
+    const hint = `Repair the selected precision runtime or unset/fix ${ENGINE_RUNTIME_ENV}, then run action=doctor again.`
+    nextSteps = result.ok ? [hint] : [hint, ...nextSteps]
+  }
+  return { ...result, ok, summary, sculta, precisionEngine: precisionEngineInfo, checks, warnings, nextSteps, action: 'doctor', ...(projectDir ? { projectDir } : {}) }
+}
+
+async function prevalidateRefcam(projectDir, views) {
+  if (!Array.isArray(views) || !views.includes('refcam')) return
+  const plan = await readPlan(projectDir)
+  if (!isRecord(plan?.camera)) {
+    throw new Error('views includes "refcam" but plan.camera is missing. Add plan.camera {position_m, look_at_m, focal_length_mm, source, confidence} and save the plan first.')
+  }
 }
 
 async function renderSceneInternal({ projectDir, project, blendFile, views, size, iteration, engine, lookdev = false, qaStyle = null, lookdevHdri = null, config, signal, logPath }) {
@@ -173,9 +219,10 @@ export async function buildAction(options) {
   const paths = projectPaths(projectDir)
   const scriptFile = resolveProjectFile(projectDir, script, { fallback: 'build.py', mustExist: true })
   const effectiveViews = validateViews(views, config.renderViews)
+  if (autoRender) await prevalidateRefcam(projectDir, effectiveViews)
   const effectiveSize = validateSize(size, config.renderSize)
   const requestedEngine = validateEngine(engine, config.renderEngine)
-  const useQaStyle = validateQaStyle(qaStyle, config.renderQaStyle)
+  const useQaStyle = validateQaStyle(qaStyle)
   const hdriPath = validateLookdevHdri(lookdevHdri, projectDir)
   const requestedLookdev = validateLookdev(lookdev, config.renderLookdev)
   if (useQaStyle && (requestedLookdev || hdriPath !== null)) {
@@ -183,8 +230,12 @@ export async function buildAction(options) {
   }
   const useLookdev = requestedLookdev || hdriPath !== null
   const effectiveEngine = useQaStyle ? 'workbench' : (useLookdev ? 'eevee' : requestedEngine)
-  const timeoutSeconds = timeoutMs === undefined ? config.blenderTimeoutSeconds : Math.ceil(timeoutMs / 1000)
-  if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 3600) throw new Error('timeout_ms must be between 1000 and 3600000')
+  let timeoutSeconds
+  if (timeoutMs === undefined) timeoutSeconds = config.blenderTimeoutSeconds
+  else {
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 3600000) throw new Error('timeout_ms must be between 1000 and 3600000')
+    timeoutSeconds = Math.ceil(timeoutMs / 1000)
+  }
   const runtime = await requireRuntime(config, projectDir, signal)
 
   let lock
@@ -228,6 +279,65 @@ export async function buildAction(options) {
     warnings.push(...renderResult.warnings)
   }
   const stats = parsed?.stats || renderResult?.stats || null
+  let engineMeasure = null
+  let precisionEngine = null
+  if (buildOk) {
+    try {
+      const measured = await runBuildMeasure({
+        projectDir, scenePath: paths.sceneBlend, buildRunId: runId, iteration: nextIteration,
+        blenderPath: runtime.blender, timeoutMs: timeoutSeconds * 1000, signal,
+        logPath: path.join(runDir, 'engine-measure.log'),
+      })
+      engineMeasure = measured.summary
+      precisionEngine = measured.precisionEngine
+      warnings.push(...measured.warnings)
+      if (isRecord(stats)) stats.engineMeasure = measured.summary
+    } catch (error) {
+      if (signal?.aborted) throw error
+      const message = error instanceof Error ? error.message : String(error)
+      warnings.push(`Precision engine measurement failed before receipt creation: ${message}`)
+    }
+  }
+  let engineChecks = []
+  let plan = null
+  let reference = null
+  if (buildOk) {
+    try { plan = await readPlan(projectDir) } catch (error) { warnings.push(`Could not read plan.json for contract checks: ${error instanceof Error ? error.message : String(error)}`) }
+    try { reference = await readReference(projectDir) } catch (error) { warnings.push(`Could not read references/reference.json for contract checks: ${error instanceof Error ? error.message : String(error)}`) }
+    if (isRecord(plan) && plan.contract !== undefined) {
+      let contractResult = null
+      try {
+        contractResult = resolveContract(plan.contract, plan, { knownReferenceIds: reference ? knownReferenceIds(reference) : null })
+      } catch (error) {
+        warnings.push(`Could not validate plan.contract: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      if (contractResult && !contractResult.ok) {
+        warnings.push("Plan contract is invalid; contract engineChecks were not run: " + contractResult.errors.slice(0, 8).join(" "))
+      } else if (contractResult?.ok) {
+        warnings.push(...contractResult.warnings)
+        const buildEngineChecks = contractResult.contract.engineChecks.filter((check) => check.stage !== 'review')
+        if (buildEngineChecks.length > 0) {
+          try {
+            const executed = await runBuildEngineChecks({
+              projectDir, scenePath: paths.sceneBlend, buildRunId: runId, iteration: nextIteration,
+              checks: buildEngineChecks, blenderPath: runtime.blender,
+              timeoutMs: timeoutSeconds * 1000, signal, logPath: path.join(runDir, 'engine-checks.log'),
+            })
+            engineChecks = executed.summaries
+            warnings.push(...executed.warnings)
+            if (!precisionEngine) precisionEngine = executed.precisionEngine
+          } catch (error) {
+            if (signal?.aborted) throw error
+            warnings.push(`Precision engine checks failed before receipt creation: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        }
+      }
+    }
+  }
+  if (isRecord(stats)) {
+    if (engineMeasure) stats.engineMeasure = engineMeasure
+    if (engineChecks.length > 0) stats.engineChecks = engineChecks
+  }
   const durationMs = Date.now() - started
   const buildSummary = {
     runId, iteration: nextIteration, script: path.relative(projectDir, scriptFile).split(path.sep).join('/'),
@@ -238,6 +348,9 @@ export async function buildAction(options) {
     reportPath: renderResult ? path.relative(projectDir, renderResult.reportPath).split(path.sep).join('/') : null,
     renders: renderResult ? renderResult.renders.map((r) => path.relative(projectDir, r.path).split(path.sep).join('/')) : [],
     stats,
+    engineMeasure,
+    engineChecks,
+    precisionEngine,
     engine: effectiveEngine,
     engineId: renderResult?.engineId ?? null,
     lookdev: useLookdev,
@@ -245,14 +358,36 @@ export async function buildAction(options) {
     qaStyle: useQaStyle,
     warnings,
   }
+  const runSummaryPath = path.join(runDir, 'summary.json')
+  const runSummary = { action: 'build', ...buildSummary, stats, logTail: tailText((proc.stdout || '') + '\n' + (proc.stderr || ''), 4000) }
   if (buildOk) {
+    await writeRunSummary(runDir, runSummary)
+    let sealedLock = null
+    try {
+      const sealed = await createBuildEvidenceLock({
+        projectDir, iteration: nextIteration, buildRunId: runId, scriptPath: scriptFile, scriptSha256,
+        buildReportPath: runSummaryPath,
+        renderReportPath: renderResult?.ok ? renderResult.reportPath : null,
+        renders: renderResult?.ok ? renderResult.renders.map((render) => render.path) : [],
+        engineMeasure, engineChecks, stats, precisionEngine, plan, reference, warnings,
+      })
+      sealedLock = { path: path.relative(projectDir, sealed.lockPath).split(path.sep).join('/'), sha256: sealed.lockSha256 }
+      warnings.push(...sealed.warnings)
+      buildSummary.warnings = warnings
+    } catch (error) {
+      warnings.push(`Evidence lock creation failed: ${error instanceof Error ? error.message : String(error)}`)
+      buildSummary.warnings = warnings
+    }
+    buildSummary.lock = sealedLock
+    if (!sealedLock) await writeRunSummary(runDir, { ...runSummary, warnings, lock: null })
     project.iteration = nextIteration
     project.latestBuild = buildSummary
+    await saveProject(projectDir, project)
   } else {
     project.latestBuild = { ...buildSummary, ok: false }
+    await saveProject(projectDir, project)
+    await writeRunSummary(runDir, runSummary)
   }
-  await saveProject(projectDir, project)
-  await writeRunSummary(runDir, { action: 'build', ...buildSummary, stats, logTail: tailText((proc.stdout || '') + '\n' + (proc.stderr || ''), 4000) })
   if (!buildOk) {
     const reason = proc.timedOut ? `timed out after ${timeoutSeconds} s` : readResultError(parsed, proc)
     return {
@@ -290,6 +425,10 @@ export async function buildAction(options) {
     reportPath: renderResult?.reportPath || null,
     renders: renderResult?.renders?.map((r) => r.path) || [],
     stats, warnings, nextSteps,
+    engineMeasure,
+    engineChecks,
+    precisionEngine,
+    lock: buildSummary.lock,
     engine: effectiveEngine, engineId: renderResult?.engineId ?? null, lookdev: useLookdev, lookdevHdri: hdriPath, qaStyle: useQaStyle,
   }
   } finally {
@@ -313,9 +452,10 @@ export async function renderAction(options) {
   const paths = projectPaths(projectDir)
   const blendFile = resolveProjectFile(projectDir, blend, { fallback: 'scene.blend', mustExist: true })
   const effectiveViews = validateViews(views, config.renderViews)
+  await prevalidateRefcam(projectDir, effectiveViews)
   const effectiveSize = validateSize(size, config.renderSize)
   const requestedEngine = validateEngine(engine, config.renderEngine)
-  const useQaStyle = validateQaStyle(qaStyle, config.renderQaStyle)
+  const useQaStyle = validateQaStyle(qaStyle)
   const hdriPath = validateLookdevHdri(lookdevHdri, projectDir)
   const requestedLookdev = validateLookdev(lookdev, config.renderLookdev)
   if (useQaStyle && (requestedLookdev || hdriPath !== null)) {
@@ -328,20 +468,36 @@ export async function renderAction(options) {
   const runId = newRunId('render')
   const logPath = path.join(paths.runsDir, runId, 'render.log')
   const result = await renderSceneInternal({ projectDir, project, blendFile, views: effectiveViews, size: effectiveSize, engine: effectiveEngine, lookdev: useLookdev, qaStyle: useQaStyle, lookdevHdri: hdriPath, iteration: chosenIteration, config, signal, logPath })
+  const warnings = [...result.warnings]
   if (project && project.latestBuild && project.latestBuild.iteration === chosenIteration && result.ok) {
     project.latestBuild.renderDir = path.relative(projectDir, result.renderDir).split(path.sep).join('/')
     project.latestBuild.reportPath = path.relative(projectDir, result.reportPath).split(path.sep).join('/')
     project.latestBuild.renders = result.renders.map((r) => path.relative(projectDir, r.path).split(path.sep).join('/'))
-    if (result.stats) project.latestBuild.stats = result.stats
+    if (result.stats) {
+      const mergedStats = { ...result.stats }
+      if (project.latestBuild.engineMeasure) mergedStats.engineMeasure = project.latestBuild.engineMeasure
+      if (Array.isArray(project.latestBuild.engineChecks)) mergedStats.engineChecks = project.latestBuild.engineChecks
+      project.latestBuild.stats = mergedStats
+    }
     project.latestBuild.engine = effectiveEngine
     project.latestBuild.engineId = result.engineId
     project.latestBuild.lookdev = useLookdev
     project.latestBuild.lookdevHdri = hdriPath
     project.latestBuild.qaStyle = useQaStyle
     await saveProject(projectDir, project)
+    if (existsSync(paths.lockJson)) {
+      try {
+        const refreshed = await refreshLockAfterRender({
+          projectDir, iteration: chosenIteration,
+          renders: result.renders.map((r) => r.path), renderReportPath: result.reportPath,
+        })
+        if (Array.isArray(refreshed.warnings)) warnings.push(...refreshed.warnings)
+      } catch (error) {
+        warnings.push(`Evidence lock could not be refreshed for this render: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
   }
   await writeRunSummary(path.dirname(logPath), { action: 'render', ok: result.ok, runId, iteration: chosenIteration, at: nowIso(), engine: effectiveEngine, engineId: result.engineId, lookdevHdri: hdriPath, qaStyle: useQaStyle, renders: result.renders.map((r) => r.path), logPath })
-  const warnings = [...result.warnings]
   if (useQaStyle && requestedEngine !== 'workbench') warnings.push(`qaStyle '${useQaStyle}' uses the Workbench engine; ignored the requested engine '${requestedEngine}' for this QA pass.`)
   if (!result.ok) {
     return {
@@ -374,7 +530,73 @@ function evidenceSummary(plan) {
   return { ...planStats(plan), scale: { status: plan.scale?.status || 'unknown', basis: plan.scale?.basis || null } }
 }
 
-function buildDeliveryReport({ title, slug, blendName, glbName, stats, plan, reference, warnings, glbReadback }) {
+function evidenceAndContractReport(contract, evidence) {
+  const lines = []
+  lines.push('## Evidence lock')
+  lines.push('')
+  if (evidence?.lock) {
+    lines.push('- Lock: ' + evidence.lock.path + ' (sha256 ' + evidence.lock.sha256 + ')')
+    if (evidence.lock.iteration !== null && evidence.lock.iteration !== undefined) {
+      lines.push('- Build iteration: ' + evidence.lock.iteration + (evidence.lock.buildRunId ? ' (run ' + evidence.lock.buildRunId + ')' : ''))
+    }
+    if (evidence.precisionEngine) {
+      const engine = evidence.precisionEngine
+      const name = [engine.name, engine.version].filter(Boolean).join(' ')
+      if (name) lines.push('- Precision engine: ' + name)
+      if (engine.kernelVersion) lines.push('- Runtime kernel: ' + engine.kernelVersion)
+      if (engine.treeDigest) lines.push('- Runtime tree: ' + engine.treeDigest)
+      if (engine.manifestSha256) lines.push('- Runtime manifest sha256: ' + engine.manifestSha256)
+    }
+  } else {
+    lines.push('- No evidence lock was present at export time.')
+  }
+  if (evidence?.review) {
+    lines.push('- Review: ' + (evidence.review.pairCount ?? '?') + ' pair(s); lock-bound=' + (evidence.review.lockSha256 ? 'yes' : 'no') + '.')
+    if (evidence.review.report) lines.push('- Review report: ' + evidence.review.report)
+    if (evidence.review.sheet) lines.push('- Review sheet: ' + evidence.review.sheet)
+  }
+  lines.push('')
+  if (!contract) {
+    lines.push('No plan contract was declared; contract checks were not enforced for this export.')
+    lines.push('')
+    return lines
+  }
+  lines.push('## Plan contract')
+  lines.push('')
+  lines.push('- Acceptance: ' + (contract.acceptance || 'strict (validated)') + '; result: ' + (contract.ok ? 'met' : 'not met'))
+  if (Array.isArray(contract.requiredChecks) && contract.requiredChecks.length > 0) lines.push('- Required checks: ' + contract.requiredChecks.join(', '))
+  if (Array.isArray(contract.requiredParts) && contract.requiredParts.length > 0) lines.push('- Required parts: ' + contract.requiredParts.join(', '))
+  if (contract.toleranceMm !== null && contract.toleranceMm !== undefined) lines.push('- Tolerance: ' + contract.toleranceMm + ' mm')
+  if (Array.isArray(contract.checks) && contract.checks.length > 0) {
+    lines.push('')
+    lines.push('### Checks')
+    lines.push('')
+    for (const check of contract.checks) lines.push('- ' + check.name + ': ' + (check.ok ? 'pass' : 'fail'))
+  }
+  if (Array.isArray(contract.errors) && contract.errors.length > 0) {
+    lines.push('')
+    lines.push('### Contract errors')
+    lines.push('')
+    for (const error of contract.errors.slice(0, 60)) lines.push('- ' + error)
+    if (contract.errors.length > 60) lines.push('- ... ' + (contract.errors.length - 60) + ' more')
+  }
+  if (contract.coverage) {
+    lines.push('')
+    lines.push('### Coverage')
+    lines.push('')
+    lines.push('- ' + JSON.stringify(contract.coverage))
+  }
+  if (Array.isArray(contract.notHeld) && contract.notHeld.length > 0) {
+    lines.push('')
+    lines.push('### Not held by this contract')
+    lines.push('')
+    for (const item of contract.notHeld) lines.push('- ' + item)
+  }
+  lines.push('')
+  return lines
+}
+
+function buildDeliveryReport({ title, slug, blendName, glbName, stats, plan, reference, warnings, glbReadback, contract = null, evidence = null }) {
   const lines = []
   lines.push(`# ${title}`)
   lines.push('')
@@ -388,6 +610,7 @@ function buildDeliveryReport({ title, slug, blendName, glbName, stats, plan, ref
     lines.push('No saved plan.json was present at export time, so this delivery has no evidence ledger.')
     lines.push('')
   }
+  lines.push(...evidenceAndContractReport(contract, evidence))
   lines.push('## Scene statistics')
   lines.push('')
   if (stats) {
@@ -438,6 +661,36 @@ export async function exportAction(options) {
   if (!existsSync(paths.sceneBlend)) throw new Error(`No scene.blend in ${projectDir}. Call blender_anything_run action=build before export.`)
   const plan = await readPlan(projectDir)
   const reference = await readReference(projectDir)
+  const warnings = []
+  let contractResult = null
+  if (plan && plan.contract !== undefined) {
+    const advisory = plan.contract?.acceptance === 'advisory'
+    try {
+      contractResult = await evaluateContract(projectDir, { project, plan, reference })
+    } catch (error) {
+      contractResult = {
+        ok: false, exists: true, acceptance: advisory ? 'advisory' : 'strict', contract: null,
+        requiredChecks: [], checks: [], errors: ['Contract evaluation failed: ' + (error instanceof Error ? error.message : String(error))],
+        warnings: [], coverage: null, notHeld: [],
+      }
+    }
+    for (const warning of Array.isArray(contractResult.warnings) ? contractResult.warnings : []) warnings.push(warning)
+    if (!contractResult.ok) {
+      if (!advisory) {
+        const count = Array.isArray(contractResult.errors) ? contractResult.errors.length : 0
+        return {
+          ok: false, action: 'export', projectDir, code: 'CONTRACT_NOT_MET',
+          summary: 'Export blocked by the plan contract: ' + count + ' requirement(s) not met. No deliverables were written.',
+          contract: contractResult, errors: contractResult.errors || [], warnings,
+          nextSteps: [
+            'Resolve the listed contract checks; rebuild, compare, re-review or record the ledger as required.',
+            'Call blender_anything_run action=export again after the contract passes.',
+          ],
+        }
+      }
+      for (const error of contractResult.errors || []) warnings.push('Plan contract (advisory): ' + error)
+    }
+  }
   const slug = basename ? slugifyTitle(basename, 'model') : (slugifyTitle(project.title) === 'model' ? slugifyTitle(path.basename(projectDir), 'model') : slugifyTitle(project.title))
   const blendTarget = path.join(paths.deliverablesDir, `${slug}.blend`)
   const glbTarget = path.join(paths.deliverablesDir, `${slug}.glb`)
@@ -453,7 +706,7 @@ export async function exportAction(options) {
   if (proc.aborted) throw signal?.reason ?? new Error('Aborted')
   const parsed = parseBaResult(proc.stdout)
   const exportOk = proc.exitCode === 0 && parsed?.ok === true && existsSync(glbTarget)
-  const warnings = [...(Array.isArray(parsed?.warnings) ? parsed.warnings : [])]
+  warnings.push(...(Array.isArray(parsed?.warnings) ? parsed.warnings : []))
   if (!exportOk) {
     const reason = readResultError(parsed, proc)
     return {
@@ -480,6 +733,28 @@ export async function exportAction(options) {
   if (!plan) warnings.push('No saved plan.json was present at export time; evidence traceability is missing.')
   if (!project.latestReview) warnings.push('No comparison review sheet was saved for this project.')
   if (!project.latestBuild || project.latestBuild.ok !== true) warnings.push('No successful build is recorded in project.json.')
+  const evidenceLock = await readEvidenceLock(projectDir)
+  const evidenceLockSha256 = evidenceLock ? await currentLockSha256(projectDir) : null
+  const evidence = {
+    lock: evidenceLock ? {
+      path: 'evidence/lock.json',
+      sha256: evidenceLockSha256,
+      iteration: Number.isInteger(evidenceLock.iteration) ? evidenceLock.iteration : null,
+      buildRunId: evidenceLock.buildRunId ?? null,
+    } : null,
+    precisionEngine: evidenceLock?.engine ?? project.latestBuild?.precisionEngine ?? null,
+    files: evidenceLock?.files ?? null,
+    engineMeasure: evidenceLock?.engineMeasure ?? null,
+    engineChecks: evidenceLock?.engineChecks ?? null,
+    review: project.latestReview ? {
+      sheet: project.latestReview.sheet ?? null,
+      report: project.latestReview.report ?? null,
+      pairCount: Number.isInteger(project.latestReview.pairs) ? project.latestReview.pairs : null,
+      buildIteration: project.latestReview.buildIteration ?? null,
+      lockSha256: project.latestReview.lockSha256 ?? null,
+      pairRefs: Array.isArray(project.latestReview.pairRefs) ? project.latestReview.pairRefs : null,
+    } : null,
+  }
   const manifest = {
     schemaVersion: 1,
     title: project.title,
@@ -493,12 +768,14 @@ export async function exportAction(options) {
     scale: plan?.scale || null,
     evidenceSummary: evidenceSummary(plan),
     references: reference ? { sources: reference.sources?.map((s) => ({ id: s.id, type: s.type, name: s.name, width: s.width, height: s.height, ...(s.highResolution !== undefined ? { highResolution: s.highResolution } : {}), ...(s.durationSeconds !== undefined ? { durationSeconds: s.durationSeconds } : {}) })) || [], summary: reference.summary || null } : null,
+    contract: contractResult,
+    evidence,
     glbReadback,
     warnings,
   }
   const { writeJsonFile, writeTextFile } = await import('./util.js')
   await writeJsonFile(manifestTarget, manifest)
-  await writeTextFile(reportTarget, buildDeliveryReport({ title: project.title, slug, blendName: `${slug}.blend`, glbName: `${slug}.glb`, stats, plan, reference, warnings, glbReadback }))
+  await writeTextFile(reportTarget, buildDeliveryReport({ title: project.title, slug, blendName: `${slug}.blend`, glbName: `${slug}.glb`, stats, plan, reference, warnings, glbReadback, contract: contractResult, evidence }))
   project.deliverables = {
     slug,
     blend: path.relative(projectDir, blendTarget).split(path.sep).join('/'),
@@ -519,6 +796,8 @@ export async function exportAction(options) {
     durationMs: Date.now() - started, logPath,
     deliverables: { blend: blendTarget, glb: glbTarget, manifest: manifestTarget, report: reportTarget },
     stats, glbReadback, warnings,
+    contract: contractResult,
+    evidenceLock: evidence.lock,
     nextSteps: [`Read ${reportTarget} for the evidence summary and limits.`, `The deliverables are ready in ${paths.deliverablesDir}.`],
   }
 }

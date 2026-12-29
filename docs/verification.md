@@ -1,6 +1,228 @@
-# Verification record — 0.1.0 / 0.2.0 / 0.2.1 / 0.3.0 / 0.3.1 / 0.3.2 / 0.3.3 / 0.4.0 / 0.5.0 / 0.6.0 / 0.7.0 / 0.7.1
+# Verification record — 0.1.0 / 0.2.0 / 0.2.1 / 0.3.0 / 0.3.1 / 0.3.2 / 0.3.3 / 0.4.0 / 0.5.0 / 0.6.0 / 0.7.0 / 0.7.1 / 0.8.0 / 1.0.0 (2026-12-29)
 
 Date: 2026-12-18 (Asia/Shanghai). This is the record of what was actually run and observed on the development machine before the first public release. It is not a promise that every environment behaves the same; reproduce with the commands in [testing.md](testing.md).
+
+## 1.0.0 review-fixes addendum — post-review verification (2026-12-29)
+
+Date: 2026-12-29 (Asia/Shanghai), Windows 11. Environment: Node **24.15.0**, Python **3.12.10**, Blender **5.3.1** at `D:\tool\Blender 5.3\blender.exe`; ffmpeg/ffprobe not on PATH (OpenCV fallback); `SCULTA_PATH` unset. This addendum records the **final** 1.0.0 working tree after the code-review fixes (engine/contract/runtime/camera/plan/review/handoff hardening). The earlier 1.0.0 addendum below is kept as the **pre-review snapshot** and annotated there; where its counts, digests, script count or shared-runtime licence differ, this addendum is authoritative. No version bump, npm publication, tag, git commit or external catalog update was made; the version remains 1.0.0 and the latest public release remains 0.7.1.
+
+### Commands observed
+
+| Command | Result observed |
+| --- | --- |
+| `npm run test:js` | **227 tests / 41 files — 225 pass, 2 skipped (optional live Sculta, no `SCULTA_PATH`), 0 fail**. New files: `tests/js/benchmark-camera-gate.test.mjs` (3 tests), `tests/js/doctor-runtime.test.mjs` (1); regressions added in `runtime-shared` (relative paths, in-place recompute, `license:null`, invalid paths), `journal`, `acceptance`, `handoff`, `plan`, `precision-obb` (invalid rotation), `precision-contract`, `precision-tools`, `qa-depth` and `tools`. |
+| `BLENDER_PATH='D:\tool\Blender 5.3\blender.exe' npm run test:py` | **132 tests in 99.005 s — OK (skipped=16)**, including **24 camera-pose tests** in `tests/python/test_camera_pose.py` and **3 local-metrics tests** in `tests/python/test_local_metrics.py`; the real-Blender helper tests executed against 5.3.1. The 16 skips remain ffmpeg/ffprobe-only. |
+| `BLENDER_PATH='D:\tool\Blender 5.3\blender.exe' npm run test:e2e:precision` | **`PRECISION_E2E_PASS`** after the review fixes (all seven explicit checks + implicit `evidenceCurrent`, build-stage `audit_mesh`, review-stage `visualreport_report`, handoff snapshot, strict-export/no-overwrite, tampered input and tampered review-receipt blocking). |
+| `BLENDER_PATH='D:\tool\Blender 5.3\blender.exe' npm run test:e2e` | **`E2E PASS`** after the review fixes (desk-lamp flow unchanged: ingest → plan → build → compare → export, EEVEE/lookdev/presets/build lock/refcam/recipe/QA/palette/critic/grader). |
+| `npm run benchmark` | **`BENCHMARK_PASS`** after the review fixes. Planar camera gate **pass**; step timings populated (`steps[]` 13 entries, `durationTotalMs` 7846 in this run); **`checks.cameraOk:true`**. Known-truth values unchanged: world AABB errors x=+43.923, y=+43.923, z=0 mm; part-frame OBB errors 0/0/0 mm; homography RMS `9.568173158301911e-14` px; camera-position error `2.0498542813631327e-15` m; rotation max absolute error `2.9525623527184415e-15`. |
+| `npm run validate` | **128 passed, 0 failed** after the final documentation edits. |
+| `node scripts/vendor_engine.mjs --check` | **`VENDOR OK: 186 files, sha256:b1f1023d47fdd4ec55d216e38e2d476c4f90f3e1b8a88180ea2f85e20fc2de26`**. `vendor/VENDOR.json` SHA-256: `ee44f4c119ccd612dff654894f65a605b677aa0560eb8df98c41632fb0168d55`. |
+| `git diff --check` | Clean (no whitespace errors reported). |
+| Bytecode | No `.pyc`/`__pycache__` under `vendor/`, `skills/` or `scripts/` at the time of this check. `npm pack --dry-run` was not repeated in the review-fix pass (the earlier pack included vendor/skills with no bytecode; `scripts/` is a package directory and now also contains `benchmark_camera_gate.mjs`). |
+
+### Review-fix findings observed
+
+- **Benchmark camera gate:** `scripts/benchmark_camera_gate.mjs` exports public `CAMERA_THRESHOLDS` (`maxHomographyRmsPx: 0.01`, `maxCameraPositionErrorM: 0.001`, `maxCameraRotationMaxAbsError: 0.001`) and `evaluateCameraGate`. The benchmark report (`.tmp/benchmark/known-truth-yawed-cube.json`) now contains `camera.thresholds`, `camera.gateFailures: []`, `camera.gateOk: true` and `checks.cameraOk: true`; the Markdown summary prints the gate line and `total recorded step time: 7846 ms`. A gate failure throws `planar camera accuracy gate failed: ...` and exits non-zero (covered by `benchmark-camera-gate.test.mjs`). The review-stage `visualreport_report` thresholds stay deliberately permissive (`iou_pass=0.01`, `iou_fail=0.001`, `max_missing_frac=0.99`, `max_extra_frac=0.99`); the benchmark does not assert visual quality.
+- **Vendor normalization:** `vendor/VENDOR.json` is ordered by Unicode code point; the vendored digest is now `sha256:b1f1023d…` (the pre-review `e49604308…` value and the old manifest SHA came from the previous ordering and are historical). The benchmark JSON `environment.precisionEngine` shows the new `treeDigest` and `manifestSha256: ee44f4c1…`; `vendor_engine.mjs --check` agrees.
+- **Doctor:** the bundled-script list now covers seven scripts (`ba_media.py`, `ba_blender.py`, `ba_compare.py`, `ba_engine.py`, `ba_precision.py`, `ba_local_metrics.py`, `ba_camera.py`), shared-runtime failures are labelled, and summaries list both environment and engine failures (`doctor-runtime.test.mjs`). The live DSH doctor call below was recorded **before** the review fixes and showed five script checks; it was not repeated after the fixes.
+- **Shared runtime:** shared provenance now records `license:null`; relative `BLENDER_ANYTHING_ENGINE_RUNTIME` values resolve against the repository root (JS and both Python entry points; new `runtime-shared` test); provenance is recomputed when files change in place (new test). The earlier full shared-runtime precision E2E (`vendor/python`) passed before the review fixes; it was **not** repeated in the final review-fix pass, so final shared coverage is unit-level (selection, relative path, `license:null`, in-place recompute, invalid paths, doctor labels), not a fresh full E2E claim.
+- **Engine/contract:** `denyArgs` is `["file","file_a","file_b","manifest"]`, and build/review contract checks reject denylisted keys recursively (tests in `precision-regressions`/`precision-review-checks`); the build contract still has ten read-only gate ops and the review stage only `visualreport_report`. `requiredReferences`/`minComparePairs` are enforced by `review`, `critic` and review-stage checks; declaring them without an enforcing check emits a warning (unit-tested). `evaluateLedger` now requires the latest ledger iteration to equal the current build iteration (unit-tested). `notHeld` now describes part-frame OBB limits, unrotated/legacy world AABBs, single-view `Z=0` planar pose without distortion/SfM, and build+review-stage engine scope.
+- **Plan/status/acceptance:** `buildInputs` and `reconstruction.files` reject drive-prefixed (`C:foo`), absolute/UNC/leading-backslash and `..` paths (`plan.test.mjs`); `imageOverview` is recorded both as an alias and as its derived path in `pairRefs[].referenceIds`; gallery compares are ignored by `reviewAfterBuild`, a review from another build iteration is stale, and `buildMatchesScript` uses the actual script name (`acceptance.test.mjs`); status `artifacts.buildScript` and warnings follow custom scripts; advisory contracts keep `contract.ok=false` while the `contract` checklist item is `ok:true` (`not met (advisory; export not blocked)`), `readyForExport` may be true and the summary says `plan contract not met (advisory)` (`precision-tools`/`review` tests).
+- **OBB/planar/tooling:** local metrics preserves raw part ids/object names (blank rejected; invalid object lists fall back to `[part.id]`) and requires three finite rotation numbers (3 new Python tests; invalid-rotation JS regression); `suggestedPlanCamera` omits `focal_length_mm`/`sensor_width_mm` when only `focal_px` is supplied and the `ba_camera.py` note explains the conversion; `refcam` without `plan.camera` is rejected before Blender starts; `build.timeout_ms` is validated as an integer 1000–3600000; engine `call` prints a 6000-character Result preview, top-level `help` renders usage/family counts/`denyArgs`/`buildOnly`, and a failed call in a directory without `project.json` no longer creates one (`tools`/`qa-depth` tests).
+- **Handoff:** artifacts now include the real build script with bytes/SHA-256, and owner names like `__proto__`/`constructor` are preserved as own JSON keys (`handoff.test.mjs`).
+
+### Scope and limits of this verification
+
+- **Verified final:** the four updated suites (Node 227/41, Python 132, precision E2E, main E2E), benchmark gate and timings, vendor manifest/digest normalization, package validation, diff/bytecode checks. Shared-runtime and live-DSH full flows were not re-run after the review fixes; see their notes above.
+- **Still not verified / out of scope:** live DSH reload after the review fixes; a fresh full shared-runtime E2E after the review fixes; external catalog submission; multi-view SfM, real lens-distortion calibration, depth reconstruction; a real-photo camera benchmark; a controlled cross-Blender-version or two-plugin benchmark. The benchmark camera gate is calibrated against the synthetic known-truth fixture only, and its review-stage visual thresholds are deliberately permissive.
+- **History:** the initial 1.0.0 addendum and the 0.8.0/earlier addenda below are retained with pre-review values; they are superseded by this addendum for current state. No git commit, tag, npm publication or external catalog update was made.
+
+
+## 1.0.0 addendum (initial snapshot, pre-review) — OBB, review-stage gates, handoff, shared runtime, planar pose and benchmark (2026-12-29)
+
+> **Historical pre-review snapshot.** Recorded before the code-review fixes and superseded by the **1.0.0 review-fixes addendum** above. The 205/203 Node and 129 Python counts, `e496…` vendor digest, five-script doctor, shared `license:"BSD-3-Clause"`, the shared-runtime E2E rerun and the "at least" ledger wording describe the initial 1.0.0 working tree only; current values are in the addendum above (227/225/2, 132, `b1f102…`, seven scripts, `license:null`, etc.).
+
+Date: 2026-12-29 (Asia/Shanghai), Windows 11. Environment observed in this run: Node **24.15.0**, Python **3.12.10**, Blender **5.3.1** at `D:\tool\Blender 5.3\blender.exe`; ffmpeg/ffprobe not on PATH (OpenCV fallback); `SCULTA_PATH` unset. The commands below ran directly against the final `1.0.0` working tree at `D:\project\opensource\dsh-blender-anything` through the Node tool harness and real Blender/Python; the shared-runtime run used `vendor/python` as `BLENDER_ANYTHING_ENGINE_RUNTIME`. The current DSH profile was reloaded and the live session was checked for skill discovery, `engine action=catalog` and `run action=doctor` (see below). **This addendum records only what was observed in this run.** No npm publication, tag/tarball, git commit or external catalog update was made. The 0.8.0 addenda below are retained unchanged as history: statements there such as "world-axis AABB only" or "v0.9/v1.0 are plans" describe 0.8.0, not 1.0.0.
+
+### Commands observed
+
+| Command | Result observed |
+| --- | --- |
+| `npm run test:js` | **205 tests / 39 files — 203 pass, 2 skipped (optional live Sculta, no `SCULTA_PATH`), 0 fail**. Includes the new/expanded suites for OBB (5 tests, including legacy-receipt fallback), review-stage checks (3), handoff (2), shared runtime (3), camera-adjacent catalog/contract coverage and skill pack/craft/rank/isolation. |
+| `BLENDER_PATH='D:\tool\Blender 5.3\blender.exe' npm run test:py` | **129 tests — OK (skipped=16)**, including **24 camera-pose tests** in `tests/python/test_camera_pose.py`; the real-Blender helper tests executed against 5.3.1. |
+| `BLENDER_PATH='D:\tool\Blender 5.3\blender.exe' npm run test:e2e:precision` | **`PRECISION_E2E_PASS`** on the final tree, including the review-stage visualreport gate, handoff snapshot, tampered review-receipt block and strict-export/no-overwrite checks (details below). |
+| `BLENDER_ANYTHING_ENGINE_RUNTIME=<repo>/vendor/python BLENDER_PATH=... npm run test:e2e:precision` | **`PRECISION_E2E_PASS`** — the same suite with the shared-runtime selection active. |
+| `BLENDER_PATH='D:\tool\Blender 5.3\blender.exe' npm run test:e2e` | **`E2E PASS`** on the final tree (desk-lamp ingest → plan → build → compare → export, EEVEE, lookdev, presets, ledger, build lock, refcam, recipe, clay/wire, palette, blind critic and grader); no regression from 0.8.0. |
+| `npm run benchmark` | **`BENCHMARK_PASS`** on the final tree; wrote `.tmp/benchmark/known-truth-yawed-cube.json` and `.md`. Values below. |
+| `npm run validate` | **128 passed, 0 failed** after the final documentation edits. |
+| `node scripts/vendor_engine.mjs --check` | **`VENDOR OK: 186 files, sha256:e49604308baf0e437b32f25458578d5a4ff063d147f3f876cc9c1599fdf05a2d`**. |
+| `git diff --check` | Clean (no whitespace errors reported). |
+| Bytecode / pack hygiene | No `.pyc`/`__pycache__` under `vendor/`, `skills/` or `scripts/`; `npm pack --dry-run` lists `vendor/` and the skills and contains no bytecode. |
+
+### OBB and the legacy-receipt fallback
+
+- `plan.contract.builtDimensionsMode` accepts `auto` (default), `oriented` and `world`. `build` runs `audit_measure` and `local.metrics.oriented_extents` in the same headless Blender process; the single `iter-NN-measure.json` receipt keeps the world AABB `result` and adds `oriented`.
+- On the known 120 mm cube yawed 30° about Z, the world AABB read 163.923 mm on x/y while the declared part-frame OBB read 120/120/120 mm (errors +43.923/+43.923/0 mm and 0/0/0 mm respectively); the strict contract passed with `builtDimensionsMode:"auto"` (benchmark, below).
+- Unit coverage includes rotated and unrotated parts, explicit `oriented` vs `world`, missing/failed/mismatched/incomplete receipts, and contract mode validation.
+- **Legacy v0.8 receipts:** an engine-measure receipt with no `oriented` slot falls back to the world AABB for a required rotated part in `auto` mode with an explicit rebuild/reseal warning; explicit `oriented` still fails. This hardening and its test landed after the first full 1.0.0 test run, raising the final Node total from 204 to **205 tests**.
+- Limits observed/documented: the box is axis-aligned in the declared part frame, not a minimum-volume OBB, and depends on `rotation_deg` matching the real part frame.
+
+### Review-stage contract checks and tamper detection
+
+- The precision E2E declares `{id:"mesh", op:"audit_mesh", ...}` (build stage) and `{id:"visual", op:"visualreport_report", stage:"review", pair:1, args:{label:"front", iou_pass:0.01, iou_fail:0.001, max_missing_frac:0.99, max_extra_frac:0.99, save_images:true}}`. `compare` returned one review check with `stage="review"`, `pair=1`, `execution="completed"`, `verdict="pass"`, a receipt under `reviews/engine/`, and `reviewBinding.reviewEngineChecks` containing it.
+- The contract `engine` check validated both the build receipt from the lock and the review receipt against the current review binding; `status.contract` passed with both.
+- After a successful export, appending a byte to the review receipt made `status.contract.checks[engine].ok=false` and the next strict export return `CONTRACT_NOT_MET`; the existing `deliverables/manifest.json` SHA-256 was unchanged. Restoring the receipt made the contract pass and `state.readyForExport` true again.
+- Unit tests cover the review-stage schema (pair required/1–6, only `visualreport_report`, whitelisted args, rejected path/file keys) and the unchanged build-stage check shape.
+
+### Team handoff observed in E2E
+
+- In the precision E2E, after the blind critic + clean ledger round and before strict export, `review action=handoff` returned `ok:true` and `handoff-01`. Both `reviews/handoffs/handoff-01.json` and `handoff-01.md` existed; the snapshot had `kind="handoff"`, `contract.ok=true`, a non-empty evidence-lock SHA-256, one review engine check, zero open defects, and an artifact entry with role `evidenceLock` and `exists=true`.
+- Unit tests cover snapshot numbering, owner-grouped open defects (including unowned), hashed artifacts, no mutation of evidence files, the 10-action review schema and the appended `handoff` timeline event.
+
+### Shared runtime
+
+- With `BLENDER_ANYTHING_ENGINE_RUNTIME=<repo>/vendor/python`, the full precision E2E printed `PRECISION_E2E_PASS`: build, engine measure/checks, review-stage check and lock all ran against the shared selection.
+- Unit tests (3) confirm that shared provenance matches the vendored digest/file count (source `treeDigest` = `sha256:e496…`, `fileCount` 186, `manifestSha256:null`, `sourcePackage:"shared-runtime"`, `source:"shared"`, kernel version present), that the package directory itself is accepted as the env value, and that an invalid path fails with a direct remedy while the default remains vendored.
+- The lock seals the selected runtime's `treeDigest`/`manifestSha256`; verification compares them with the current selection, so changing the selected tree makes `evidenceCurrent` fail (same digest comparison used for the vendored tree). The shared E2E run did **not** separately mutate the shared tree to observe that failure; that is a mechanism/unit-level statement, not an E2E observation.
+- `doctor`'s required `precisionEngine` check validates the current selection and reports `shared` or `vendored` in its detail. The live doctor call below observed the default vendored selection; the shared selection was exercised in the shared precision E2E run and in unit tests (the doctor detail path formats `shared`/`vendored` from `getEngineInfo.source`).
+
+### Planar pose and benchmark observed
+
+- `tests/python/test_camera_pose.py` passed **24 tests** covering clean/noisy round trips, intrinsics variants, 4-point and off-axis/rolled cameras, front/back positive-depth ambiguity, refinement/DLT retention, homography-only/partial intrinsics, non-planar/too-few/collinear/coincident rejection, ill-conditioned cases, invalid args, units, strict JSON and dispatch.
+- Benchmark synthetic camera (6 coplanar points; `focal_px=400`; principal point `(320,240)`; image `640x480`; true position `[0,0,0.5]`; `R=diag(1,-1,-1)`): `homographyRmsPx = 9.568173158301911e-14` (≈9.57e-14 px), camera position error `2.0498542813631327e-15` m (≈2.05e-15 m), rotation max absolute error `2.9525623527184415e-15` (≈2.95e-15). `suggestedPlanCamera` was present with `confidence:"estimated"`, `source:"planar_pose"`, and the scene/plan were not written by the op.
+- Benchmark geometry (real five-tool flow): world AABB mm `[163.923, 163.923, 120]` with errors `[+43.923, +43.923, 0]`; declared part-frame OBB mm `[120, 120, 120]` with errors `[0, 0, 0]`; build-stage `audit_mesh` completed/pass; review-stage `visualreport_report` completed/pass; critic health `healthy` with 1 hidden control; strict contract export passed and the manifest recorded `contract.ok=true`.
+- The benchmark applies no hidden thresholds and no visual-quality score; it is a known-truth plumbing/accuracy check.
+
+### Live DSH profile reload (2026-12-29)
+
+- The current DSH profile was reloaded for `include:dsh-blender-anything`. The live skill catalog showed `blender-anything`, `blender-precision` and `blender-craft`; the disabled `blender-production` was not listed by default and is loaded when `BLENDER_ANYTHING_SKILL_PACK=full` is set.
+- Live `blender_anything_engine {action:"catalog"}` succeeded with **39 operations** across six families; `reference` has 10 operations including `planar_pose`.
+- Live `blender_anything_run {action:"doctor"}` succeeded with required `precisionEngine=ok` and five bundled-script checks (`ba_media.py`, `ba_blender.py`, `ba_compare.py`, `ba_engine.py`, `ba_precision.py`).
+- Scope: the live evidence covers reload/skill discovery, engine catalog and doctor. A full live `plan`/`build`/`compare`/`export` chain was **not** run; those flows are evidenced by the five-tool harness plus real Blender/Python E2E. No external catalog or third-party integration verification was performed.
+
+### Scope and limits of this verification
+
+- **What is verified:** final Node/Python totals; all five tool definitions; all seven explicit contract checks plus implicit `evidenceCurrent`; OBB auto/oriented/world behavior and legacy-receipt fallback; review-stage gate execution, binding, strict block, tamper detection and no-overwrite; handoff snapshot generation and evidence immutability; shared-runtime selection and full precision E2E rerun; planar-pose unit suite and benchmark accuracy; known-truth OBB benchmark; package validation, vendor integrity and pack hygiene; live DSH reload, 39-op catalog and doctor.
+- **What is not verified / known limits:** no 0.9.0 release exists (v0.9 features shipped in 1.0.0); no npm publish, tag, commit or external catalog update; no full live DSH chain; no multi-view SfM, real lens-distortion calibration, depth reconstruction or texture reprojection; planar pose is single-view and `Z=0` only, needs complete intrinsics for pose, cannot express roll, and may interpolate four noisy points exactly; only `visualreport_report` is review-contract-enabled; OBB is not minimum-volume; handoff is a point-in-time snapshot; only a controlled multi-Blender-version matrix or two-plugin benchmark is absent; ffmpeg/ffprobe-specific Python tests skipped (16) and optional Sculta/LPIPS/CLIP/glTF-validator paths were not exercised live; shared-runtime E2E used `vendor/python`, not an installed `dsh-blender-plugin` tree, and did not mutate a shared tree to observe `evidenceCurrent` failure in E2E.
+- **Earlier history:** the 0.8.0 and earlier addenda below remain as recorded at their dates; where they describe 0.8.0 limits (world-axis AABB only, no camera solve, v0.9/v1.0 plans), those statements are historical and superseded by this addendum.
+
+
+## 0.8.0 addendum — precision engine, evidence lock and contract gate (2026-12-29)
+
+Date: 2026-12-29 (Asia/Shanghai), Windows 11. Environment observed in this run: Node **24.15.0**, Python **3.12.10**, Blender **5.3.1** at `D:\tool\Blender 5.3\blender.exe`; ffmpeg/ffprobe not on PATH (OpenCV fallback); `SCULTA_PATH` unset. The commands below ran directly against the local `0.8.0` working tree at `D:\project\opensource\dsh-blender-anything` through the Node tool harness and real Blender/Python. The current DSH profile was also reloaded: the live catalog exposed five tools and both skills, and after fixing the engine output schema the reloaded session completed live `engine action=catalog` and `run action=doctor` (see below). Other 0.8.0 tool flows were not re-run live; they are covered by the five-tool harness and real Blender/Python E2E. The earlier DSH 0.4.0-rc.1 compatibility and live calibration smoke are retained in the working-tree addendum below (a pre-engine snapshot). This addendum records only what was observed in this run; no release/tag/tarball, npm publication or catalog PR update was made.
+
+### Commands observed
+
+| Command | Result observed |
+| --- | --- |
+| `node scripts/vendor_engine.mjs --check` | `VENDOR OK: 186 files, sha256:e49604308baf0e437b32f25458578d5a4ff063d147f3f876cc9c1599fdf05a2d`. |
+| `& 'D:\tool\Blender 5.3\blender.exe' -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/engine/smoke-boot.py` | Printed `BA_ENGINE_SMOKE` with `ok:true`: `boot:true`, 43 modules, `auditMesh.ok:true`, `auditMeasure.ok:true` (1 item), `imgtools.ok:true`, shapesolve ops `help/selftest/solve` (version 1), shapegen created `SmokeShade` (`dimensions [0.08, 0.08, 0.08]`). |
+| `npm run test:js` | **187 tests / 34 files — 185 pass, 2 skipped (optional live Sculta, no `SCULTA_PATH`), 0 fail**, exit 0; test runner duration 5.0 s. Two new `ENGINE_RESULT_SCHEMA` regression cases check the per-tool schema declaration and execute `catalog`/`help` with a small schema validator. |
+| `BLENDER_PATH='D:\tool\Blender 5.3\blender.exe' npm run test:py` | **105 tests in 105.074 s — OK (skipped=16)**; the 16 skips are ffmpeg/ffprobe-dependent. All 29 real-Blender tests executed against 5.3.1 and passed. |
+| `BLENDER_PATH='D:\tool\Blender 5.3\blender.exe' npm run test:e2e:precision` | **`PRECISION_E2E_PASS`** (details below), including a real engine `call` (`audit.audit_measure`) and strict-export/stale-input checks. |
+| `BLENDER_PATH='D:\tool\Blender 5.3\blender.exe' npm run test:e2e` | **`E2E PASS`** on Blender 5.3.1: doctor, ingest, plan, build (14 objects, 61,676 triangles, Mesh QA clean), compare, export, EEVEE, lookdev, review preset, ledger, build lock, refcam, recipe iteration 2, clay/wire, palette, blind critic and grader. |
+| `npm run validate` | **128 passed, 0 failed**; package manifest, bundle patch, locales, detail docs, icon, skill and required documents valid. |
+
+### Live DSH profile reload and engine output-schema fix
+
+- The current DSH 0.4.0-rc.1 profile was reloaded via `plugin_manager` (disable/enable of `include:dsh-blender-anything`). The live tool catalog exposed all five tools, including `blender_anything_engine`, and the live skill catalog exposed both `blender-anything` and `blender-precision`.
+- The first live `blender_anything_engine {action:"catalog"}` call was rejected by DSH output validation: the shared `RESULT_SCHEMA` declared `engine` as a string, while the engine tool returns runtime provenance as an object (`name`, `version`, `treeDigest`, ...). This was a real host-visible schema defect, not an engine execution failure.
+- Fix: `src/tools.js` now defines a separate `ENGINE_RESULT_SCHEMA` for the engine tool (`engine` as an object, with the rest of the shared fields); build/render keep the string `engine` field and the other four tools keep `RESULT_SCHEMA`. Two schema regression cases were added in `tests/js/precision-engine.test.mjs` (one checks that only the engine tool declares `engine` as an object; the other executes `catalog`/`help` and validates the result with a small schema checker), and the plugin was reloaded again.
+- After that reload, live `blender_anything_engine {action:"catalog"}` succeeded: 38 operations across six families, with `engine` as an object carrying `treeDigest`, `fileCount` and `version` (plus the other runtime provenance fields). Live `blender_anything_run {action:"doctor"}` also succeeded and included required `precisionEngine: ok` and five bundled-script checks (`ba_media.py`, `ba_blender.py`, `ba_compare.py`, `ba_engine.py`, `ba_precision.py`).
+- Scope: the live evidence covers plugin reload/discovery, engine `catalog` and run `doctor` only. No further live 0.8.0 tool flow (plan/build/compare/critic/export) was re-run in the live session for this addendum; those flows are evidenced by `test:e2e:precision`, `test:e2e` and the Node/Python layers. No external catalog submission, PR update or third-party integration verification was performed.
+
+### What the precision E2E observed
+
+The precision run starts from a synthetic 120 mm drawing through all five tool definitions (`ingest`, `plan`, `engine`, `run`, `review`):
+
+- `doctor` was `ok:true` and its required `precisionEngine` check reported vendored `dsh_blender_runtime` 3.1.0-alpha.2.1 with 186 files and a `sha256:` tree digest.
+- Calibration `cal-01` resolved to 2 px/mm on the declared `front elevation` plane with `confidence=measured`; three x/y/z tagged measurements returned 120 mm each.
+- The saved plan declared all seven explicit checks (`dimensions`, `builtDimensions`, `meshAudit`, `review`, `critic`, `ledger`, `engine`) plus the always-implicit `evidenceCurrent`, with one mapped object (`Base`), one build input (`build_params.json`) and `engineChecks: [{id:"mesh", op:"audit_mesh", args:{self_intersect:true}}]`.
+- Build succeeded, wrote `evidence/lock.json`, produced 2 renders and returned a completed/pass engine check. A real `blender_anything_engine action=call` for `audit.audit_measure` returned `completed`, no gate verdict, `sceneUnchanged:true`, a `call-01-*` receipt on disk and a `result.ok:true` measurement.
+- With a lock-bound compare (2 pairs), strict export returned `CONTRACT_NOT_MET` before critic existed and again before the ledger existed; both times the test asserted no `deliverables/` directory existed. Status showed `dimensions`, `builtDimensions`, `meshAudit` and `engine` passing and `critic` failing, then `critic` healthy after a 2-real + 1-hidden-control packet and an independent verdict with a fresh session.
+- After a clean ledger round, strict export succeeded. Manifest recorded contract ok, `evidence/lock.json` with sha, the same runtime tree digest as doctor, 2 review `pairRefs`, 1 passing `engineChecks` entry and 1 locked build input; REPORT contained `## Plan contract`, `## Evidence lock` and a not-held section.
+- Appending a byte to `build_params.json` made `evidenceCurrent` fail (`status.contract.ok=false`); the next strict export returned `CONTRACT_NOT_MET` and the existing manifest's SHA-256 was unchanged. Restoring the file made the contract pass and `readyForExport` true; `criticReview.latestVerdict` still reported `health.ok=true` and `independent=true`.
+- No Sculta was needed. The test printed `PRECISION_E2E_PASS` and removed its temporary project.
+
+### Scope and limits of this verification
+
+- Verified: vendor manifest/tree digest and bytecode exclusion; required `doctor` runtime check; headless engine boot and selected runtime operations; all five tool definitions; live DSH profile reload with five tools/two skills, engine output-schema fix, live engine catalog (38 ops/six families) and live run doctor (required `precisionEngine=ok`, five script checks); all seven explicit contract evaluators plus implicit `evidenceCurrent`; strict export with no writes/no overwrite; lock creation/verification and render-slot-only refresh rules; critic controls/health/provenance/binding; ledger registry/migration; current workspace links and package resources. No-contract export is exercised by the main E2E (the desk-lamp example has no contract). Advisory acceptance is validated in unit tests, but the advisory export continuation path was not separately observed in an E2E run.
+- **Not a camera solve.** Calibration is per-view 2D image-plane measurement; perspective depth and lens distortion are not corrected. `refcam` remains an explicit estimate.
+- **World-axis AABB only.** `builtDimensions` compares mapped objects' world AABBs; rotated parts can read larger than local dimensions. Oriented bounding boxes are a v0.9 plan, not delivered.
+- **Engine paths, not reference IDs.** `engine call` inputs are project-relative/absolute file paths; reference-ID resolution is not promised. Outputs are tool-managed. Only ten gate ops are allowed in contract `engineChecks`; other catalog operations (including file-based QC) can be called but do not enter the contract, and array-level QC is not exposed. Exploratory calls are not sealed by the build lock.
+- **No contract is not gated.** Old projects without `plan.contract` still export; their manifest records an existing lock when present. Contracts check only declared checks plus implicit `evidenceCurrent`; they are not a quality score and do not cover unlisted materials, colour, lighting, artistic quality or post-export GLB structure. Critic independence is a recorded declaration; hidden-control mapping is procedural, not cryptographic.
+- **Environment coverage.** Blender 5.3.1 was used for this run; Blender 5.2.1 and 5.3.1 were tested in earlier releases, but no controlled multi-version matrix was run and other versions are not claimed. ffmpeg/ffprobe-specific tests skipped (16), and optional Sculta/LPIPS/CLIP/glTF-validator paths were not exercised live. The current DSH profile was reloaded for live catalog/doctor checks; other 0.8.0 tool flows were not re-run live, and the earlier DSH 0.4.0-rc.1 four-tool snapshot is retained below only as history.
+- **No publication or roadmap claims.** No 0.8.0 tag, tarball, npm publication or external catalog PR update exists from this work. v0.9 (`blender-craft` skill, review-stage contract checks, oriented bounding boxes, team handoff) and v1.0 (shared runtime, camera solve/benchmark, optional full skill pack) are plans, not implemented in 0.8.0.
+
+## 0.8.0 working-tree addendum — DSH 0.4.0-rc.1 compatibility and reference calibration (2026-12-29)
+
+> Historical snapshot note: this check was recorded before the precision-engine, evidence-lock and contract work landed. Its “four tools + one skill” observations describe that earlier working tree and are retained as history; the final 0.8.0 state is the addendum above.
+
+Date: 2026-12-29 (Asia/Shanghai) on Windows 11; DSH **0.4.0-rc.1** (Desktop profile); Blender **5.3.1** at `D:\tool\Blender 5.3\blender.exe`; Node 24.15.0; Python 3.12.10; Pillow 12.2.0; NumPy 2.5.5; OpenCV 5.1.0; ffmpeg/ffprobe not on PATH (OpenCV fallback). The plugin source is the local link at `D:\project\opensource\dsh-blender-anything`; it was reloaded by toggling its bundle row with `plugin_manager set_bundle` (off, then on). The `dsh-blender-plugin` fixes from the same session are recorded in [precision-comparison-2026-12-29.md](precision-comparison-2026-12-29.md); this section records the anything side.
+
+### DSH 0.4 compatibility
+
+- **Before:** `plugin_manager list_bundles` reported `dsh-blender-anything` with `error.code = "incompatible-version"`, `requirements: { "engines.dsh": ">=0.3.0-rc.3 <0.4.0-0" }`, `runtimeVersion: "0.4.0-rc.1"`; `rows: []`, and the session had no `blender_anything_*` tools or `blender-anything` skill.
+- **Classification:** read the DSH 0.4 upgrade index (`docs/upgrade-guide/README.md`) for the releases from the declared support floor to 0.4.0-rc.1. No applicable guide item touches this plugin's surfaces (`ctx.effect`, `ctx.tools.register`, `ctx.inject(['skills'])`, `registerProvider`, `defineTool`, config, or stored project data), so this was a stale declaration rather than a changed surface.
+- **Change:** `package.json` and `package-lock.json` now declare `engines.dsh: >=0.3.0-rc.3 <0.5.0-0` and the optional `@deepseek-ai/dsh-tools` peer range matches. `@deepseek-ai/dsh-tools` is 0.4.0-rc.1 in the running installation; its `defineTool` export was checked by reading `lib/index.js`.
+- **After:** the bundle row has `rows: [{rowId:"dsh-blender-anything", moduleName:"dsh-blender-anything", entryId:"include:dsh-blender-anything"}]` and no error; a fresh catalog exposes the four `blender_anything_*` tools and the `blender-anything` skill; `blender_anything_run {action:"doctor"}` returned `ok:true` with Blender 5.3.1, Python 3.12.10, Pillow/NumPy/OpenCV and all bundled scripts present (ffmpeg/ffprobe and Sculta are optional and absent).
+
+### Calibration and measurement
+
+- New `blender_anything_plan` actions `calibrate` and `measure` (implemented in `src/measure.js`) were exercised through the live DSH 0.4 tool catalog on `D:\project\opensource\.tmp\precision-check-lamp` (three desk-lamp stills ingested with `measurement_grid: true`).
+- Calibration call: `{action:"calibrate", image:"image-01", p1:[596,1272], p2:[1058,1272], known_mm:176, label:"base diameter", plane:"base top plane"}` → `cal-01`, `px=462`, `pxPerMm=2.625`, `status:"single-pair"`, `confidence:"measured"`, with the 2D image-plane caveat and a warning that a single length cannot be checked for consistency. It appended a `plan` timeline event and wrote `references/calibrations.json`.
+- Measurement call: `{action:"measure", calibration:"cal-01", pairs:[{label:"base diameter check", p1:[596,1272], p2:[1058,1272]}]}` → `meas-01`, `px=462`, `mm=176`, `m=0.176`, `confidence:"measured"`; wrote `references/measurements.json`, appended a `plan` event and returned ready-to-paste `planEvidence`.
+- The endpoints were read by eye from the 100 px grid and only one length was supplied. This is a **plumbing smoke test, not a precision claim**; it demonstrates the same-plane scope (a base-plane scale must not be used for the shade rim at another depth) as much as the happy path.
+- Unit coverage: `tests/js/measure.test.mjs` (6 tests) covers source/frame/closeup/grid resolution and bounds (including source-pixel closeup grids), known-length consistency and tolerance, measurement conversion, persistence/evidence and path mode with explicit `image_width`/`image_height`. `npm test` and `npm run validate` were re-run (below).
+
+### Commands observed
+
+| Command | Result |
+| --- | --- |
+| `plugin_manager list_bundles` before | `error: incompatible-version`, `engines.dsh: >=0.3.0-rc.3 <0.4.0-0`, `runtimeVersion: 0.4.0-rc.1`, `rows: []` |
+| `plugin_manager set_bundle` off → on | `application: "applied"` both times; bundle row active with `include:dsh-blender-anything`; fresh catalog lists the 4 tools + skill |
+| `blender_anything_run {action:"doctor"}` | `ok:true`; `blender: 5.3.1`, `python: 3.12.10`, `pillow: 12.2.0`, `numpy: 2.5.5`, `opencv: 5.1.0`; ffmpeg/ffprobe and Sculta optional-absent; `video.effective: opencv` |
+| `blender_anything_plan` calibrate → measure | `cal-01` / `meas-01` as described above; both `ok:true`; files and timeline events present |
+| `npm test` | **Node 98 tests / 26 files — 96 pass, 2 optional live-Sculta skipped, 0 fail**; **Python 105 tests in 114.552 s — OK (skipped=16 ffmpeg/ffprobe-only)** |
+| `npm run validate` | **128 passed, 0 failed** |
+| `npm run test:e2e` | **PASS** on Blender 5.3.1: ingest → plan → build → compare → export; EEVEE preview, lookdev, presets, build lock, refcam, recipe (iteration 2), clay/wire, palette, blind critic and relative-only grader all passed. |
+
+### Limits
+
+- Calibration is a 2D image-plane ruler: no camera solve, no perspective-depth or lens-distortion correction, no automatic point picking. The live smoke test used manually read endpoints and a single known length.
+- DSH 0.4 verification used the index plus the plugin's actual import/registration surfaces; it is not a full review of every 0.4 change. No version exemption was requested.
+- No controlled head-to-head benchmark against `dsh-blender-plugin` was run in this session; see the comparison record for the capability-based assessment and proposed benchmark.
+- This was the 0.7.1 working tree with unreleased changes at the time of this earlier snapshot; no release tarball or push was made then.
+
+## Blender 5.3.1 compatibility addendum — 2026-12-28
+
+Candidate open-source projects and absorption recommendations: [open-source-survey-2026-12-28.md](open-source-survey-2026-12-28.md).
+
+Date: 2026-12-28 (Asia/Shanghai). Re-ran the real-Blender layer after installing Blender **5.3.1** at `D:\tool\Blender 5.3\blender.exe` (build hash `6dba84d904e6`, build date 2026-12-08). Environment: Windows 11, Node 24.15.0, DSH 0.3.0-rc.3, Python 3.12.10, Pillow 12.2.0, NumPy 2.5.5, OpenCV 5.1.0. ffmpeg/ffprobe were not on PATH for this run, so the OpenCV video path was used and the ffmpeg-only tests were skipped.
+
+### Changes required
+
+- `src/runtime.js`: the untested-version warning now recognises the tested range Blender 5.2.x and 5.3.x only. It previously accepted any `5.x` without a warning. Blender 5.3.1 now passes with no warning, and 4.x/5.0/5.1 get an honest warning.
+- `tests/python/test_blender.py`: default discovery now checks `D:/tool/Blender 5.3/blender.exe` then `D:/tool/Blender 5.2/blender.exe` (after `BLENDER_PATH`); skip text/docstring updated.
+- `tests/e2e/run-e2e.mjs`: doctor's version assertion now accepts `5.2.x` or `5.3.x` instead of hard-requiring `5.2`.
+- Documentation/locale/market metadata now state Blender 5.2–5.3 (tested 5.2.1 and 5.3.1) and point the example path at `D:\tool\Blender 5.3\blender.exe`.
+- No change was needed in `scripts/ba_blender.py`, the tool schemas, config fields, Sculta integration or exported artifacts for 5.3.1. All 29 real-Blender tests and the full e2e pass unchanged.
+
+### Commands observed
+
+| Command | Result |
+| --- | --- |
+| `doctor` (explicit `blenderPath`) | `ok=true`; `runtime.blenderVersion=5.3.1`; `warnings=[]`; required checks pass. Without `blenderPath`, auto-discovery also selects `D:\tool\Blender 5.3\blender.exe`. |
+| `BLENDER_PATH='D:\tool\Blender 5.3\blender.exe' npm test` | **Node 92 tests / 25 files: 90 pass, 2 optional live-Sculta tests skipped, 0 fail.** **Python 105 tests: OK (skipped=16)** in 80.363 s — all 29 real-Blender tests executed against 5.3.1 and passed. The 16 skips are ffmpeg/ffprobe-dependent (not on PATH this run); this is not a new failure. |
+| `BLENDER_PATH=... npm run test:e2e` | **PASS** on 5.3.1: doctor, ingest, plan, build (14 objects, 61,676 triangles, Mesh QA clean), compare, export, EEVEE preview (16.6 s), lookdev (1.7 s), presets, ledger, refcam, lock, recipe, clay/wire, critic/grader all passed. |
+| `npm run validate` | **128 passed, 0 failed** after the changes. |
+
+### Limits
+
+- Blender 5.3.1 is the current stable release (released 2026-12-08), not the previous 5.2 LTS. Existing 5.2.1 support was not removed: the defaults still try 5.3 then 5.2.
+- This validates the plugin's own default/Workbench/EEVEE/lookdev/export paths, not every possible user build.py. Blender 5.3 changed some Bpy APIs (e.g. compositor one-tree-per-scene → `scene.compositor_effects`, glTF export image compression flags, default Vulkan backend); user build scripts that rely on removed 4.x APIs still need their own migration. The bundled `build-guide.md` now says 5.2–5.3.
+- This run is with the 0.7.1 working tree; no push/release was made for this addendum.
+
 
 ## Environment
 

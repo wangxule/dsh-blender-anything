@@ -3,17 +3,31 @@ import { existsSync, statSync } from 'node:fs'
 import { mkdir, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { runProcess } from './process.js'
-import { parseLastJsonObject, nowIso, isRecord } from './util.js'
+import { parseLastJsonObject, nowIso, isRecord, sha256File } from './util.js'
 import { ensureProjectDir, loadProject, readPlan, readReference, projectPaths, iterationLabel } from './project.js'
-import { findPython, scriptPath } from './runtime.js'
-import { validatePlan, planStats } from './plan.js'
+import { findPython, scriptPath, requireRuntime } from './runtime.js'
+import { validatePlan, planStats, knownReferenceIds } from './plan.js'
 import { recentTimeline, timelineEvents, buildScriptState } from './journal.js'
 import { reconcilePlanBounds } from './audit.js'
 import { deriveAcceptance } from './acceptance.js'
 import { iterationLedgerSummary } from './iteration-ledger.js'
+import { currentLockSha256 } from './evidence-lock.js'
+import { evaluateContract, resolveContract } from './contract.js'
+import { runReviewEngineChecks } from './engine.js'
 
 function toRel(projectDir, filePath) {
   return path.relative(projectDir, filePath).split(path.sep).join('/')
+}
+
+function pathKey(projectDir, filePath) {
+  const absolute = path.isAbsolute(filePath) ? path.resolve(filePath) : path.resolve(projectDir, filePath)
+  return process.platform === 'win32' ? absolute.toLowerCase() : absolute
+}
+
+function storedProjectPath(projectDir, absolute) {
+  const rel = path.relative(projectDir, absolute)
+  if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return rel.split(path.sep).join('/')
+  return absolute.split(path.sep).join('/')
 }
 
 function isImageFile(file) {
@@ -101,7 +115,11 @@ export function buildReferenceLookup(projectDir, reference) {
       map.set(grid.path, p)
     }
   }
-  if (derived.imageOverview) map.set('imageOverview', path.resolve(projectDir, derived.imageOverview))
+  if (derived.imageOverview) {
+    const overview = path.resolve(projectDir, derived.imageOverview)
+    map.set('imageOverview', overview)
+    map.set(derived.imageOverview, overview)
+  }
   return map
 }
 
@@ -155,6 +173,7 @@ export async function compareAction(options) {
   const argsBase = [scriptPath('ba_compare.py'), '--project-dir', projectDir, '--out', sheetPath, '--report', reportPath, '--overlay-dir', paths.reviewsDir]
   let report
   let expectedPairs = []
+  let pairRefs = []
   let mode = 'gallery'
   if (pairs === undefined || pairs === null) {
     if (latest.files.length === 0) throw new Error('No rendered previews exist yet. Call blender_anything_run action=build or action=render first, or pass pairs to compare references with renders.')
@@ -169,6 +188,13 @@ export async function compareAction(options) {
     if (pairs.length > 6) throw new Error('A comparison sheet accepts at most 6 pairs. Split the review into multiple calls.')
     const reference = await readReference(projectDir)
     const lookup = buildReferenceLookup(projectDir, reference)
+    const aliasesByPath = new Map()
+    for (const [token, raw] of lookup.entries()) {
+      if (typeof raw !== 'string') continue
+      const key = pathKey(projectDir, raw)
+      if (!aliasesByPath.has(key)) aliasesByPath.set(key, [])
+      aliasesByPath.get(key).push(token)
+    }
     const resolved = []
     for (let index = 0; index < pairs.length; index += 1) {
       const pair = pairs[index]
@@ -184,7 +210,18 @@ export async function compareAction(options) {
         if (pair[field] === undefined || pair[field] === null) continue
         masks[field] = resolveMaskToken(pair[field], projectDir, `pairs[${index}].${field}`)
       }
-      resolved.push({ label: typeof pair.label === 'string' && pair.label.trim() ? pair.label.trim() : `Pair ${index + 1}`, reference: ref, render, ...masks })
+      const label = typeof pair.label === 'string' && pair.label.trim() ? pair.label.trim() : `Pair ${index + 1}`
+      resolved.push({ label, reference: ref, render, ...masks })
+      const referenceAbsolute = path.resolve(projectDir, ref)
+      const renderAbsolute = path.resolve(projectDir, render)
+      pairRefs.push({
+        label,
+        referenceIds: aliasesByPath.get(pathKey(projectDir, referenceAbsolute)) || [],
+        referencePath: storedProjectPath(projectDir, referenceAbsolute),
+        referenceSha256: await sha256File(referenceAbsolute),
+        renderPath: storedProjectPath(projectDir, renderAbsolute),
+        renderSha256: await sha256File(renderAbsolute),
+      })
     }
     expectedPairs = resolved
     mode = 'pairs'
@@ -195,8 +232,57 @@ export async function compareAction(options) {
     report = parsed
   }
   const now = nowIso()
+  let reviewEvidence = null
+  let reviewEngineResult = { summaries: [], warnings: [] }
   if (mode === 'pairs' && project) {
-    project.latestReview = { sheet: toRel(projectDir, sheetPath), report: toRel(projectDir, reportPath), at: now, pairs: expectedPairs.length, iteration: latest.iteration }
+    const lockSha256 = await currentLockSha256(projectDir)
+    let reportSha256 = null
+    let sheetSha256 = null
+    try { reportSha256 = await sha256File(reportPath) } catch { reportSha256 = null }
+    try { sheetSha256 = await sha256File(sheetPath) } catch { sheetSha256 = null }
+    const buildIteration = project.latestBuild?.ok === true ? project.latestBuild.iteration : null
+    let reviewChecks = []
+    const contractWarnings = []
+    try {
+      const plan = await readPlan(projectDir)
+      if (isRecord(plan) && plan.contract !== undefined) {
+        let reference = null
+        try { reference = await readReference(projectDir) } catch { reference = null }
+        const resolved = resolveContract(plan.contract, plan, { knownReferenceIds: reference ? knownReferenceIds(reference) : null })
+        if (resolved.ok) {
+          reviewChecks = resolved.contract.engineChecks.filter((check) => check.stage === 'review')
+        } else {
+          contractWarnings.push('Review-stage contract checks were not run because plan.contract is invalid: ' + resolved.errors.slice(0, 4).join(' '))
+        }
+      }
+    } catch (error) {
+      contractWarnings.push('Review-stage contract checks were not run because plan.json could not be read: ' + (error instanceof Error ? error.message : String(error)))
+    }
+    if (reviewChecks.length > 0) {
+      const runtime = await requireRuntime(config || {}, projectDir, signal)
+      const reviewId = path.parse(reportPath).name
+      reviewEngineResult = await runReviewEngineChecks({
+        projectDir, reviewId, checks: reviewChecks, pairRefs,
+        reviewMeta: { buildIteration, lockSha256, reportSha256, sheetSha256 },
+        blenderPath: runtime.blender,
+        timeoutMs: (config?.blenderTimeoutSeconds ?? 120) * 1000,
+        signal,
+      })
+      reviewEngineResult.warnings = [...contractWarnings, ...(reviewEngineResult.warnings || [])]
+    } else if (contractWarnings.length > 0) {
+      reviewEngineResult.warnings = contractWarnings
+    }
+    reviewEvidence = {
+      lockSha256, reportSha256, sheetSha256, pairRefs,
+      buildIteration,
+      ...(reviewEngineResult.summaries.length > 0 ? { reviewEngineChecks: reviewEngineResult.summaries } : {}),
+    }
+    project.latestReview = {
+      sheet: toRel(projectDir, sheetPath), report: toRel(projectDir, reportPath), at: now,
+      pairs: expectedPairs.length, iteration: latest.iteration,
+      buildIteration: reviewEvidence.buildIteration, lockSha256, reportSha256, sheetSha256, pairRefs,
+      ...(reviewEngineResult.summaries.length > 0 ? { reviewEngineChecks: reviewEngineResult.summaries } : {}),
+    }
     await saveProjectSafe(projectDir, project)
   } else if (mode === 'gallery' && project) {
     project.latestRenderSheet = { sheet: toRel(projectDir, sheetPath), report: toRel(projectDir, reportPath), at: now, images: latest.files.length, iteration: latest.iteration }
@@ -210,15 +296,16 @@ export async function compareAction(options) {
     const silhouetteOverlays = pairDetails.map((item) => item.silhouette?.overlayPath).filter((value) => typeof value === 'string')
     const silhouetteCount = pairDetails.filter((item) => item.silhouette?.available === true).length
     const explicitMaskPairs = pairDetails.filter((item) => item.silhouette?.maskSource === 'explicit-mask' || item.silhouette?.maskSource === 'mixed').length
-    const reportWarnings = Array.isArray(report.warnings) ? report.warnings : []
+    const reportWarnings = [...(Array.isArray(report.warnings) ? report.warnings : []), ...(reviewEngineResult.warnings || [])]
     const overlayStep = silhouetteOverlays.length > 0
       ? `Inspect the bbox-normalized silhouette overlay(s) with read_image (green = reference-only / missing, pink = render-only / extra): ${silhouetteOverlays.join(', ')}. Treat them as shape diagnostics, not same-camera accuracy.`
       : null
     return {
       ok: true, action: 'compare', mode, projectDir, iteration: latest.iteration,
-      sheetPath, reportPath, pairs: pairDetails, silhouetteOverlays, silhouetteAvailablePairs: silhouetteCount,
+      sheetPath, reportPath, pairs: pairDetails, pairRefs, reviewBinding: reviewEvidence, silhouetteOverlays, silhouetteAvailablePairs: silhouetteCount,
+      ...(reviewEngineResult.summaries.length > 0 ? { reviewEngineChecks: reviewEngineResult.summaries } : {}),
       silhouetteNote: 'Silhouette metrics are bbox-normalized shape diagnostics (grey = overlap, green = reference-only/missing, pink = render-only/extra), not same-camera alignment or an accuracy score. Supplied referenceMask/renderMask paths override the automatic mask for that side (maskSource "explicit-mask", or "mixed" when only one side is explicit). Without an explicit mask, silhouette is unavailable when the image border is not a uniform background.',
-      summary: `Built comparison sheet ${sheetPath} with ${expectedPairs.length} reference/render pair(s). Pixel metrics are heuristic diagnostics, not an accuracy score.` + (silhouetteCount > 0 ? ` Silhouette comparison available for ${silhouetteCount} pair(s), bbox-normalized.` : '') + (explicitMaskPairs > 0 ? ` Explicit silhouette masks were used for ${explicitMaskPairs} pair(s); a supplied mask overrides the automatic mask for that side.` : ''),
+      summary: `Built comparison sheet ${sheetPath} with ${expectedPairs.length} reference/render pair(s). Pixel metrics are heuristic diagnostics, not an accuracy score.` + (silhouetteCount > 0 ? ` Silhouette comparison available for ${silhouetteCount} pair(s), bbox-normalized.` : '') + (explicitMaskPairs > 0 ? ` Explicit silhouette masks were used for ${explicitMaskPairs} pair(s); a supplied mask overrides the automatic mask for that side.` : '') + (reviewEngineResult.summaries.length > 0 ? ` Ran ${reviewEngineResult.summaries.length} review-stage contract check(s); ${reviewEngineResult.summaries.filter((check) => check.verdict === 'pass').length} passed.` : ''),
       warnings: reportWarnings,
       nextSteps: [
         `Inspect the comparison sheet with read_image: ${sheetPath}`,
@@ -255,6 +342,19 @@ export async function statusAction(options) {
   const reference = await readReference(projectDir)
   const plan = await readPlan(projectDir)
   const planValidation = plan ? validatePlan(plan, reference) : null
+  let contractResult = null
+  if (plan && plan.contract !== undefined) {
+    try {
+      contractResult = await evaluateContract(projectDir, { project, plan, reference })
+    } catch (error) {
+      contractResult = {
+        ok: false, exists: true, acceptance: plan.contract?.acceptance === 'advisory' ? 'advisory' : 'strict',
+        contract: null, requiredChecks: [], checks: [],
+        errors: ['Contract evaluation failed: ' + (error instanceof Error ? error.message : String(error))],
+        warnings: [], coverage: null, notHeld: [],
+      }
+    }
+  }
   const latest = await collectLatestRenders(projectDir, project, config)
   const allTimeline = timelineEvents(project)
   const timeline = allTimeline.slice(-10)
@@ -262,7 +362,7 @@ export async function statusAction(options) {
   const buildScript = await buildScriptState(projectDir, project)
   const iterationLedger = await iterationLedgerSummary(projectDir)
   const warnings = []
-  if (buildScript.changed) warnings.push('build.py has changed since the latest successful build; run action=build before exporting so scene.blend matches the current script.')
+  if (buildScript.changed) warnings.push(`${buildScript.path} has changed since the latest successful build; run action=build before exporting so scene.blend matches the current script.`)
   const checklist = []
   const sources = Array.isArray(reference?.sources) ? reference.sources : []
   const derived = reference?.derived || {}
@@ -294,8 +394,29 @@ export async function statusAction(options) {
   checklist.push({ id: 'meshAudit', ok: meshAuditOk, detail: meshAuditDetail })
   checklist.push({ id: 'renders', ok: latest.files.length > 0, detail: latest.files.length > 0 ? `${latest.files.length} view(s) in ${latest.iteration ? iterationLabel(latest.iteration) : 'a render directory'}` : 'No preview renders; run action=build or action=render' })
   const review = project?.latestReview
-  const reviewOk = Boolean(review && existsSync(path.resolve(projectDir, review.sheet)))
-  checklist.push({ id: 'review', ok: reviewOk, detail: reviewOk ? `${review.pairs} pair(s) in ${review.sheet}` : 'No comparison sheet yet; call blender_anything_review action=compare with pairs' })
+  let contractAdvisory = false
+  if (contractResult) {
+    contractAdvisory = contractResult.acceptance === 'advisory' || plan?.contract?.acceptance === 'advisory'
+    const failedChecks = Array.isArray(contractResult.checks) ? contractResult.checks.filter((check) => check && check.ok !== true).map((check) => check.name) : []
+    const contractDetail = contractResult.ok === true
+      ? 'met (' + (contractResult.acceptance || 'strict') + '); ' + (contractResult.requiredChecks || []).join(', ')
+      : 'not met' + (contractAdvisory ? ' (advisory; export not blocked)' : '') + ': ' + ((contractResult.errors || []).length) + ' error(s)' + (failedChecks.length > 0 ? '; failed: ' + failedChecks.join(', ') : '')
+    checklist.push({ id: 'contract', ok: contractResult.ok === true || contractAdvisory, detail: contractDetail })
+    if (contractResult.ok !== true) {
+      warnings.push(contractAdvisory
+        ? 'Plan contract (advisory) is not met; export is not blocked. Review the advisory errors when convenient.'
+        : 'Plan contract is not met; strict export will be blocked. Resolve the contract checks and evidence staleness first.')
+    }
+  }
+  const reviewSheetExists = Boolean(review && typeof review.sheet === 'string' && existsSync(path.resolve(projectDir, review.sheet)))
+  const reviewIterationCurrent = !Number.isInteger(review?.buildIteration) || (project?.latestBuild?.ok === true && review.buildIteration === project.latestBuild.iteration)
+  const reviewOk = reviewSheetExists && reviewIterationCurrent
+  const reviewDetail = reviewOk
+    ? `${review.pairs} pair(s) in ${review.sheet}`
+    : reviewSheetExists
+      ? `Latest comparison is for build iteration ${review.buildIteration} but the current build iteration is ${project?.latestBuild?.iteration ?? 'missing'}; rerun action=compare with pairs`
+      : 'No comparison sheet yet; call blender_anything_review action=compare with pairs'
+  checklist.push({ id: 'review', ok: reviewOk, detail: reviewDetail })
   const deliverables = project?.deliverables
   const deliveryOk = Boolean(deliverables && existsSync(path.resolve(projectDir, deliverables.glb)) && existsSync(path.resolve(projectDir, deliverables.blend)))
   const acceptance = deriveAcceptance({
@@ -323,6 +444,7 @@ export async function statusAction(options) {
     else if (item.id === 'review') nextSteps.push('Call blender_anything_review action=compare with reference/render pairs.')
     else if (item.id === 'deliverables') nextSteps.push('Call blender_anything_run action=export when the model and review are acceptable.')
   }
+  if (contractResult && contractResult.ok !== true && !contractAdvisory) nextSteps.push('Resolve the failed contract checks or evidence staleness, then rerun action=status. Strict export stays blocked until the contract is met.')
   const summaryParts = []
   summaryParts.push(project?.title || path.basename(projectDir))
   if (project?.latestBuild?.ok) summaryParts.push(`latest build iteration ${project.latestBuild.iteration} (${latest.files.length} render(s))`)
@@ -333,6 +455,7 @@ export async function statusAction(options) {
   if (planReconciliation?.available) summaryParts.push(`plan/bounds check: ${planReconciliation.level}`)
   summaryParts.push(acceptance.ok ? 'acceptance checks pass' : `acceptance incomplete (${acceptance.missing.join(', ')})`)
   if (deliveryOk) summaryParts.push(`exported ${deliverables.glb}`)
+  if (contractResult) summaryParts.push(contractResult.ok ? 'plan contract met' : (contractAdvisory ? 'plan contract not met (advisory)' : 'plan contract not met'))
   const result = {
     ok: true, action: 'status', projectDir, title: project?.title || path.basename(projectDir),
     summary: summaryParts.join('; ') + '.',
@@ -345,7 +468,7 @@ export async function statusAction(options) {
       review: review || null,
       deliverables: deliverables || null,
       missing,
-      readyForExport: buildOk && latest.files.length > 0,
+      readyForExport: buildOk && latest.files.length > 0 && (!contractResult || contractResult.ok === true || contractAdvisory),
       timelineTotal,
       buildScript,
       meshAudit,
@@ -356,6 +479,7 @@ export async function statusAction(options) {
     },
     timeline,
     acceptance,
+    contract: contractResult,
     checklist,
     artifacts: {
       projectJson: artifact(paths.projectJson, projectDir),
@@ -363,7 +487,7 @@ export async function statusAction(options) {
       evidenceMd: artifact(paths.evidenceMd, projectDir),
       planJson: artifact(paths.planJson, projectDir),
       planMd: artifact(paths.planMd, projectDir),
-      buildScript: artifact(paths.buildScript, projectDir),
+      buildScript: artifact(path.resolve(projectDir, buildScript.path), projectDir),
       scene: artifact(paths.sceneBlend, projectDir),
       renders: latest.files.map((file) => artifact(file, projectDir)).filter(Boolean),
       reviewSheet: reviewOk ? artifact(path.resolve(projectDir, review.sheet), projectDir) : null,

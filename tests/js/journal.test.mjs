@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
@@ -49,6 +49,28 @@ test('timeline keeps the latest 200 events and supports legacy projects with no 
     assert.deepEqual(recentTimeline({ timeline: 'broken' }, 5), [])
     assert.equal(await recordTimelineEvent(dir, { kind: 'not-a-kind' }), null)
     await assert.rejects(() => appendTimelineEvent(dir, { kind: 'not-a-kind' }), /Timeline event kind/)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('buildScriptState follows latestBuild.script instead of assuming build.py', async () => {
+  const dir = await tempProject()
+  try {
+    await mkdir(path.join(dir, 'scripts'), { recursive: true })
+    await writeFile(path.join(dir, 'build.py'), 'print("default")\n', 'utf8')
+    await writeFile(path.join(dir, 'scripts', 'custom.py'), 'print("custom")\n', 'utf8')
+    await updateProject(dir, 'Lamp', (project) => { project.latestBuild = { ok: true, iteration: 1, script: 'scripts/custom.py', scriptSha256: sha('print("custom")\n') } })
+    let state = await buildScriptState(dir, await loadProject(dir))
+    assert.equal(state.path, 'scripts/custom.py')
+    assert.equal(state.exists, true)
+    assert.equal(state.changed, false)
+    assert.equal(state.sha256, sha('print("custom")\n'))
+    await writeFile(path.join(dir, 'scripts', 'custom.py'), 'print("changed")\n', 'utf8')
+    state = await buildScriptState(dir, await loadProject(dir))
+    assert.equal(state.changed, true)
+    await updateProject(dir, 'Lamp', (project) => { project.latestBuild = { ok: true, iteration: 2, script: '../outside.py', scriptSha256: sha('print("default")\n') } })
+    state = await buildScriptState(dir, await loadProject(dir))
+    assert.equal(state.path, 'build.py')
+    assert.equal(state.exists, true)
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 

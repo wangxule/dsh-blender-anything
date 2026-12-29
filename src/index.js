@@ -43,7 +43,7 @@ export const Config = Schema
   : undefined
 
 /**
- * Register the bundled skill and four DSH tools. Every registration is an effect, so
+ * Register the bundled skill and five DSH tools. Every registration is an effect, so
  * plugin unload and HMR remove the tools and the skill provider.
  */
 export function apply(ctx, rawConfig) {

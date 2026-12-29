@@ -1,6 +1,10 @@
 /** Evidence-backed modeling plan validation and Markdown rendering. */
 import { CONFIDENCE_LEVELS } from './constants.js'
 import { isRecord } from './util.js'
+import { validateContract } from './contract.js'
+import { knownReferenceIds } from './reference.js'
+
+export { knownReferenceIds } from './reference.js'
 
 const ID_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/
 
@@ -10,6 +14,10 @@ function nonEmptyString(value) {
 
 function isVec3(value, { positive = false } = {}) {
   return Array.isArray(value) && value.length === 3 && value.every((n) => typeof n === 'number' && Number.isFinite(n) && (!positive || n > 0))
+}
+
+function isRelativeProjectPath(value) {
+  return typeof value === 'string' && value.trim().length > 0 && !/^[A-Za-z]:/.test(value) && !value.startsWith('/') && !value.startsWith('\\') && !value.split(/[\\/]/).includes('..')
 }
 
 export function planStats(plan) {
@@ -24,25 +32,6 @@ export function planStats(plan) {
     assumptions: Array.isArray(plan?.assumptions) ? plan.assumptions.length : 0,
     byConfidence: counts,
   }
-}
-
-function knownReferenceIds(reference) {
-  const ids = new Set()
-  if (!isRecord(reference)) return ids
-  for (const source of Array.isArray(reference.sources) ? reference.sources : []) if (source?.id) ids.add(source.id)
-  const derived = isRecord(reference.derived) ? reference.derived : {}
-  for (const frame of Array.isArray(derived.frames) ? derived.frames : []) if (frame?.id) ids.add(frame.id)
-  for (const closeup of Array.isArray(derived.closeups) ? derived.closeups : []) if (closeup?.id) ids.add(closeup.id)
-  if (derived.imageOverview) ids.add(derived.imageOverview)
-  for (const sheet of Array.isArray(derived.videoSheets) ? derived.videoSheets : []) {
-    if (sheet?.videoId) ids.add(sheet.videoId)
-    if (sheet?.path) ids.add(sheet.path)
-  }
-  for (const grid of Array.isArray(derived.grids) ? derived.grids : []) {
-    if (grid?.id) ids.add(grid.id)
-    if (grid?.path) ids.add(grid.path)
-  }
-  return ids
 }
 
 /**
@@ -86,6 +75,7 @@ export function validatePlan(plan, reference = null) {
   if (!parts) errors.push('plan.parts must be an array of model parts')
   else if (parts.length === 0) errors.push('plan.parts must contain at least one part')
   const partIds = new Set()
+  const objectOwners = new Map()
   if (parts) {
     parts.forEach((part, index) => {
       const where = `plan.parts[${index}]`
@@ -106,7 +96,38 @@ export function validatePlan(plan, reference = null) {
       if (part.position_m !== undefined && !isVec3(part.position_m)) errors.push(`${where}.position_m must be three finite numbers [x, y, z] in metres`)
       if (part.rotation_deg !== undefined && !isVec3(part.rotation_deg)) errors.push(`${where}.rotation_deg must be three finite numbers in degrees`)
       if (part.confidence === 'measured' && part.dimensions_m === undefined) warnings.push(`${where} (${part.name}) is marked measured but omits dimensions_m; add the measured dimensions when available`)
+      if (part.objects !== undefined) {
+        if (!Array.isArray(part.objects) || part.objects.length === 0 || part.objects.some((name) => !nonEmptyString(name))) {
+          errors.push(`${where}.objects must be a non-empty array of Blender object names when present`)
+        } else {
+          const own = new Set()
+          for (const name of part.objects) {
+            if (own.has(name)) errors.push(`${where}.objects lists ${JSON.stringify(name)} more than once`)
+            own.add(name)
+            const owner = objectOwners.get(name)
+            if (owner && owner !== part.id) errors.push(`${where}.objects maps ${JSON.stringify(name)} to more than one part (${JSON.stringify(owner)}, ${JSON.stringify(part.id)})`)
+            else objectOwners.set(name, part.id)
+          }
+        }
+      }
+      if (part.objects === undefined && nonEmptyString(part.id)) {
+        const owner = objectOwners.get(part.id)
+        if (owner && owner !== part.id) errors.push(`${where}: default object ${JSON.stringify(part.id)} is already mapped to part ${JSON.stringify(owner)}`)
+        else objectOwners.set(part.id, part.id)
+      }
     })
+  }
+
+  if (plan.buildInputs !== undefined) {
+    if (!Array.isArray(plan.buildInputs) || plan.buildInputs.length === 0 || plan.buildInputs.some((file) => !isRelativeProjectPath(file))) {
+      errors.push('plan.buildInputs must be a non-empty array of relative file paths inside the project (no absolute paths or .. segments)')
+    } else {
+      const seen = new Set()
+      for (const file of plan.buildInputs) {
+        if (seen.has(file)) errors.push(`plan.buildInputs lists ${JSON.stringify(file)} more than once`)
+        seen.add(file)
+      }
+    }
   }
 
   if (plan.camera !== undefined) {
@@ -135,13 +156,19 @@ export function validatePlan(plan, reference = null) {
       else if (nonEmptyString(reconstruction.source) && reconstruction.source !== 'self-authored') warnings.push('plan.reconstruction.license is missing; record the external tool/dataset license before relying on it')
       if (reconstruction.notes !== undefined && typeof reconstruction.notes !== 'string') errors.push('plan.reconstruction.notes must be a string when present')
       if (reconstruction.files !== undefined) {
-        if (!Array.isArray(reconstruction.files) || reconstruction.files.some((file) => typeof file !== 'string' || file.trim().length === 0 || /^[A-Za-z]:[\\/]/.test(file) || file.startsWith('/') || file.split(/[\\/]/).includes('..'))) errors.push('plan.reconstruction.files must be an array of relative paths inside the project (no absolute paths or .. segments)')
+        if (!Array.isArray(reconstruction.files) || reconstruction.files.some((file) => !isRelativeProjectPath(file))) errors.push('plan.reconstruction.files must be an array of relative paths inside the project (no absolute paths or .. segments)')
       }
     }
   }
 
   if (plan.assumptions !== undefined) {
     if (!Array.isArray(plan.assumptions) || plan.assumptions.some((item) => typeof item !== 'string')) errors.push('plan.assumptions must be an array of strings')
+  }
+
+  if (plan.contract !== undefined) {
+    const contractValidation = validateContract(plan.contract, plan, { knownReferenceIds: reference ? knownReferenceIds(reference) : null })
+    errors.push(...contractValidation.errors)
+    warnings.push(...contractValidation.warnings)
   }
 
   if (reference) {
