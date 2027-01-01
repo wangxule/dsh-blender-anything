@@ -87,9 +87,9 @@
     "url": "https://github.com/wangxule/dsh-blender-anything/issues"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.1",
-    "@deepseek-ai/dsh-tools": "0.3.0-rc.3",
-    "@deepseek-ai/schemastery": "~3.20.1"
+    "@deepseek-ai/cordis": "~4.3.0",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.5",
+    "@deepseek-ai/schemastery": "~3.21.0"
   },
   "publishConfig": {
     "access": "public"
